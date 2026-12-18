@@ -400,6 +400,39 @@ test('a completed check survives an application restart', async (t) => {
   assert.equal(feed.requests(), 1);
 });
 
+test('an up-to-date check remains readable and survives a restart', async (t) => {
+  const key = makeFeedKey();
+  const feed = await startFeed(signedFeed(key, feedPayload({ releases: [] })));
+  t.after(() => feed.close());
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inumio-updater-current-'));
+  const update = updateConfig(dir, feed.url, [key.trusted]);
+  let context = await openTestApp(dir, { update });
+  t.after(async () => {
+    await context.app.close().catch(() => undefined);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const cookie = await updateAdmin(context);
+  const checked = await request(context, '/api/admin/updates/check', {
+    cookie,
+    method: 'POST',
+  });
+  assert.equal(checked.status, 200);
+  const view = checked.body as AdminUpdatesView;
+  assert.equal(view.lastAttempt?.outcome, 'up-to-date');
+  assert.equal(view.lastSuccessful?.outcome, 'up-to-date');
+  assert.equal(view.checkAvailable, true);
+
+  const again = await request(context, '/api/admin/updates', { cookie });
+  assert.equal((again.body as AdminUpdatesView).lastAttempt?.outcome, 'up-to-date');
+  await context.app.close();
+  context = await openTestApp(dir, { update });
+  const restarted = (await login(context, 'admin')).cookie;
+  const afterRestart = await request(context, '/api/admin/updates', { cookie: restarted });
+  assert.equal((afterRestart.body as AdminUpdatesView).lastAttempt?.outcome, 'up-to-date');
+  assert.equal((afterRestart.body as AdminUpdatesView).checkAvailable, true);
+  assert.equal(feed.requests(), 1);
+});
+
 test('a lower sequence is refused even if it is correctly signed', async (t) => {
   const key = makeFeedKey();
   const feed = await startFeed(signedFeed(key, feedPayload()));

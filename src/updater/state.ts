@@ -121,6 +121,16 @@ function checkAttempt(raw: unknown): UpdateAttempt | undefined {
       message: raw.message,
     };
   }
+  if (raw.outcome === 'up-to-date') {
+    // An up-to-date attempt has no release or path. Requiring a release here would make
+    // the state unwritable-but-unreadable and block every later check.
+    if (raw.release !== undefined || raw.path !== undefined) return undefined;
+    return {
+      at: raw.at,
+      currentVersion: raw.currentVersion,
+      outcome: 'up-to-date',
+    };
+  }
   const release = releaseRecord(raw.release);
   if (!release) return undefined;
   let path: UpdateRelease[] | undefined;
@@ -141,7 +151,7 @@ function checkAttempt(raw: unknown): UpdateAttempt | undefined {
   return {
     at: raw.at,
     currentVersion: raw.currentVersion,
-    outcome: raw.outcome,
+    outcome: 'available',
     release,
     ...(path ? { path } : {}),
   };
