@@ -261,7 +261,7 @@ test('an admin deletes a user, keeps their messages and finishes the housekeepin
     0,
   );
 
-  // Deleted accounts cannot be re-added, and the username stays reserved.
+  // Deleted accounts cannot be re-added, but their username is released for a new account.
   const reAdd = await request(context, `/api/admin/rooms/${room.id}/members`, {
     method: 'POST',
     cookie: adminSession.cookie,
@@ -272,12 +272,49 @@ test('an admin deletes a user, keeps their messages and finishes the housekeepin
     method: 'POST',
     cookie: adminSession.cookie,
     body: {
-      username: 'alice',
+      username: 'ALICE',
       displayName: 'Another Alice',
-      password: 'reserved-name-check-987',
+      password: 'reused-name-check-987',
+      requirePasswordChange: false,
     },
   });
-  assert.equal(reuse.status, 409);
+  assert.equal(reuse.status, 201);
+  const replacement = (reuse.body as { user: PublicUser }).user;
+  assert.notEqual(replacement.id, alice.id);
+  assert.equal(replacement.username, 'ALICE');
+  assert.equal(replacement.displayName, 'Another Alice');
+  const replacementSession = await login(context, 'alice', 'reused-name-check-987');
+  assert.equal(replacementSession.user.id, replacement.id);
+
+  // Old history still points at the tombstone, even though the live name is reused.
+  const historyAfterReuse = await request(context, `/api/rooms/${room.id}/messages`, {
+    cookie: bobSession.cookie,
+  });
+  const stillTombstoned = (historyAfterReuse.body as { messages: Message[] }).messages.find(
+    (message) => message.id === aliceMessage.id,
+  );
+  assert.ok(stillTombstoned);
+  assert.equal(stillTombstoned.author.id, alice.id);
+  assert.equal(stillTombstoned.author.username, 'alice');
+  assert.equal(stillTombstoned.author.displayName, 'alice');
+  assert.equal(stillTombstoned.author.avatarUrl, null);
+
+  const joinReplacement = await request(context, `/api/admin/rooms/${room.id}/members`, {
+    method: 'POST',
+    cookie: adminSession.cookie,
+    body: { userId: replacement.id },
+  });
+  assert.equal(joinReplacement.status, 200);
+  const replacementMessage = await request(context, `/api/rooms/${room.id}/messages`, {
+    method: 'POST',
+    cookie: replacementSession.cookie,
+    body: { body: 'the new alice is a different account' },
+  });
+  assert.equal(replacementMessage.status, 201);
+  assert.equal(
+    (replacementMessage.body as { message: Message }).message.author.id,
+    replacement.id,
+  );
 
   const deletedAgain = await request(context, `/api/admin/users/${encodeURIComponent(alice.id)}`, {
     method: 'DELETE',
@@ -302,6 +339,29 @@ test('an admin deletes a user, keeps their messages and finishes the housekeepin
     },
   );
   assert.equal(resetDeleted.status, 404);
+
+  // A name can be released more than once; multiple tombstones may share it.
+  const deleteReplacement = await request(
+    context,
+    `/api/admin/users/${encodeURIComponent(replacement.id)}`,
+    {
+      method: 'DELETE',
+      cookie: adminSession.cookie,
+    },
+  );
+  assert.equal(deleteReplacement.status, 200);
+  const reuseAgain = await request(context, '/api/admin/users', {
+    method: 'POST',
+    cookie: adminSession.cookie,
+    body: {
+      username: 'alice',
+      displayName: 'Third Alice',
+      password: 'reused-again-check-987',
+      requirePasswordChange: false,
+    },
+  });
+  assert.equal(reuseAgain.status, 201);
+  assert.notEqual((reuseAgain.body as { user: PublicUser }).user.id, replacement.id);
 });
 
 test('deleting one side of a direct message keeps the conversation readable', async (t) => {

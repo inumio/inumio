@@ -349,6 +349,88 @@ test('approval creates the account and transfers codes; closing registration lea
   assert.ok(deleted.deleted_at);
 });
 
+test('deleting an approved account releases its username for registration and admin reuse', async (t) => {
+  const context = await createTestApp();
+  t.after(() => destroyTestApp(context));
+  const adminCookie = await registrationAdmin(context);
+  await openRegistrations(context, adminCookie);
+
+  assert.equal((await register(context, { username: 'recycled' })).status, 201);
+  const pending = (
+    (await request(context, '/api/admin/registrations', { cookie: adminCookie })).body as {
+      pending: Array<{ id: string; username: string }>;
+    }
+  ).pending.find((entry) => entry.username === 'recycled');
+  assert.ok(pending);
+  const approved = await request(context, `/api/admin/registrations/${pending.id}/decision`, {
+    method: 'POST',
+    cookie: adminCookie,
+    body: { decision: 'approve' },
+  });
+  assert.equal(approved.status, 200);
+  const first = findUserForLogin(context.app.db, 'recycled');
+  assert.ok(first);
+
+  const removed = await request(context, `/api/admin/users/${first.id}`, {
+    method: 'DELETE',
+    cookie: adminCookie,
+  });
+  assert.equal(removed.status, 200);
+
+  // The old approved record no longer reserves the name; a new registration can use it.
+  assert.equal(
+    (await register(context, { username: 'recycled', displayName: 'Second Person' })).status,
+    201,
+  );
+  const next = (
+    (await request(context, '/api/admin/registrations', { cookie: adminCookie })).body as {
+      pending: Array<{ id: string; username: string }>;
+    }
+  ).pending.find((entry) => entry.username === 'recycled');
+  assert.ok(next);
+  assert.equal(
+    (
+      await request(context, `/api/admin/registrations/${next.id}/decision`, {
+        method: 'POST',
+        cookie: adminCookie,
+        body: { decision: 'approve' },
+      })
+    ).status,
+    200,
+  );
+  const second = findUserForLogin(context.app.db, 'recycled');
+  assert.ok(second);
+  assert.notEqual(second.id, first.id);
+
+  // Deleting the replacement releases the name again, including for an admin-created user.
+  assert.equal(
+    (
+      await request(context, `/api/admin/users/${second.id}`, {
+        method: 'DELETE',
+        cookie: adminCookie,
+      })
+    ).status,
+    200,
+  );
+  const madeByAdmin = await request(context, '/api/admin/users', {
+    method: 'POST',
+    cookie: adminCookie,
+    body: {
+      username: 'recycled',
+      displayName: 'Admin Made',
+      password: 'long-password-check-987',
+    },
+  });
+  assert.equal(madeByAdmin.status, 201);
+  assert.notEqual((madeByAdmin.body as { user: { id: string } }).user.id, second.id);
+  const tombstones = context.app.db
+    .prepare(
+      "SELECT COUNT(*) AS n FROM users WHERE username_lower = 'recycled' AND deleted_at IS NOT NULL",
+    )
+    .get() as { n: number };
+  assert.equal(Number(tombstones.n), 2, 'both deleted owners keep their history tombstones');
+});
+
 test('decline leaves no account and reserves the name until an admin releases it', async (t) => {
   const context = await createTestApp();
   t.after(() => destroyTestApp(context));

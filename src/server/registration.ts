@@ -66,13 +66,21 @@ export function saveRegistrationsEnabled(
   return enabled;
 }
 
-/** Every name that an account or registration has ever claimed. Tombstones count too. */
+/**
+ * Names held by a live account or by a registration that still reserves its username.
+ * Approved registrations only follow their account, and a deleted account's tombstone
+ * keeps its name for history without blocking a new owner.
+ */
 export function usernameUnavailable(db: DB, username: string): boolean {
   const normalized = normalizeUsername(username);
   const row = db
     .prepare(
-      `SELECT 1 AS present WHERE EXISTS (SELECT 1 FROM users WHERE username_lower = ?)
-                                OR EXISTS (SELECT 1 FROM registrations WHERE username_lower = ?)`,
+      `SELECT 1 AS present
+        WHERE EXISTS (SELECT 1 FROM users WHERE username_lower = ? AND deleted_at IS NULL)
+           OR EXISTS (
+                SELECT 1 FROM registrations
+                 WHERE username_lower = ? AND status IN ('pending', 'declined')
+              )`,
     )
     .get(normalized, normalized);
   return Boolean(row);
@@ -277,7 +285,7 @@ export function approveRegistration(
       throw new RegistrationError(500, 'The pending registration has no password.', 'registration_corrupt');
     }
     const claimed = db
-      .prepare('SELECT 1 AS present FROM users WHERE username_lower = ?')
+      .prepare('SELECT 1 AS present FROM users WHERE username_lower = ? AND deleted_at IS NULL')
       .get(row.username_lower);
     if (claimed) {
       throw new RegistrationError(

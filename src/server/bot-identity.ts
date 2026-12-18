@@ -30,7 +30,9 @@ export function defaultAiBotIdentity(db: DB): DefaultAiBotIdentity {
   const taken = (username: string): boolean =>
     Boolean(
       db
-        .prepare('SELECT 1 FROM users WHERE username_lower = ? LIMIT 1')
+        .prepare(
+          'SELECT 1 FROM users WHERE username_lower = ? AND deleted_at IS NULL LIMIT 1',
+        )
         .get(username.toLowerCase()),
     );
   if (!taken(AI_BOT_USERNAME)) {

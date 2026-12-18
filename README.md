@@ -88,9 +88,9 @@ and the assistant remain disabled until explicitly configured.
 
 ## Signed updates and rollback
 
-The release includes an optional, offline-verifiable updater: an administrator must
-explicitly check a configured signed channel, inspect the release, and confirm the
-one-time root bootstrap. Updates stop the application behind a maintenance page, snapshot
+The release includes an optional, offline-verifiable updater: a fresh install is wired to
+the published official signed feed for checking, while installing a release still requires
+the one-time root bootstrap. Updates stop the application behind a maintenance page, snapshot
 the database and uploads, run the signed migration path, switch releases, and restore the
 previous release automatically if admission fails. Administrators can manually restore a
 retained point or reinstate a rollback safety copy. Automatic checks are off by default;

@@ -192,7 +192,7 @@ export interface AdminUpdatesView {
   currentVersion: string;
   channel: string;
   feedUrl: string | null;
-  feedSource: 'configured' | 'development' | 'none';
+  feedSource: 'configured' | 'official' | 'development' | 'none';
   /** Automatic periodic checks are enabled for this installation. Off by default. */
   autoCheck: boolean;
   /** Delay between automatic checks, exposed so the admin UI can explain the cadence. */

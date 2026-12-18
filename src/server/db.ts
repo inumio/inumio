@@ -135,56 +135,82 @@ function compareLedger(rows: AppliedMigration[], migrations: Migration[]): void 
  */
 export function applyMigrations(db: DB, dir: string): Migration[] {
   const migrations = loadMigrations(dir);
-  db.exec('BEGIN IMMEDIATE');
+  // A migration that rebuilds a referenced table (SQLite's documented way to remove a
+  // constraint) must drop its old copy without cascading or refusing child rows. Enforce
+  // foreign keys everywhere else, check the result before commit, then restore the
+  // connection's original setting.
+  const foreignKeysRow = db.prepare('PRAGMA foreign_keys').get() as
+    | { foreign_keys?: number | bigint }
+    | undefined;
+  const foreignKeysWereOn = Number(foreignKeysRow?.foreign_keys ?? 0) === 1;
+  if (foreignKeysWereOn) db.exec('PRAGMA foreign_keys = OFF');
   try {
-    ensureApplyLedger(db);
-    const rows = db
-      .prepare('SELECT version, name, applied_at, sha256 FROM schema_migrations ORDER BY version')
-      .all() as unknown as AppliedMigration[];
-    const byVersion = new Map(rows.map((row) => [row.version, row]));
-    const applied: Migration[] = [];
-    const record = db.prepare(
-      'INSERT INTO schema_migrations (version, name, applied_at, sha256) VALUES (?, ?, ?, ?)',
-    );
-    const adopt = db.prepare('UPDATE schema_migrations SET sha256 = ? WHERE version = ?');
-    for (const migration of migrations) {
-      const existing = byVersion.get(migration.version);
-      if (existing) {
-        if (existing.name !== migration.name) {
-          throw new MigrationError(
-            `migration ${migration.version} was applied as ${JSON.stringify(existing.name)} but is now named ${JSON.stringify(migration.name)}`,
-          );
-        }
-        if (existing.sha256 === null) {
-          adopt.run(migration.sha256, migration.version);
-        } else if (existing.sha256 !== migration.sha256) {
-          throw new MigrationError(
-            `migration ${migration.file} does not match the checksum recorded when it was applied`,
-          );
-        }
-        continue;
-      }
-      db.exec(migration.sql);
-      record.run(migration.version, migration.name, new Date().toISOString(), migration.sha256);
-      applied.push(migration);
-    }
-    const known = new Set(migrations.map((migration) => migration.version));
-    for (const row of rows) {
-      if (!known.has(row.version)) {
-        throw new MigrationError(
-          `the database has migration ${row.version}, which this release does not contain; refusing to run older code against newer data`,
-        );
-      }
-    }
-    db.exec('COMMIT');
-    return applied;
-  } catch (error) {
+    db.exec('BEGIN IMMEDIATE');
     try {
-      db.exec('ROLLBACK');
-    } catch {
-      // The original failure is more useful than a failed rollback of a failed transaction.
+      ensureApplyLedger(db);
+      const rows = db
+        .prepare('SELECT version, name, applied_at, sha256 FROM schema_migrations ORDER BY version')
+        .all() as unknown as AppliedMigration[];
+      const byVersion = new Map(rows.map((row) => [row.version, row]));
+      const applied: Migration[] = [];
+      const record = db.prepare(
+        'INSERT INTO schema_migrations (version, name, applied_at, sha256) VALUES (?, ?, ?, ?)',
+      );
+      const adopt = db.prepare('UPDATE schema_migrations SET sha256 = ? WHERE version = ?');
+      for (const migration of migrations) {
+        const existing = byVersion.get(migration.version);
+        if (existing) {
+          if (existing.name !== migration.name) {
+            throw new MigrationError(
+              `migration ${migration.version} was applied as ${JSON.stringify(existing.name)} but is now named ${JSON.stringify(migration.name)}`,
+            );
+          }
+          if (existing.sha256 === null) {
+            adopt.run(migration.sha256, migration.version);
+          } else if (existing.sha256 !== migration.sha256) {
+            throw new MigrationError(
+              `migration ${migration.file} does not match the checksum recorded when it was applied`,
+            );
+          }
+          continue;
+        }
+        db.exec(migration.sql);
+        record.run(migration.version, migration.name, new Date().toISOString(), migration.sha256);
+        applied.push(migration);
+      }
+      const known = new Set(migrations.map((migration) => migration.version));
+      for (const row of rows) {
+        if (!known.has(row.version)) {
+          throw new MigrationError(
+            `the database has migration ${row.version}, which this release does not contain; refusing to run older code against newer data`,
+          );
+        }
+      }
+      if (foreignKeysWereOn) {
+        const violations = db.prepare('PRAGMA foreign_key_check').all() as Array<{
+          table?: unknown;
+          rowid?: unknown;
+          parent?: unknown;
+        }>;
+        if (violations.length > 0) {
+          const first = violations[0];
+          throw new MigrationError(
+            `migrations left a foreign key violation in ${String(first?.table ?? 'unknown')} row ${String(first?.rowid ?? 'unknown')} referencing ${String(first?.parent ?? 'unknown')}`,
+          );
+        }
+      }
+      db.exec('COMMIT');
+      return applied;
+    } catch (error) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // The original failure is more useful than a failed rollback of a failed transaction.
+      }
+      throw error;
     }
-    throw error;
+  } finally {
+    if (foreignKeysWereOn) db.exec('PRAGMA foreign_keys = ON');
   }
 }
 

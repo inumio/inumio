@@ -8323,7 +8323,13 @@ function renderAdminUpdates(): void {
   renderAdminMenuBadges();
   if (release) announceAvailableUpdate(release.version, release.releaseId);
   adminUpdateFeed.textContent = view.feedUrl
-    ? `${view.feedSource === 'development' ? 'Local development feed' : 'Update feed'}: ${view.feedUrl}`
+    ? `${
+        view.feedSource === 'development'
+          ? 'Local development feed'
+          : view.feedSource === 'official'
+            ? 'Official update feed'
+            : 'Update feed'
+      }: ${view.feedUrl}`
     : '';
 
   adminUpdateStatus.dataset.tone = '';
@@ -10663,7 +10669,8 @@ async function deleteAdminUser(user: AdminUser): Promise<void> {
     !window.confirm(
       `Delete ${user.displayName} (@${user.username})?\n\n` +
         'Their sessions, recovery codes, avatar and channel memberships are removed. ' +
-        'Their messages stay in history and fall back to the username initial.',
+        'Their messages stay in history and fall back to the username initial. ' +
+        'The username is released and can be used by a new account.',
     )
   ) {
     return;

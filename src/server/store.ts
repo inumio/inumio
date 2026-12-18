@@ -461,9 +461,11 @@ export interface DeletedUserHousekeeping {
  * rooms.created_by reference it and history must not disappear. The row is scrubbed:
  * the password becomes unusable, sessions and recovery codes are deleted, channel
  * memberships end, the avatar columns are cleared, the profile is reduced to the
- * username, and `deleted_at` hides it from every live-account query. Direct-message
- * membership rows are intentionally kept so the other person's conversation remains
- * readable; the tombstone renders with the username initial.
+ * username, and `deleted_at` hides it from every live-account query. The tombstone keeps
+ * the username so old messages stay attributed, while the live-username uniqueness
+ * allows a new account to claim that name with its own id. Direct-message membership
+ * rows are intentionally kept so the other person's conversation remains readable; the
+ * tombstone renders with the username initial.
  */
 export function deleteUserAccount(
   db: DB,

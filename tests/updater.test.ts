@@ -5,7 +5,11 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext as NodeTestContext } from 'node:test';
-import { loadConfig } from '../src/server/config.js';
+import {
+  loadConfig,
+  OFFICIAL_UPDATE_FEED_URL,
+  OFFICIAL_UPDATE_TRUST_FILE,
+} from '../src/server/config.js';
 import { compareSemver } from '../src/server/version.js';
 import {
   fetchUpdateFeed,
@@ -565,6 +569,57 @@ test('a signed feed can bind a package archive without losing URL or identity ch
         ),
       pattern,
     );
+  }
+});
+
+test('a fresh production install can check the published official feed', () => {
+  const previous = {
+    nodeEnv: process.env.NODE_ENV,
+    feed: process.env.INUMIO_UPDATE_FEED,
+    trust: process.env.INUMIO_UPDATE_TRUST,
+  };
+  try {
+    process.env.NODE_ENV = 'production';
+    delete process.env.INUMIO_UPDATE_FEED;
+    delete process.env.INUMIO_UPDATE_TRUST;
+    const update = loadConfig().update;
+    assert.equal(update.source, 'official');
+    assert.equal(update.feedUrl, OFFICIAL_UPDATE_FEED_URL);
+    assert.equal(update.configError, undefined);
+    assert.ok(update.trustedKeys.some((key) => key.role === 'feed'));
+    assert.ok(update.trustedKeys.some((key) => key.role === 'release'));
+  } finally {
+    if (previous.nodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous.nodeEnv;
+    if (previous.feed === undefined) delete process.env.INUMIO_UPDATE_FEED;
+    else process.env.INUMIO_UPDATE_FEED = previous.feed;
+    if (previous.trust === undefined) delete process.env.INUMIO_UPDATE_TRUST;
+    else process.env.INUMIO_UPDATE_TRUST = previous.trust;
+  }
+});
+
+test('an explicit trust without a feed stays upload-only after a root bootstrap', () => {
+  const previous = {
+    nodeEnv: process.env.NODE_ENV,
+    feed: process.env.INUMIO_UPDATE_FEED,
+    trust: process.env.INUMIO_UPDATE_TRUST,
+  };
+  try {
+    process.env.NODE_ENV = 'production';
+    delete process.env.INUMIO_UPDATE_FEED;
+    process.env.INUMIO_UPDATE_TRUST = OFFICIAL_UPDATE_TRUST_FILE;
+    const update = loadConfig().update;
+    assert.equal(update.source, 'none');
+    assert.equal(update.feedUrl, undefined);
+    assert.equal(update.configError, undefined);
+    assert.ok(update.trustedKeys.some((key) => key.role === 'release'));
+  } finally {
+    if (previous.nodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous.nodeEnv;
+    if (previous.feed === undefined) delete process.env.INUMIO_UPDATE_FEED;
+    else process.env.INUMIO_UPDATE_FEED = previous.feed;
+    if (previous.trust === undefined) delete process.env.INUMIO_UPDATE_TRUST;
+    else process.env.INUMIO_UPDATE_TRUST = previous.trust;
   }
 });
 

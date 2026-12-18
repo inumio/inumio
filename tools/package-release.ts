@@ -583,6 +583,13 @@ export async function runPackageRelease(args: PackageArgs, options: PackageRelea
     const stage = path.join(work, basename);
     fs.mkdirSync(stage);
     for (const directory of ['dist', 'public', 'migrations']) copy(directory, path.join(stage, directory));
+    // A fresh install uses the public trust file to check the official feed. The feed
+    // index itself is fetched from the repository and is deliberately not frozen here.
+    fs.mkdirSync(path.join(stage, 'updates'));
+    fs.copyFileSync(
+      path.join(root, 'updates', 'update-trust.json'),
+      path.join(stage, 'updates', 'update-trust.json'),
+    );
     copyInstalledDeps(deps, stage);
     for (const file of ['package.json', 'package-lock.json']) {
       fs.copyFileSync(path.join(root, file), path.join(stage, file));

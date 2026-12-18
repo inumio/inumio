@@ -62,6 +62,103 @@ test('foreign keys are enforced', () => {
   }
 });
 
+test('migration 024 releases a tombstoned name without losing referenced history', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inumio-schema-reuse-'));
+  const source = path.join(repoRoot, 'migrations');
+  const beforeReuse = path.join(dir, 'before-reuse');
+  fs.mkdirSync(beforeReuse);
+  for (const file of fs.readdirSync(source)) {
+    if (file.startsWith('024_')) continue;
+    fs.copyFileSync(path.join(source, file), path.join(beforeReuse, file));
+  }
+  try {
+    const old = openDatabase(path.join(dir, 'inumio.sqlite'), beforeReuse);
+    old.db.exec(`
+      INSERT INTO users (id, username, username_lower, display_name, password_hash, created_at)
+        VALUES ('u-live', 'alice', 'alice', 'Alice', 'hash', '2026-01-01T00:00:00.000Z');
+      INSERT INTO users (id, username, username_lower, display_name, password_hash, created_at, deleted_at)
+        VALUES ('u-dead', 'bob', 'bob', 'Bob', 'hash', '2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z');
+      INSERT INTO rooms (id, name, name_lower, display_name, created_by, created_at)
+        VALUES ('r1', 'general', 'general', 'General', 'u-live', '2026-01-01T00:00:00.000Z');
+      INSERT INTO room_members (room_id, user_id, joined_at)
+        VALUES ('r1', 'u-live', '2026-01-01T00:00:00.000Z'), ('r1', 'u-dead', '2026-01-01T00:00:00.000Z');
+      INSERT INTO messages (id, room_id, user_id, body, created_at)
+        VALUES ('m1', 'r1', 'u-dead', 'history', '2026-01-01T00:00:00.000Z');
+      INSERT INTO sessions (token_hash, user_id, created_at, expires_at)
+        VALUES ('token', 'u-live', '2026-01-01T00:00:00.000Z', '2027-01-01T00:00:00.000Z');
+      INSERT INTO registrations
+        (id, username, username_lower, display_name, status, created_at, decided_at, user_id)
+        VALUES ('reg-old', 'bob', 'bob', 'Bob', 'approved', '2026-01-01T00:00:00.000Z',
+                '2026-01-01T00:00:00.000Z', 'u-dead');
+    `);
+    old.db.close();
+
+    const upgraded = openDatabase(path.join(dir, 'inumio.sqlite'), source);
+    try {
+      assert.ok(upgraded.applied.some((migration) => migration.version === 24));
+      assert.equal(
+        (upgraded.db.prepare('SELECT COUNT(*) AS n FROM messages WHERE id = ?').get('m1') as {
+          n: number;
+        }).n,
+        1,
+        'referenced message history survives the table rebuild',
+      );
+      assert.equal(
+        (upgraded.db.prepare('SELECT COUNT(*) AS n FROM room_members WHERE room_id = ?').get('r1') as {
+          n: number;
+        }).n,
+        2,
+        'memberships survive the table rebuild',
+      );
+      assert.equal(
+        (upgraded.db.prepare('SELECT COUNT(*) AS n FROM sessions WHERE token_hash = ?').get('token') as {
+          n: number;
+        }).n,
+        1,
+        'cascading child rows are not deleted while foreign keys are disabled',
+      );
+      assert.equal(
+        (upgraded.db.prepare('PRAGMA foreign_keys').get() as { foreign_keys: number }).foreign_keys,
+        1,
+        'foreign-key enforcement is restored after migration',
+      );
+      const tombstone = upgraded.db
+        .prepare('SELECT username, deleted_at FROM users WHERE id = ?')
+        .get('u-dead') as { username: string; deleted_at: string };
+      assert.equal(tombstone.username, 'bob');
+      assert.ok(tombstone.deleted_at);
+
+      // A new live account and a new pending registration can claim the released name.
+      upgraded.db
+        .prepare(
+          `INSERT INTO users (id, username, username_lower, display_name, password_hash, created_at)
+           VALUES ('u-new', 'bob', 'bob', 'Another Bob', 'hash', '2026-01-03T00:00:00.000Z')`,
+        )
+        .run();
+      upgraded.db
+        .prepare(
+          `INSERT INTO registrations
+             (id, username, username_lower, display_name, password_hash, status, created_at)
+           VALUES ('reg-new', 'bob', 'bob', 'Pending Bob', 'hash', 'pending',
+                   '2026-01-03T00:00:00.000Z')`,
+        )
+        .run();
+      assert.throws(() =>
+        upgraded.db
+          .prepare(
+            `INSERT INTO users (id, username, username_lower, display_name, password_hash, created_at)
+             VALUES ('u-dup', 'bob', 'bob', 'Duplicate', 'hash', '2026-01-03T00:00:00.000Z')`,
+          )
+          .run(),
+      /UNIQUE constraint failed/, 'two live accounts still cannot share a username');
+    } finally {
+      upgraded.db.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('verify-only startup accepts the exact schema and writes nothing', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inumio-schema-verify-'));
   const dbPath = path.join(dir, 'inumio.sqlite');
@@ -202,7 +299,7 @@ test('verify-only application boot refuses a database that is one migration behi
   const legacy = path.join(dir, 'legacy-migrations');
   fs.mkdirSync(legacy);
   for (const file of fs.readdirSync(source)) {
-    if (file.startsWith('023_')) continue;
+    if (file.startsWith('024_')) continue;
     fs.copyFileSync(path.join(source, file), path.join(legacy, file));
   }
   try {
@@ -210,7 +307,7 @@ test('verify-only application boot refuses a database that is one migration behi
     old.db.close();
     await assert.rejects(
       openTestApp(dir, { migrationMode: 'verify' }),
-      /023_ai_bot_account.sql has not been applied/,
+      /024_reusable_usernames.sql has not been applied/,
     );
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

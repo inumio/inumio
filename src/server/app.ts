@@ -891,7 +891,8 @@ export async function createApp(
     if (!installConfigured()) {
       return {
         available: false,
-        reason: 'Browser updates are not enabled on this installation.',
+        reason:
+          'Browser updates are not enabled on this installation. A host operator can enable them with the root updater bootstrap.',
         canStart: false,
       };
     }

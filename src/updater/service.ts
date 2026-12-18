@@ -93,8 +93,12 @@ export class UpdateService {
 
   private unavailableReason(): string | undefined {
     if (this.update.configError) return this.update.configError;
-    if (!this.update.feedUrl) return 'This installation has no update feed configured.';
-    if (!this.hasFeedKey()) return 'The update feed has no trusted signing key configured.';
+    if (!this.update.feedUrl) {
+      return 'This installation has no update feed configured. A host operator can enable the official feed with the root updater bootstrap.';
+    }
+    if (!this.hasFeedKey()) {
+      return 'The update feed has no trusted signing key configured. A host operator can install the updater trust file with the root updater bootstrap.';
+    }
     return undefined;
   }
 
@@ -204,7 +208,11 @@ export class UpdateService {
     const unavailable = this.unavailableReason();
     if (unavailable) throw new UpdateCheckUnavailableError(unavailable);
     const feedUrl = this.update.feedUrl;
-    if (!feedUrl) throw new UpdateCheckUnavailableError('This installation has no update feed configured.');
+    if (!feedUrl) {
+      throw new UpdateCheckUnavailableError(
+        'This installation has no update feed configured. A host operator can enable the official feed with the root updater bootstrap.',
+      );
+    }
 
     let state: UpdateState;
     try {

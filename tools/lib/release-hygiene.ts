@@ -22,7 +22,7 @@ export const PUBLIC_RELEASE_PATTERNS: ReleaseHygienePattern[] = [
 
 export function releaseTextFiles(stage: string): string[] {
   const files: string[] = [];
-  const roots = ['dist', 'public', 'migrations'];
+  const roots = ['dist', 'public', 'migrations', 'updates'];
   const rootFiles = [
     'README.md',
     'INSTALL.md',

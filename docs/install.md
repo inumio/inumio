@@ -217,8 +217,11 @@ valid-looking link if health or the pending-state check fails.
 
 ## Optional: enable browser updates (root bootstrap)
 
-Browser updates are opt-in and require a one-time root operation. The ordinary fresh
-install still runs from its immutable release directory and does not fetch updates.
+A fresh production install ships the public trust file for the official signed feed, so an
+administrator can check for new versions, enable periodic checks, and receive in-app
+notifications without any host change. Installing a version from the browser is opt-in
+and requires a one-time root operation. The ordinary fresh install still runs from its
+immutable release directory and does not install updates until this bootstrap runs.
 
 Prerequisites:
 
@@ -272,8 +275,10 @@ The public Inumio repository publishes a signed stable feed and its public trust
 - feed: `https://raw.githubusercontent.com/inumio/inumio/main/updates/stable.json`
 - trust: `https://raw.githubusercontent.com/inumio/inumio/main/updates/update-trust.json`
 
-Download the trust file and bootstrap the installed release with the feed and GitHub's
-release-asset origins. Use the same options with `--dry-run` first.
+A fresh install already uses this feed with the trust file shipped under `updates/` in the
+release, which is enough for checking and automatic-check notifications. Download the
+trust file and bootstrap the installed release with the feed and GitHub's release-asset
+origins to allow browser installation as well. Use the same options with `--dry-run` first.
 
 ```bash
 curl -fsSL -o /tmp/inumio-update-trust.json \
@@ -295,9 +300,10 @@ release-asset redirect. The feed is refreshed and re-signed with each published 
 and its signed expiry is part of the check; an installation that cannot verify a current
 feed will not treat an expired or rewritten index as a release.
 
-After it succeeds, sign in as an administrator and open **Admin → Server**. With no feed
-configured, **Update Inumio…** accepts a signed package upload. With a feed, run the
-explicit check first and the wizard can download the checked release. Automatic checks
+After it succeeds, sign in as an administrator and open **Admin → Server**. If the bootstrap
+omitted `--feed`, **Update Inumio…** accepts a signed package upload but version checking
+stays unavailable; rerun it with `--feed` to add one. With a feed, run the explicit check
+first and the wizard can download the checked release. Automatic checks
 are off by default; toggling **Check for new versions automatically** runs one check and
 then checks about every six hours (`INUMIO_UPDATE_AUTO_CHECK_HOURS` overrides the
 interval). When a newer release appears, Inumio notifies administrators in the app;

@@ -35,7 +35,7 @@ test('preflight reports pending migrations without touching the database and mig
   const legacy = path.join(dir, 'legacy');
   fs.mkdirSync(legacy);
   for (const file of fs.readdirSync(full)) {
-    if (file.startsWith('023_')) continue;
+    if (file.startsWith('024_')) continue;
     fs.copyFileSync(path.join(full, file), path.join(legacy, file));
   }
   try {
@@ -44,8 +44,8 @@ test('preflight reports pending migrations without touching the database and mig
     const preflight = runRunner(['preflight', '--db', dbPath, '--migrations', full]);
     assert.equal(preflight.status, 0);
     assert.equal(preflight.output.ok, true);
-    assert.deepEqual(preflight.output.pending, [23]);
-    assert.equal(preflight.output.targetSchemaVersion, 23);
+    assert.deepEqual(preflight.output.pending, [24]);
+    assert.equal(preflight.output.targetSchemaVersion, 24);
 
     // The preflight was read-only, so the database is still behind.
     const still = openDatabase(dbPath, legacy, { mode: 'verify' });
@@ -53,7 +53,7 @@ test('preflight reports pending migrations without touching the database and mig
 
     const migrate = runRunner(['migrate', '--db', dbPath, '--migrations', full]);
     assert.equal(migrate.status, 0);
-    assert.deepEqual(migrate.output.applied, [23]);
+    assert.deepEqual(migrate.output.applied, [24]);
     const verify = runRunner(['verify', '--db', dbPath, '--migrations', full]);
     assert.equal(verify.status, 0);
     assert.equal(verify.output.ok, true);
