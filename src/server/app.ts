@@ -5,7 +5,11 @@ import net from 'node:net';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import type { Config } from './config.js';
-import { UpdateCheckUnavailableError, UpdateService } from '../updater/service.js';
+import {
+  UpdateCheckUnavailableError,
+  UpdateService,
+  updateAutoCheckDue,
+} from '../updater/service.js';
 import { UpdateControlClient, UpdateControlError } from '../updater/control-client.js';
 import { UploadError, UpdateUploadStore } from '../updater/uploads.js';
 import { planPreparedRelease, prepareUploadedRelease } from '../updater/prepare.js';
@@ -367,6 +371,8 @@ export interface CreateAppOptions {
   visionFetch?: ImageTransport;
   /** Test override for how often a running app notices the update gate. */
   gatePollMs?: number;
+  /** Test override for how often the automatic update check examines its schedule. */
+  updateAutoCheckPollMs?: number;
 }
 
 function json(
@@ -829,6 +835,14 @@ export async function createApp(
     update: config.update,
     currentVersion: config.version,
     production: config.nodeEnv === 'production',
+    onUpdateAvailable: (release) => {
+      console.log(`update available: Inumio ${release.version} (${release.releaseId})`);
+      realtime.broadcastAdmins({
+        type: 'update_available',
+        updateVersion: release.version,
+        updateReleaseId: release.releaseId,
+      });
+    },
   });
   const updateControl = config.update.controlSocket
     ? new UpdateControlClient(config.update.controlSocket)
@@ -843,6 +857,33 @@ export async function createApp(
   } catch {
     // A later create/upload can report a real filesystem problem; startup should not fail.
   }
+  // Automatic checks are opt-in per installation: the durable setting defaults to off.
+  // The timer only decides whether a check is due; UpdateService shares an in-flight
+  // check with an administrator's manual request.
+  let updateAutoCheckRunning = false;
+  const runUpdateAutoCheck = async (): Promise<void> => {
+    if (updateAutoCheckRunning) return;
+    if (!updateAutoCheckDue(updater.view())) return;
+    updateAutoCheckRunning = true;
+    try {
+      const view = await updater.check();
+      console.log(`automatic update check: ${view.lastAttempt?.outcome ?? 'unknown'}`);
+    } catch (error) {
+      if (error instanceof UpdateCheckUnavailableError) {
+        console.warn(`automatic update check unavailable: ${error.message}`);
+      } else {
+        console.warn('automatic update check failed');
+      }
+    } finally {
+      updateAutoCheckRunning = false;
+    }
+  };
+  const updateAutoCheckTimer = setInterval(
+    () => void runUpdateAutoCheck(),
+    options.updateAutoCheckPollMs ?? 60_000,
+  );
+  updateAutoCheckTimer.unref();
+  void runUpdateAutoCheck();
   const releaseKeyConfigured = config.update.trustedKeys.some((key) => key.role === 'release');
   const installConfigured = (): boolean =>
     Boolean(updateControl && config.update.stagingDir && releaseKeyConfigured);
@@ -3886,6 +3927,43 @@ export async function createApp(
         return true;
       }
 
+      if (pathname === '/api/admin/updates/settings' && req.method === 'PATCH') {
+        const body = bodyRecord(await readJson(req, config.maxBodyBytes));
+        if (
+          Object.keys(body).some((key) => key !== 'autoCheck') ||
+          typeof body.autoCheck !== 'boolean'
+        ) {
+          throw new HttpError(400, 'autoCheck must be a boolean');
+        }
+        if (body.autoCheck) {
+          const current = updater.view();
+          if (!current.checkAvailable) {
+            throw new HttpError(
+              409,
+              current.unavailableReason ?? 'Update checking is unavailable on this installation.',
+              { code: 'update_check_unavailable' },
+            );
+          }
+        }
+        try {
+          if (body.autoCheck) {
+            updater.setAutoCheck(true);
+            console.log(`admin ${admin.username} enabled automatic update checks`);
+            json(res, 200, await updater.check());
+          } else {
+            const view = updater.setAutoCheck(false);
+            console.log(`admin ${admin.username} disabled automatic update checks`);
+            json(res, 200, view);
+          }
+        } catch (error) {
+          if (error instanceof UpdateCheckUnavailableError) {
+            throw new HttpError(409, error.message, { code: 'update_check_unavailable' });
+          }
+          throw error;
+        }
+        return true;
+      }
+
       if (pathname === '/api/admin/updates/check' && req.method === 'POST') {
         console.log(`admin ${admin.username} requested an update check`);
         try {
@@ -4944,6 +5022,7 @@ export async function createApp(
       return address ? address.port : 0;
     },
     async close(): Promise<void> {
+      clearInterval(updateAutoCheckTimer);
       if (gateTimer) clearInterval(gateTimer);
       typing.close();
       presence.close();

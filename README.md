@@ -93,8 +93,10 @@ explicitly check a configured signed channel, inspect the release, and confirm t
 one-time root bootstrap. Updates stop the application behind a maintenance page, snapshot
 the database and uploads, run the signed migration path, switch releases, and restore the
 previous release automatically if admission fails. Administrators can manually restore a
-retained point or reinstate a rollback safety copy. Nothing checks, downloads or installs
-on a timer.
+retained point or reinstate a rollback safety copy. Automatic checks are off by default;
+an administrator can enable periodic signed-feed checks, and Inumio then notifies
+administrators in the app when a newer release is available. Checking never downloads or
+installs anything: the administrator still reviews the release and confirms the update.
 
 Release packages are built only from this clean tagged source with
 `npm run package:runtime` and an offline release key.

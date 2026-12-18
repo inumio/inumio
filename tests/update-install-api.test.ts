@@ -185,6 +185,7 @@ test('an explicit feed download is verified against the checked release and plan
   const statePath = path.join(dir, 'update-state.json');
   writeUpdateState(statePath, {
     formatVersion: 1,
+    autoCheck: false,
     lastAttempt: {
       at: new Date().toISOString(),
       currentVersion: loadConfig().version,

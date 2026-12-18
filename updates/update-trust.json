@@ -1,0 +1,15 @@
+{
+  "formatVersion": 1,
+  "keys": [
+    {
+      "keyId": "e5c83e302f869daf80a20f62881c182e",
+      "role": "release",
+      "publicKey": "MCowBQYDK2VwAyEA4LxWxCxeILQTS0lWP48008V_Wyj2JcedBXfRMnwsCdY"
+    },
+    {
+      "keyId": "d3fbccda0d17ad9a8f43c58261119cf8",
+      "role": "feed",
+      "publicKey": "MCowBQYDK2VwAyEAfhjJckMhBXEmeb6lHam6B6zPShOMRwvmhciwMj_Og70"
+    }
+  ]
+}

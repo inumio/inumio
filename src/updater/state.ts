@@ -26,9 +26,13 @@ export interface UpdateHighWater {
 
 export interface UpdateState {
   formatVersion: 1;
+  /** Automatic periodic checks. Missing in older state files means off. */
+  autoCheck: boolean;
   lastAttempt?: UpdateAttempt;
   lastSuccessful?: UpdateAttempt;
   highWater?: UpdateHighWater;
+  /** The last available release announced to administrators; avoids repeat toasts. */
+  notifiedReleaseId?: string;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -144,7 +148,7 @@ function checkAttempt(raw: unknown): UpdateAttempt | undefined {
 }
 
 export function emptyUpdateState(): UpdateState {
-  return { formatVersion: 1 };
+  return { formatVersion: 1, autoCheck: false };
 }
 
 /** A check without durable history must not silently become a new history. */
@@ -168,7 +172,23 @@ export function readUpdateState(file: string): UpdateState {
   if (!isRecord(raw) || raw.formatVersion !== 1) {
     throw new UpdateStateError('the update state format is not supported');
   }
-  const state: UpdateState = { formatVersion: 1 };
+  const state: UpdateState = { formatVersion: 1, autoCheck: false };
+  if (raw.autoCheck !== undefined) {
+    if (typeof raw.autoCheck !== 'boolean') {
+      throw new UpdateStateError('the update state has an invalid automatic check setting');
+    }
+    state.autoCheck = raw.autoCheck;
+  }
+  if (raw.notifiedReleaseId !== undefined) {
+    if (
+      typeof raw.notifiedReleaseId !== 'string' ||
+      raw.notifiedReleaseId.length < 1 ||
+      raw.notifiedReleaseId.length > 128
+    ) {
+      throw new UpdateStateError('the update state has an invalid notification marker');
+    }
+    state.notifiedReleaseId = raw.notifiedReleaseId;
+  }
   if (raw.lastAttempt !== undefined) {
     const attempt = checkAttempt(raw.lastAttempt);
     if (!attempt) throw new UpdateStateError('the update state has an invalid last attempt');

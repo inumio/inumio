@@ -9,6 +9,8 @@ export const UPDATE_FEED_FORMAT = 1;
 export const UPDATE_ENVELOPE_FORMAT = 1;
 export const UPDATE_CHANNEL_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
 export const UPDATE_PACKAGE_FORMAT = 'inumio-tar-gz-v1';
+/** Default delay between automatic update checks (six hours). */
+export const UPDATE_AUTO_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 export interface SignedUpdateDocument {
   formatVersion: number;
@@ -191,6 +193,10 @@ export interface AdminUpdatesView {
   channel: string;
   feedUrl: string | null;
   feedSource: 'configured' | 'development' | 'none';
+  /** Automatic periodic checks are enabled for this installation. Off by default. */
+  autoCheck: boolean;
+  /** Delay between automatic checks, exposed so the admin UI can explain the cadence. */
+  autoCheckIntervalMs: number;
   unavailableReason?: string;
   lastAttempt?: UpdateAttempt;
   lastSuccessful?: UpdateAttempt;

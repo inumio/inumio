@@ -80,7 +80,7 @@
               <div class="user-menu" id="user-menu" role="menu" hidden>
                 <button class="user-menu-item" id="account-button" type="button" role="menuitem">My Account</button>
                 <button class="user-menu-item" id="sessions-button" type="button" role="menuitem">Active sessions</button>
-                <button class="user-menu-item" id="admin-button" type="button" role="menuitem" hidden>Admin <span class="pending-badge" id="admin-pending-badge" hidden></span></button>
+                <button class="user-menu-item" id="admin-button" type="button" role="menuitem" hidden>Admin <span class="pending-badge" id="admin-pending-badge" hidden></span><span class="pending-badge update-badge" id="admin-update-badge" hidden></span></button>
                 <button class="user-menu-item" id="logout-button" type="button" role="menuitem">Log out</button>
               </div>
             </div>
@@ -674,7 +674,14 @@
               <div class="admin-update-heading">
                 <h3 class="ai-settings-title" id="admin-update-title">Updates</h3>
               </div>
-              <p class="ai-help">Inumio does not check for new versions on its own. A check runs only when you ask, and nothing is downloaded or installed by checking.</p>
+              <p class="ai-help">By default, Inumio checks for new versions only when you ask. Turn on automatic checks below to look periodically; nothing is downloaded or installed unless you choose it.</p>
+              <label class="admin-update-auto">
+                <input type="checkbox" id="admin-update-auto">
+                <span class="admin-update-auto-copy">
+                  <span class="admin-update-auto-title">Check for new versions automatically</span>
+                  <span class="admin-update-auto-help">Off by default. When on, Inumio checks periodically and notifies administrators when a new version is available.</span>
+                </span>
+              </label>
               <div class="admin-update-row">
                 <div class="admin-update-actions">
                   <button class="admin-update-link" id="admin-update-check" type="button">Check for new versions</button>

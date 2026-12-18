@@ -271,6 +271,8 @@ interface State {
   serverInfo?: ServerInfo;
   adminUpdates?: AdminUpdatesView;
   adminUpdateControl?: UpdateControllerView;
+  /** Checked release offered by the updater, for the admin menu and notifications. */
+  availableUpdate?: { version: string; releaseId: string };
   media: ChatMediaSettings;
   adminAiChecks: Record<string, FieldCheck>;
   adminAiTimers: Record<string, number>;
@@ -542,6 +544,7 @@ const adminModal = $<HTMLDivElement>('#admin-modal');
 const adminRoomsSection = $<HTMLElement>('#admin-rooms');
 const adminUsersSection = $<HTMLElement>('#admin-users');
 const adminPendingBadge = $<HTMLSpanElement>('#admin-pending-badge');
+const adminUpdateBadge = $<HTMLSpanElement>('#admin-update-badge');
 const adminUsersPending = $<HTMLSpanElement>('#admin-users-pending');
 const adminRegistrationsEnabled = $<HTMLInputElement>('#admin-registrations-enabled');
 const adminRegistrationsNote = $<HTMLParagraphElement>('#admin-registrations-note');
@@ -568,6 +571,7 @@ const adminPid = $<HTMLElement>('#admin-pid');
 const adminStarted = $<HTMLElement>('#admin-started');
 const adminRestartMode = $<HTMLElement>('#admin-restart-mode');
 const adminUpdateCheck = $<HTMLButtonElement>('#admin-update-check');
+const adminUpdateAuto = $<HTMLInputElement>('#admin-update-auto');
 const adminUpdateStatus = $<HTMLParagraphElement>('#admin-update-status');
 const adminUpdateFeed = $<HTMLParagraphElement>('#admin-update-feed');
 const adminUpdateInstall = $<HTMLParagraphElement>('#admin-update-install');
@@ -1397,6 +1401,13 @@ function showLogin(message?: string): void {
   state.adminMembers = [];
   state.adminRegistrations = { enabled: false, pending: [], declined: [], pendingCount: 0 };
   state.pendingRegistrations = 0;
+  state.adminUpdates = undefined;
+  state.adminUpdateControl = undefined;
+  state.availableUpdate = undefined;
+  adminUpdateChecking = false;
+  adminUpdateRequestError = undefined;
+  adminUpdateSettingsBusy = false;
+  announcedUpdateReleaseId = undefined;
   renderRegistrationBadges();
   state.adminRoom = undefined;
   state.pendingUpload = undefined;
@@ -3001,6 +3012,16 @@ function handleSocketMessage(payload: SocketEvent): void {
     if (!adminModal.hidden) void loadAdminRegistrations();
     return;
   }
+  if (payload.type === 'update_available' && payload.updateVersion && payload.updateReleaseId) {
+    state.availableUpdate = {
+      version: payload.updateVersion,
+      releaseId: payload.updateReleaseId,
+    };
+    renderAdminMenuBadges();
+    announceAvailableUpdate(payload.updateVersion, payload.updateReleaseId);
+    if (!adminModal.hidden) void loadAdminUpdates();
+    return;
+  }
   if (payload.type === 'user_deleted' && payload.userId) {
     forgetUser(payload.userId, payload.username ?? '');
     if (!membersModal.hidden && state.room) void loadMembers(state.room.id);
@@ -3207,6 +3228,7 @@ async function startApp(
     else await openDirectory(false);
   }
   connectSocket();
+  if (state.user?.role === 'admin') void loadAdminUpdates();
   if (inviteTokenAtStart) {
     void openInviteFromLink(inviteTokenAtStart);
   } else if (state.room) {
@@ -7756,14 +7778,23 @@ function renderRegistrationBadges(): void {
   adminUsersPending.hidden = count === 0;
   adminUsersPending.textContent = label;
   adminUsersPending.title = adminPendingBadge.title;
-  if (isAdmin) {
-    adminButton.setAttribute(
-      'aria-label',
-      count === 0
-        ? 'Admin'
-        : `Admin, ${count} registration${count === 1 ? '' : 's'} waiting for approval`,
-    );
+  renderAdminMenuBadges();
+}
+
+/** Keep the Admin menu button's accessible summary in step with both badges. */
+function renderAdminMenuBadges(): void {
+  const isAdmin = state.user?.role === 'admin';
+  const count = isAdmin ? state.pendingRegistrations : 0;
+  const update = isAdmin ? state.availableUpdate : undefined;
+  adminUpdateBadge.hidden = !update;
+  adminUpdateBadge.textContent = 'Update';
+  adminUpdateBadge.title = update ? `Inumio ${update.version} is available` : '';
+  const labels = ['Admin'];
+  if (count > 0) {
+    labels.push(`${count} registration${count === 1 ? '' : 's'} waiting for approval`);
   }
+  if (update) labels.push(`Inumio ${update.version} is available`);
+  adminButton.setAttribute('aria-label', labels.join(', '));
 }
 
 function applyRegistrationAdminState(value: RegistrationAdminState): void {
@@ -7970,6 +8001,8 @@ async function loadServerInfo(): Promise<void> {
 
 let adminUpdateChecking = false;
 let adminUpdateRequestError: string | undefined;
+let adminUpdateSettingsBusy = false;
+let announcedUpdateReleaseId: string | undefined;
 
 function updateWhen(value: string): string {
   return new Date(value).toLocaleString('en-US');
@@ -8050,6 +8083,9 @@ function renderAdminUpdateControl(): void {
   adminUpdateOpen.hidden = !canOpen;
   adminUpdateHistory.hidden = !control?.available;
   adminUpdateOpen.disabled = !canOpen;
+  adminUpdateOpen.textContent = state.availableUpdate
+    ? `Update to v${state.availableUpdate.version}…`
+    : 'Update Inumio…';
 
   let note = '';
   let tone = '';
@@ -8250,11 +8286,20 @@ async function openUpdateHistory(): Promise<void> {
   }
 }
 
+function announceAvailableUpdate(version: string, releaseId: string): void {
+  if (announcedUpdateReleaseId === releaseId) return;
+  announcedUpdateReleaseId = releaseId;
+  showToast(`Inumio ${version} is available. Open Admin → Server to install it.`);
+}
+
 function renderAdminUpdates(): void {
   const view = state.adminUpdates;
   adminUpdateCheck.textContent = adminUpdateChecking ? 'Checking…' : 'Check for new versions';
   if (!view) {
     adminUpdateCheck.disabled = true;
+    adminUpdateAuto.checked = false;
+    adminUpdateAuto.disabled = true;
+    adminUpdateAuto.title = 'Update information is unavailable.';
     adminUpdateStatus.dataset.tone = adminUpdateRequestError ? 'error' : '';
     adminUpdateStatus.textContent = adminUpdateRequestError ?? 'Update information is unavailable.';
     adminUpdateFeed.textContent = '';
@@ -8262,6 +8307,21 @@ function renderAdminUpdates(): void {
     return;
   }
   adminUpdateCheck.disabled = adminUpdateChecking || !view.checkAvailable;
+  adminUpdateAuto.checked = view.autoCheck;
+  adminUpdateAuto.disabled = adminUpdateSettingsBusy || !view.checkAvailable;
+  if (!view.checkAvailable) {
+    adminUpdateAuto.title =
+      view.unavailableReason ?? 'This installation cannot check for new versions.';
+  } else {
+    adminUpdateAuto.removeAttribute('title');
+  }
+  const release =
+    view.lastAttempt?.outcome === 'available' ? view.lastAttempt.release : undefined;
+  state.availableUpdate = release
+    ? { version: release.version, releaseId: release.releaseId }
+    : undefined;
+  renderAdminMenuBadges();
+  if (release) announceAvailableUpdate(release.version, release.releaseId);
   adminUpdateFeed.textContent = view.feedUrl
     ? `${view.feedSource === 'development' ? 'Local development feed' : 'Update feed'}: ${view.feedUrl}`
     : '';
@@ -8278,7 +8338,9 @@ function renderAdminUpdates(): void {
   } else {
     const attempt = view.lastAttempt;
     if (!attempt) {
-      adminUpdateStatus.textContent = 'No check has been run. Inumio will not check on its own.';
+      adminUpdateStatus.textContent = view.autoCheck
+        ? 'No check has been run yet. Automatic checks are on.'
+        : 'No check has been run yet. Automatic checks are off.';
     } else if (attempt.outcome === 'available' && attempt.release) {
       adminUpdateStatus.textContent = `Inumio ${attempt.release.version} is available (checked ${updateWhen(attempt.at)}).`;
     } else if (attempt.outcome === 'up-to-date') {
@@ -8334,6 +8396,49 @@ async function checkForUpdates(): Promise<void> {
     }
     adminUpdateRequestError = error instanceof Error ? error.message : 'The update check could not be started.';
   } finally {
+    adminUpdateChecking = false;
+  }
+  renderAdminUpdates();
+}
+
+async function setAutomaticUpdateChecks(enabled: boolean): Promise<void> {
+  const current = state.adminUpdates;
+  if (!current || adminUpdateSettingsBusy) {
+    if (!current) adminUpdateAuto.checked = false;
+    return;
+  }
+  if (enabled && !current.checkAvailable) {
+    adminUpdateAuto.checked = current.autoCheck;
+    showToast(current.unavailableReason ?? 'Update checking is unavailable on this installation.');
+    return;
+  }
+  adminUpdateSettingsBusy = true;
+  adminUpdateRequestError = undefined;
+  if (enabled) adminUpdateChecking = true;
+  renderAdminUpdates();
+  try {
+    state.adminUpdates = await api<AdminUpdatesView>('/api/admin/updates/settings', {
+      method: 'PATCH',
+      body: JSON.stringify({ autoCheck: enabled }),
+    });
+    if (!enabled) {
+      showToast('Automatic update checks disabled.');
+    } else if (state.adminUpdates.lastAttempt?.outcome !== 'available') {
+      // When the immediate check finds a version, renderAdminUpdates announces it;
+      // a generic "enabled" toast must not overwrite that more useful message.
+      showToast('Automatic update checks enabled. Inumio will check periodically.');
+    }
+  } catch (error) {
+    adminUpdateAuto.checked = current.autoCheck;
+    if (error instanceof ApiError && error.status === 401) {
+      adminUpdateSettingsBusy = false;
+      adminUpdateChecking = false;
+      showLogin();
+      return;
+    }
+    handleApiError(error, 'Could not save the automatic update check setting.');
+  } finally {
+    adminUpdateSettingsBusy = false;
     adminUpdateChecking = false;
   }
   renderAdminUpdates();
@@ -11528,6 +11633,9 @@ adminEmojiSearch.addEventListener('input', () => {
 });
 adminRestartButton.addEventListener('click', () => void restartServer());
 adminUpdateCheck.addEventListener('click', () => void checkForUpdates());
+adminUpdateAuto.addEventListener('change', () => {
+  void setAutomaticUpdateChecks(adminUpdateAuto.checked);
+});
 roomAiReset.addEventListener('click', () => void resetRoomAi());
 for (const input of roomAiEnabledInputs) {
   input.addEventListener('change', () => {

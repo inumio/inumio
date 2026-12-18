@@ -432,6 +432,7 @@ export interface SocketEvent {
     | 'emoji_display_changed'
     | 'notification'
     | 'registrations_changed'
+    | 'update_available'
     | 'pong'
     | 'error';
   message?: Message;
@@ -463,4 +464,7 @@ export interface SocketEvent {
   /** Set by `registrations_changed`: admin-only queue count and public switch. */
   pendingRegistrations?: number;
   registrationEnabled?: boolean;
+  /** Set by `update_available`: a newer signed release was found for administrators. */
+  updateVersion?: string;
+  updateReleaseId?: string;
 }

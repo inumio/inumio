@@ -1,10 +1,11 @@
 import type { UpdateConfig } from '../server/config.js';
-import type {
-  AdminUpdatesView,
-  UpdateAttempt,
-  UpdateErrorCode,
-  UpdateFeed,
-  UpdateRelease,
+import {
+  UPDATE_AUTO_CHECK_INTERVAL_MS,
+  type AdminUpdatesView,
+  type UpdateAttempt,
+  type UpdateErrorCode,
+  type UpdateFeed,
+  type UpdateRelease,
 } from '../shared/updater.js';
 import {
   fetchUpdateFeed,
@@ -13,7 +14,7 @@ import {
   UpdateNetworkError,
 } from './feed.js';
 import { planUpgradePath } from './path.js';
-import { readUpdateState, writeUpdateState, type UpdateState } from './state.js';
+import { emptyUpdateState, readUpdateState, writeUpdateState, type UpdateState } from './state.js';
 
 export class UpdateCheckUnavailableError extends Error {
   readonly code: UpdateErrorCode | 'check_unavailable';
@@ -32,6 +33,17 @@ export interface UpdateServiceOptions {
   now?: () => Date;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  /** Called once when a check first finds a release not yet announced. */
+  onUpdateAvailable?: (release: UpdateRelease) => void;
+}
+
+/** Whether a scheduled check is due, without performing I/O. */
+export function updateAutoCheckDue(view: AdminUpdatesView, now = Date.now()): boolean {
+  if (!view.autoCheck || !view.checkAvailable) return false;
+  if (!view.lastAttempt) return true;
+  const last = Date.parse(view.lastAttempt.at);
+  if (!Number.isFinite(last)) return true;
+  return now - last >= view.autoCheckIntervalMs;
 }
 
 function timestamp(value: Date): string {
@@ -49,8 +61,8 @@ function errorAttempt(
 
 /**
  * The single place the application asks about releases. A view read performs no network
- * I/O. Only `check()`, entered from an authenticated administrator's explicit action,
- * opens the configured feed connection.
+ * I/O. `check()` opens the configured feed connection when an administrator asks or when
+ * the administrator-enabled automatic check is due; concurrent requests share one check.
  */
 export class UpdateService {
   private readonly update: UpdateConfig;
@@ -59,6 +71,8 @@ export class UpdateService {
   private readonly now: () => Date;
   private readonly fetchImpl: typeof fetch | undefined;
   private readonly timeoutMs: number | undefined;
+  private readonly autoCheckIntervalMs: number;
+  private readonly onUpdateAvailable: ((release: UpdateRelease) => void) | undefined;
   private inFlight: Promise<AdminUpdatesView> | undefined;
 
   constructor(options: UpdateServiceOptions) {
@@ -68,6 +82,9 @@ export class UpdateService {
     this.now = options.now ?? (() => new Date());
     this.fetchImpl = options.fetchImpl;
     this.timeoutMs = options.timeoutMs;
+    this.autoCheckIntervalMs =
+      options.update.autoCheckIntervalMs ?? UPDATE_AUTO_CHECK_INTERVAL_MS;
+    this.onUpdateAvailable = options.onUpdateAvailable;
   }
 
   private hasFeedKey(): boolean {
@@ -93,7 +110,7 @@ export class UpdateService {
   view(): AdminUpdatesView {
     const unavailable = this.unavailableReason();
     const read = this.readStateSafe();
-    const state = read.state ?? { formatVersion: 1 as const };
+    const state = read.state ?? emptyUpdateState();
     const reason = unavailable ?? read.error;
     const applicable = (attempt: UpdateAttempt | undefined): UpdateAttempt | undefined =>
       attempt && attempt.currentVersion === this.currentVersion ? attempt : undefined;
@@ -105,12 +122,36 @@ export class UpdateService {
       channel: this.update.channel,
       feedUrl: this.update.feedUrl ?? null,
       feedSource: this.update.source,
+      autoCheck: state.autoCheck,
+      autoCheckIntervalMs: this.autoCheckIntervalMs,
       ...(reason ? { unavailableReason: reason } : {}),
       ...(applicable(state.lastAttempt) ? { lastAttempt: applicable(state.lastAttempt) } : {}),
       ...(applicable(state.lastSuccessful)
         ? { lastSuccessful: applicable(state.lastSuccessful) }
         : {}),
     };
+  }
+
+  /** Persist the administrator's automatic-check choice without contacting the feed. */
+  setAutoCheck(enabled: boolean): AdminUpdatesView {
+    let state: UpdateState;
+    try {
+      state = readUpdateState(this.update.statePath);
+    } catch {
+      throw new UpdateCheckUnavailableError(
+        'The update check history could not be read; an operator must inspect the updater state.',
+        'state_unreadable',
+      );
+    }
+    try {
+      writeUpdateState(this.update.statePath, { ...state, autoCheck: enabled });
+    } catch {
+      throw new UpdateCheckUnavailableError(
+        'The automatic update check setting could not be saved.',
+        'state_unreadable',
+      );
+    }
+    return this.view();
   }
 
   /**
@@ -269,6 +310,17 @@ export class UpdateService {
         at: timestamp(checkedAt),
       };
     }
+    let notification: UpdateRelease | undefined;
+    if (
+      attempt.outcome === 'available' &&
+      attempt.release &&
+      state.notifiedReleaseId !== attempt.release.releaseId
+    ) {
+      // Mark the announcement in the same durable write as the check result. A restarted
+      // or reconnected installation therefore does not toast the same release again.
+      next.notifiedReleaseId = attempt.release.releaseId;
+      notification = attempt.release;
+    }
     try {
       writeUpdateState(this.update.statePath, next);
     } catch {
@@ -276,6 +328,14 @@ export class UpdateService {
         'The update check result could not be saved; Inumio will not use an unrecorded result.',
         'state_unreadable',
       );
+    }
+    if (notification) {
+      try {
+        this.onUpdateAvailable?.(notification);
+      } catch {
+        // The durable check result is still valid; a live notification is best effort.
+        console.warn('update notification could not be delivered');
+      }
     }
     return this.view();
   }

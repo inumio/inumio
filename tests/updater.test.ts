@@ -24,7 +24,17 @@ import {
   type UpdateFeed,
   type UpdateTrustedKey,
 } from '../src/shared/updater.js';
-import { destroyTestApp, login, makeUser, openTestApp, request, type TestContext } from './helpers.js';
+import {
+  connectSocket,
+  destroyTestApp,
+  login,
+  makeUser,
+  openTestApp,
+  request,
+  waitForEvent,
+  type TestContext,
+} from './helpers.js';
+import { readUpdateState } from '../src/updater/state.js';
 
 function makeFeedKey(role: 'feed' | 'release' = 'feed'): {
   privateKey: crypto.KeyObject;
@@ -101,6 +111,15 @@ function signedFeed(key: ReturnType<typeof makeFeedKey>, payload: UpdateFeed): S
   return signUpdateEnvelope(payload, [{ keyId: key.trusted.keyId, privateKey: key.privateKey }]);
 }
 
+async function waitFor(predicate: () => boolean, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error('condition was not met before the timeout');
+}
+
 function updateConfig(
   dir: string,
   feedUrl: string,
@@ -115,6 +134,7 @@ function updateConfig(
     uploadDir: path.join(dir, 'update-uploads'),
     maxPackageBytes: 512 * 1024 * 1024,
     assetOrigins: [],
+    autoCheckIntervalMs: 6 * 60 * 60 * 1000,
   };
 }
 
@@ -444,6 +464,7 @@ test('a check without a configured feed is unavailable and does not touch the ne
       uploadDir: path.join(dir, 'update-uploads'),
       maxPackageBytes: 512 * 1024 * 1024,
       assetOrigins: [],
+      autoCheckIntervalMs: 6 * 60 * 60 * 1000,
     },
   });
   t.after(async () => {
@@ -512,4 +533,171 @@ test('a signed feed can bind a package archive without losing URL or identity ch
       pattern,
     );
   }
+});
+
+test('automatic update checks are off by default and an administrator can toggle them', async (t) => {
+  const key = makeFeedKey();
+  const feed = await startFeed(signedFeed(key, feedPayload()));
+  t.after(() => feed.close());
+  const { context, dir } = await createUpdaterApp(t, feed.url, [key.trusted]);
+  const cookie = await updateAdmin(context);
+
+  const before = await request(context, '/api/admin/updates', { cookie });
+  assert.equal(before.status, 200);
+  const initial = before.body as AdminUpdatesView;
+  assert.equal(initial.autoCheck, false);
+  assert.equal(initial.autoCheckIntervalMs, 6 * 60 * 60 * 1000);
+  assert.equal(feed.requests(), 0, 'automatic checks default to off');
+
+  const enabled = await request(context, '/api/admin/updates/settings', {
+    cookie,
+    method: 'PATCH',
+    body: { autoCheck: true },
+  });
+  assert.equal(enabled.status, 200);
+  const view = enabled.body as AdminUpdatesView;
+  assert.equal(view.autoCheck, true);
+  assert.equal(view.lastAttempt?.outcome, 'available');
+  assert.equal(feed.requests(), 1, 'enabling checks immediately once');
+  const state = readUpdateState(path.join(dir, 'updater-state.json'));
+  assert.equal(state.autoCheck, true);
+  assert.equal(state.notifiedReleaseId, 'test-release-9.9.9');
+
+  const disabled = await request(context, '/api/admin/updates/settings', {
+    cookie,
+    method: 'PATCH',
+    body: { autoCheck: false },
+  });
+  assert.equal(disabled.status, 200);
+  assert.equal((disabled.body as AdminUpdatesView).autoCheck, false);
+  assert.equal(feed.requests(), 1, 'disabling does not contact the feed');
+});
+
+test('periodic checks run only while automatic checking is enabled and due', async (t) => {
+  const key = makeFeedKey();
+  const feed = await startFeed(signedFeed(key, feedPayload()));
+  t.after(() => feed.close());
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inumio-updater-periodic-'));
+  const update = {
+    ...updateConfig(dir, feed.url, [key.trusted]),
+    autoCheckIntervalMs: 150,
+  };
+  const context = await openTestApp(dir, { update }, { updateAutoCheckPollMs: 20 });
+  t.after(() => destroyTestApp(context));
+  const cookie = await updateAdmin(context);
+
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  assert.equal(feed.requests(), 0, 'the default-off setting must not check at startup');
+
+  const enabled = await request(context, '/api/admin/updates/settings', {
+    cookie,
+    method: 'PATCH',
+    body: { autoCheck: true },
+  });
+  assert.equal(enabled.status, 200);
+  await waitFor(() => feed.requests() >= 2);
+
+  const disabled = await request(context, '/api/admin/updates/settings', {
+    cookie,
+    method: 'PATCH',
+    body: { autoCheck: false },
+  });
+  assert.equal(disabled.status, 200);
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  const settled = feed.requests();
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  assert.equal(feed.requests(), settled, 'a disabled setting must stop further checks');
+});
+
+test('an available release is announced once to live administrators only', async (t) => {
+  const key = makeFeedKey();
+  const feed = await startFeed(signedFeed(key, feedPayload()));
+  t.after(() => feed.close());
+  const { context, dir } = await createUpdaterApp(t, feed.url, [key.trusted]);
+  const adminCookie = await updateAdmin(context);
+  await makeUser(context, 'member');
+  const member = await login(context, 'member');
+  const adminSocket = await connectSocket(context, adminCookie);
+  const memberSocket = await connectSocket(context, member.cookie);
+  t.after(() => {
+    adminSocket.close();
+    memberSocket.close();
+  });
+
+  const adminAnnouncement = waitForEvent(
+    adminSocket,
+    (event) => event.type === 'update_available',
+  );
+  const memberAnnouncement = waitForEvent(
+    memberSocket,
+    (event) => event.type === 'update_available',
+    300,
+  );
+  const checked = await request(context, '/api/admin/updates/check', {
+    cookie: adminCookie,
+    method: 'POST',
+  });
+  assert.equal(checked.status, 200);
+  const event = await adminAnnouncement;
+  assert.equal(event.updateVersion, '9.9.9');
+  assert.equal(event.updateReleaseId, 'test-release-9.9.9');
+  await assert.rejects(memberAnnouncement);
+
+  const state = readUpdateState(path.join(dir, 'updater-state.json'));
+  assert.equal(state.notifiedReleaseId, 'test-release-9.9.9');
+  const repeat = waitForEvent(
+    adminSocket,
+    (candidate) => candidate.type === 'update_available',
+    300,
+  );
+  const second = await request(context, '/api/admin/updates/check', {
+    cookie: adminCookie,
+    method: 'POST',
+  });
+  assert.equal(second.status, 200);
+  await assert.rejects(repeat);
+});
+
+test('automatic checks cannot be enabled without a feed and remain admin-only', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inumio-updater-auto-none-'));
+  const context = await openTestApp(dir, {
+    update: {
+      channel: 'stable',
+      trustedKeys: [],
+      source: 'none',
+      statePath: path.join(dir, 'state.json'),
+      uploadDir: path.join(dir, 'update-uploads'),
+      maxPackageBytes: 512 * 1024 * 1024,
+      assetOrigins: [],
+      autoCheckIntervalMs: 6 * 60 * 60 * 1000,
+    },
+  });
+  t.after(() => destroyTestApp(context));
+  await makeUser(context, 'ordinary');
+  const ordinaryCookie = (await login(context, 'ordinary')).cookie;
+  const adminCookie = await updateAdmin(context);
+
+  const forbidden = await request(context, '/api/admin/updates/settings', {
+    cookie: ordinaryCookie,
+    method: 'PATCH',
+    body: { autoCheck: true },
+  });
+  assert.equal(forbidden.status, 403);
+  const denied = await request(context, '/api/admin/updates/settings', {
+    cookie: adminCookie,
+    method: 'PATCH',
+    body: { autoCheck: true },
+  });
+  assert.equal(denied.status, 409);
+  assert.equal((denied.body as { code?: string }).code, 'update_check_unavailable');
+  const view = await request(context, '/api/admin/updates', { cookie: adminCookie });
+  assert.equal((view.body as AdminUpdatesView).autoCheck, false);
+});
+
+test('older update state files default automatic checks to off', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inumio-updater-old-state-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'state.json');
+  fs.writeFileSync(file, JSON.stringify({ formatVersion: 1 }));
+  assert.equal(readUpdateState(file).autoCheck, false);
 });

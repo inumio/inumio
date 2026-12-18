@@ -4,7 +4,11 @@ import { fileURLToPath } from 'node:url';
 import { readPackageVersion } from './version.js';
 import { readUpdateTrust } from '../updater/trust.js';
 import { validateUpdateFeedUrl } from '../updater/feed.js';
-import { UPDATE_CHANNEL_PATTERN, type UpdateTrustedKey } from '../shared/updater.js';
+import {
+  UPDATE_AUTO_CHECK_INTERVAL_MS,
+  UPDATE_CHANNEL_PATTERN,
+  type UpdateTrustedKey,
+} from '../shared/updater.js';
 import type { AttemptLimit } from './rate-limit.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -50,6 +54,8 @@ export interface UpdateConfig {
   maxPackageBytes: number;
   /** Origins a signed package download, including redirects, may use. */
   assetOrigins: string[];
+  /** Delay between automatic checks after an administrator enables them. */
+  autoCheckIntervalMs: number;
 }
 
 export interface WebSocketLimits {
@@ -209,6 +215,11 @@ function loadUpdateConfig(nodeEnv: string, dbPath: string): UpdateConfig {
     process.env.INUMIO_UPDATE_UPLOADS ?? path.join(path.dirname(dbPath), 'update-uploads'),
   );
   const maxPackageBytes = envInt('INUMIO_UPDATE_PACKAGE_LIMIT', 512 * 1024 * 1024);
+  const autoCheckHours = envInt(
+    'INUMIO_UPDATE_AUTO_CHECK_HOURS',
+    UPDATE_AUTO_CHECK_INTERVAL_MS / (60 * 60 * 1000),
+  );
+  const autoCheckIntervalMs = autoCheckHours * 60 * 60 * 1000;
   const base: UpdateConfig = {
     channel: 'stable',
     trustedKeys: [],
@@ -217,6 +228,7 @@ function loadUpdateConfig(nodeEnv: string, dbPath: string): UpdateConfig {
     uploadDir,
     maxPackageBytes,
     assetOrigins: [],
+    autoCheckIntervalMs,
     ...(controlRaw ? { controlSocket: path.resolve(controlRaw) } : {}),
     ...(stagingRaw ? { stagingDir: path.resolve(stagingRaw) } : {}),
   };

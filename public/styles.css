@@ -3003,6 +3003,45 @@ button {
   color: #c92a2a;
 }
 
+.admin-update-auto {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 10px 0 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--surface);
+  border-radius: var(--radius-md);
+  background: #f8fafc;
+  cursor: pointer;
+}
+
+.admin-update-auto input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  accent-color: var(--accent);
+}
+
+.admin-update-auto-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.admin-update-auto-title {
+  color: var(--text-strong);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+}
+
+.admin-update-auto-help {
+  color: var(--text-info);
+  font-size: 0.6875rem;
+  line-height: 1rem;
+}
+
 .admin-update-feed {
   margin: 4px 0 0;
   color: var(--text-info);
@@ -8997,6 +9036,10 @@ img.emoji {
 
 .user-menu-item .pending-badge {
   margin-left: 5px;
+}
+
+.pending-badge.update-badge {
+  background: var(--accent);
 }
 
 .admin-tab-count {

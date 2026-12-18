@@ -265,10 +265,44 @@ The bootstrap:
 - keeps the previous unit, environment, manifest and trust files in a root-only backup
   directory under `/etc/inumio/`.
 
+### Official GitHub feed
+
+The public Inumio repository publishes a signed stable feed and its public trust file:
+
+- feed: `https://raw.githubusercontent.com/inumio/inumio/main/updates/stable.json`
+- trust: `https://raw.githubusercontent.com/inumio/inumio/main/updates/update-trust.json`
+
+Download the trust file and bootstrap the installed release with the feed and GitHub's
+release-asset origins. Use the same options with `--dry-run` first.
+
+```bash
+curl -fsSL -o /tmp/inumio-update-trust.json \
+  https://raw.githubusercontent.com/inumio/inumio/main/updates/update-trust.json
+sudo /opt/inumio/current/runtime/node \
+  /opt/inumio/current/dist/updater/bootstrap-main.js \
+  --trust /tmp/inumio-update-trust.json \
+  --feed https://raw.githubusercontent.com/inumio/inumio/main/updates/stable.json \
+  --asset-origin https://github.com \
+  --asset-origin https://release-assets.githubusercontent.com \
+  --dry-run
+```
+
+Remove `--dry-run` to apply. The updater fetches the feed and packages
+without credentials; it never sends GitHub credentials, cookies or a workspace
+identifier. The public repository and its release assets must therefore be readable
+without authentication. The two origins cover the initial package URL and GitHub's
+release-asset redirect. The feed is refreshed and re-signed with each published release,
+and its signed expiry is part of the check; an installation that cannot verify a current
+feed will not treat an expired or rewritten index as a release.
+
 After it succeeds, sign in as an administrator and open **Admin → Server**. With no feed
 configured, **Update Inumio…** accepts a signed package upload. With a feed, run the
-explicit check first and the wizard can download the checked release. The update and
-restore jobs are visible from the same panel.
+explicit check first and the wizard can download the checked release. Automatic checks
+are off by default; toggling **Check for new versions automatically** runs one check and
+then checks about every six hours (`INUMIO_UPDATE_AUTO_CHECK_HOURS` overrides the
+interval). When a newer release appears, Inumio notifies administrators in the app;
+checking never downloads or installs anything. The update and restore jobs are visible
+from the same panel.
 
 During an update the same address serves the maintenance page while the app is stopped;
 the page reloads until the new release is healthy. If the controller or app must be
@@ -436,7 +470,8 @@ journalctl -u inumio.service -n 80 --no-pager
 The installed release is immutable. Signed releases can be updated after the root
 bootstrap above; without it, the installation is fresh-install only. Node security updates
 are carried by a new Inumio release; host Ubuntu updates remain the operator's work. The
-installer does not fetch or enable automatic updates.
+installer leaves automatic update checks off; an administrator can opt in from
+**Admin → Server**, and checking alone never downloads or installs an update.
 
 This candidate is fresh-install only. It refuses an existing target and does not adopt an
 old checkout, an old service or an existing data directory. It has no

@@ -45,6 +45,8 @@ export interface Realtime {
   broadcast(roomId: string, event: SocketEvent): void;
   broadcastAll(event: SocketEvent): void;
   broadcastToUser(userId: string, event: SocketEvent): void;
+  /** Send an event to every live socket whose account currently has the admin role. */
+  broadcastAdmins(event: SocketEvent): void;
   /**
    * True when any live socket of `userId` reports that its page is focused on `roomId`.
    * Notifications use it to stay quiet for the whole account instead of one tab.
@@ -291,6 +293,12 @@ export function createRealtime(db: DB, config: Config): Realtime {
     }
   }
 
+  function broadcastAdmins(event: SocketEvent): void {
+    for (const client of clients) {
+      if (client.user.role === 'admin') send(client, event);
+    }
+  }
+
   function isViewingRoom(userId: string, roomId: string): boolean {
     for (const client of clients) {
       if (client.user.id === userId && client.viewingRoomId === roomId) return true;
@@ -359,6 +367,7 @@ export function createRealtime(db: DB, config: Config): Realtime {
     broadcast,
     broadcastAll,
     broadcastToUser,
+    broadcastAdmins,
     isViewingRoom,
     restrictRoom,
     setHooks,
