@@ -1,0 +1,20 @@
+# Inumio release
+
+This archive is a self-contained Inumio release for Ubuntu 22.04 or 24.04 LTS on x86_64.
+It contains the application, the bundled Node runtime, production dependencies, the
+installer, database migrations, the updater bootstrap/controller, and license/notice files.
+
+Start with [INSTALL.md](INSTALL.md). The top-level `install.sh` performs the fresh install;
+the browser then completes first-run setup and prints an admin setup link. Manage the
+workspace and optional AI engine configuration from Admin after installation.
+
+Release-specific AI endpoints, credentials, workspace data, build checkouts, signing keys
+and internal deployment notes are intentionally not included. Configure the optional AI
+engine URL and key in Admin -> AI, or through the installation's protected AI environment
+file. No AI engine endpoint is prefilled.
+
+Inumio is licensed under the Apache License, Version 2.0. See `LICENSE` and `NOTICE` in
+this archive; third-party notices are in `THIRD-PARTY-NOTICES.md`.
+
+Keep `inumio-release.json` and its signature with the archive and preserve owner-only access
+to installation keys and environment files.

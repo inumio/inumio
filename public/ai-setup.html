@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta name="referrer" content="no-referrer">
+    <title>AI Agent Setup · Inumio</title>
+    <link rel="icon" href="/favicon.ico" sizes="any">
+    <link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32x32.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="/brand/apple-touch-icon.png">
+    <link rel="manifest" href="/brand/site.webmanifest">
+    <meta name="theme-color" content="#0163eb">
+    <link rel="preload" href="/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="/brand/inumio-mark-512.png" as="image" type="image/png">
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body class="setup-body">
+    <div class="setup-shell">
+      <aside class="setup-rail">
+        <div class="setup-brand">
+          <img class="setup-brand-mark" src="/brand/inumio-mark-512.png" alt="" width="34" height="34">
+          <span class="setup-brand-name">Inumio</span>
+        </div>
+
+        <div class="setup-rail-copy">
+          <p class="setup-rail-kicker">AI agent setup</p>
+          <p class="setup-rail-title">Give your workspace an assistant.</p>
+          <p class="setup-rail-text">Five short steps to connect an engine, choose a model, name the agent, turn on vision and check the timezone.</p>
+        </div>
+
+        <div class="setup-progress" aria-label="AI agent setup progress">
+          <div class="setup-mobile-progress" aria-hidden="true">
+            <span id="wizard-mobile-step">Step 1 of 5</span>
+            <span class="setup-mobile-bars">
+              <span data-wizard-bar="1"></span>
+              <span data-wizard-bar="2"></span>
+              <span data-wizard-bar="3"></span>
+              <span data-wizard-bar="4"></span>
+              <span data-wizard-bar="5"></span>
+            </span>
+          </div>
+          <ol class="setup-steps" id="wizard-steps">
+            <li class="setup-step" data-wizard-step-indicator="1">
+              <span class="setup-step-dot" aria-hidden="true">1</span>
+              <span class="setup-step-label">Connect</span>
+            </li>
+            <li class="setup-step" data-wizard-step-indicator="2">
+              <span class="setup-step-dot" aria-hidden="true">2</span>
+              <span class="setup-step-label">Model</span>
+            </li>
+            <li class="setup-step" data-wizard-step-indicator="3">
+              <span class="setup-step-dot" aria-hidden="true">3</span>
+              <span class="setup-step-label">Agent</span>
+            </li>
+            <li class="setup-step" data-wizard-step-indicator="4">
+              <span class="setup-step-dot" aria-hidden="true">4</span>
+              <span class="setup-step-label">Vision</span>
+            </li>
+            <li class="setup-step" data-wizard-step-indicator="5">
+              <span class="setup-step-dot" aria-hidden="true">5</span>
+              <span class="setup-step-label">Test</span>
+            </li>
+          </ol>
+        </div>
+
+        <div class="setup-rail-footer">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2"></rect><path d="M8 10V7a4 4 0 0 1 8 0v3"></path></svg>
+          <span>Your engine key is stored on this server and never displayed again.</span>
+        </div>
+      </aside>
+
+      <main class="setup-main">
+        <div class="setup-topline">
+          <span class="setup-topline-label">Inumio</span>
+          <span class="setup-topline-context">AI agent setup</span>
+        </div>
+
+        <div class="setup-stage">
+          <section class="setup-loading-view" id="wizard-loading" aria-live="polite">
+            <span class="setup-spinner" aria-hidden="true"></span>
+            <p>Checking the AI configuration…</p>
+          </section>
+
+          <section class="setup-status-view" id="wizard-access" hidden>
+            <span class="setup-status-icon setup-status-icon-warn" aria-hidden="true">!</span>
+            <h1 tabindex="-1">Administrator access needed</h1>
+            <p class="setup-lede">AI Agent Setup is available to workspace administrators. Sign in with an administrator account, then open Admin → AI.</p>
+            <a class="setup-button setup-button-primary" href="/login">Go to sign in</a>
+          </section>
+
+          <section class="setup-status-view" id="wizard-offline" hidden>
+            <span class="setup-status-icon setup-status-icon-warn" aria-hidden="true">!</span>
+            <h1 tabindex="-1">We can’t reach Inumio</h1>
+            <p class="setup-lede">This browser could not talk to the server. Nothing has been changed.</p>
+            <button class="setup-button setup-button-primary" id="wizard-retry" type="button">Try again</button>
+          </section>
+
+          <form class="setup-form" id="wizard-form" method="post" action="/ai-setup" novalidate hidden>
+            <div class="setup-alert" id="wizard-alert" role="alert" hidden></div>
+
+            <section class="setup-panel" data-wizard-panel="1">
+              <p class="setup-eyebrow">Step 1 of 5</p>
+              <h1 tabindex="-1">Connect your engine</h1>
+              <p class="setup-lede">Inumio talks to an OpenAI-compatible engine. Enter its base URL and API key, then test the connection before moving on.</p>
+
+              <div class="setup-field">
+                <label for="ai-engine-url">Engine base URL</label>
+                <input id="ai-engine-url" name="baseUrl" type="url" inputmode="url" autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="1000" placeholder="http://host:8080/v1" required aria-describedby="ai-engine-url-help ai-engine-url-error">
+                <p class="setup-help" id="ai-engine-url-help">The OpenAI-compatible address, usually ending in <code>/v1</code>.</p>
+                <p class="setup-field-error" id="ai-engine-url-error" data-wizard-error-for="engine.baseUrl" hidden></p>
+              </div>
+
+              <div class="setup-field">
+                <label for="ai-engine-key">API key</label>
+                <div class="setup-input-action">
+                  <input id="ai-engine-key" name="apiKey" type="password" autocomplete="new-password" spellcheck="false" autocapitalize="off" maxlength="4096" aria-describedby="ai-engine-key-help ai-engine-key-error">
+                  <button class="setup-reveal" type="button" data-wizard-reveal="ai-engine-key" aria-label="Show API key">Show</button>
+                </div>
+                <p class="setup-help" id="ai-engine-key-help">Write-only. The server tests the key and stores it; it is never shown again.</p>
+                <p class="setup-field-error" id="ai-engine-key-error" data-wizard-error-for="engine.apiKey" hidden></p>
+              </div>
+
+              <div class="ai-connect-test">
+                <button class="setup-button setup-button-quiet" id="ai-connection-test" type="button">Test connection</button>
+                <p class="ai-connect-status" id="ai-connection-status" role="status" aria-live="polite"></p>
+              </div>
+              <div class="ai-connect-result" id="ai-connection-result" role="status" aria-live="polite" hidden></div>
+
+              <p class="setup-panel-note">The test calls the engine’s health check and <code>/v1/models</code>. Nothing is saved until you continue.</p>
+            </section>
+
+            <section class="setup-panel" data-wizard-panel="2" hidden>
+              <p class="setup-eyebrow">Step 2 of 5</p>
+              <h1 tabindex="-1">Choose a model</h1>
+              <p class="setup-lede">This is the model the agent asks for. The engine’s loaded model is shown when it reports one.</p>
+
+              <div class="setup-field">
+                <label for="ai-model-select">Model</label>
+                <select id="ai-model-select" class="ai-wizard-select" aria-describedby="ai-model-help ai-model-error"></select>
+                <p class="setup-help" id="ai-model-help">Models come from the connection test, so the list matches what this engine actually advertises.</p>
+                <p class="setup-field-error" id="ai-model-error" data-wizard-error-for="model.selection" hidden></p>
+              </div>
+
+              <p class="setup-panel-note">Engine default uses whatever the engine resolves when no model is requested. You can change the model at any time in Admin → AI.</p>
+            </section>
+
+            <section class="setup-panel" data-wizard-panel="3" hidden>
+              <p class="setup-eyebrow">Step 3 of 5</p>
+              <h1 tabindex="-1">Name your agent</h1>
+              <p class="setup-lede">This is the name people see on replies and the name the agent answers to. Its @handle follows the name. Add aliases for any other names your team uses.</p>
+
+              <div class="setup-field">
+                <label for="ai-agent-name">Agent name</label>
+                <input id="ai-agent-name" name="displayName" type="text" autocomplete="off" maxlength="80" required aria-describedby="ai-agent-name-help ai-agent-name-error">
+                <p class="setup-help" id="ai-agent-name-help">Shown beside every reply. The account @handle is made from this name — lowercase, with words joined by hyphens.</p>
+                <p class="setup-field-error" id="ai-agent-name-error" data-wizard-error-for="agent.displayName" hidden></p>
+              </div>
+
+              <div class="setup-field">
+                <label for="ai-agent-aliases">Mention aliases <span class="setup-optional">Optional</span></label>
+                <input id="ai-agent-aliases" name="aliases" type="text" autocomplete="off" spellcheck="false" maxlength="300" placeholder="helper, inumio-bot" aria-describedby="ai-agent-aliases-help ai-agent-aliases-error">
+                <p class="setup-help" id="ai-agent-aliases-help">Comma-separated extra names. Each is 2–32 characters; up to 8.</p>
+                <p class="setup-field-error" id="ai-agent-aliases-error" data-wizard-error-for="agent.aliases" hidden></p>
+              </div>
+
+              <div class="ai-agent-preview" aria-label="Agent preview">
+                <span class="ai-agent-preview-avatar" id="ai-agent-preview-avatar" aria-hidden="true">I</span>
+                <div class="ai-agent-preview-main">
+                  <p class="ai-agent-preview-name" id="ai-agent-preview-name">Inumio</p>
+                  <p class="ai-agent-preview-handle" id="ai-agent-preview-handle">@inumio</p>
+                  <p class="ai-agent-preview-names" id="ai-agent-preview-names">Answers to its name.</p>
+                </div>
+              </div>
+
+              <p class="setup-panel-note">The name, @handle and aliases apply when you continue. Renaming an existing agent changes its handle; add the previous handle as an alias if old mentions should keep working.</p>
+            </section>
+
+            <section class="setup-panel" data-wizard-panel="4" hidden>
+              <p class="setup-eyebrow">Step 4 of 5</p>
+              <h1 tabindex="-1">Vision and time zone</h1>
+              <p class="setup-lede">Vision lets the agent see pictures people send: uploads, custom emoji and linked images, within the limits below. Its clock and quiet hours use the workspace timezone.</p>
+
+              <label class="setup-option-card" for="ai-vision-enabled">
+                <span class="setup-option-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                </span>
+                <span class="setup-option-copy">
+                  <span class="setup-switch-title">See images in chat</span>
+                  <span class="setup-switch-help">Forward recent images to the model with the message. Images the engine cannot read are skipped, and overlarge files stay out.</span>
+                </span>
+                <span class="setup-switch">
+                  <input id="ai-vision-enabled" name="visionEnabled" type="checkbox" checked>
+                  <span class="setup-switch-track" aria-hidden="true"><span class="setup-switch-thumb"></span></span>
+                </span>
+              </label>
+              <p class="setup-field-error" data-wizard-error-for="vision.enabled" hidden></p>
+
+              <div class="setup-field ai-vision-count">
+                <label for="ai-vision-max">Images per message</label>
+                <select id="ai-vision-max" class="ai-wizard-select" aria-describedby="ai-vision-max-help ai-vision-max-error"></select>
+                <p class="setup-help" id="ai-vision-max-help">The newest eligible images are sent, up to this many. The default is 4.</p>
+                <p class="setup-field-error" id="ai-vision-max-error" data-wizard-error-for="vision.maxImages" hidden></p>
+              </div>
+
+              <p class="setup-panel-note">Vision is required to finish this setup. You can turn it off later in Admin → AI.</p>
+
+              <div class="setup-field">
+                <label for="ai-timezone-select">Workspace timezone</label>
+                <select id="ai-timezone-select" name="timezone" class="ai-wizard-select" aria-describedby="ai-timezone-help ai-timezone-error"></select>
+                <p class="setup-help" id="ai-timezone-help">Prefilled from first-run setup. The agent's current time and quiet hours use it; changing it here updates the workspace timezone for everyone.</p>
+                <p class="setup-field-error" id="ai-timezone-error" data-wizard-error-for="vision.timezone" hidden></p>
+              </div>
+            </section>
+
+            <section class="setup-panel" data-wizard-panel="5" hidden>
+              <p class="setup-eyebrow">Step 5 of 5</p>
+              <h1 tabindex="-1">Test your agent</h1>
+              <p class="setup-lede">Send a short check through the same engine path replies use. The agent is on when the message test passes.</p>
+
+              <div class="ai-test-card">
+                <div class="ai-test-copy">
+                  <p class="ai-test-title">Message test</p>
+                  <p class="ai-test-help">Ask the agent to greet you. Required before finishing.</p>
+                </div>
+                <button class="setup-button setup-button-quiet" id="ai-test-agent" type="button">Send test message</button>
+              </div>
+              <div class="ai-test-result" id="ai-test-agent-result" role="status" aria-live="polite" hidden></div>
+
+              <div class="ai-test-card">
+                <div class="ai-test-copy">
+                  <p class="ai-test-title">Vision test</p>
+                  <p class="ai-test-help">Send a small image and see whether the engine accepts it. Recommended.</p>
+                </div>
+                <button class="setup-button setup-button-quiet" id="ai-test-vision" type="button">Send test image</button>
+              </div>
+              <div class="ai-test-result" id="ai-test-vision-result" role="status" aria-live="polite" hidden></div>
+
+              <p class="setup-panel-note">Finishing turns on Inumio Intelligence for the workspace. Every value remains editable in Admin → AI.</p>
+            </section>
+
+            <div class="setup-actions ai-wizard-actions">
+              <a class="ai-wizard-exit" href="/">Exit setup</a>
+              <button class="setup-button setup-button-quiet" id="wizard-back" type="button" hidden>Back</button>
+              <button class="setup-button setup-button-primary" id="wizard-next" type="submit">
+                <span id="wizard-next-label">Continue</span>
+                <svg class="setup-button-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"></path></svg>
+              </button>
+            </div>
+            <p class="setup-submit-help" id="wizard-submit-help">You can go back and change any answer before finishing.</p>
+          </form>
+
+          <section class="setup-success" id="wizard-success" hidden>
+            <span class="setup-success-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg>
+            </span>
+            <p class="setup-eyebrow">All set</p>
+            <h1 tabindex="-1">Your AI agent is ready</h1>
+            <p class="setup-lede" id="wizard-success-copy">The assistant is on, named and able to see images. You can start talking to it now.</p>
+            <div class="setup-success-summary">
+              <p><span>Engine</span><strong id="wizard-success-engine">—</strong></p>
+              <p><span>Model</span><strong id="wizard-success-model">—</strong></p>
+              <p><span>Agent</span><strong id="wizard-success-agent">—</strong></p>
+              <p><span>Vision</span><strong id="wizard-success-vision">—</strong></p>
+            </div>
+            <div class="setup-success-actions">
+              <a class="setup-button setup-button-primary" href="/">Open Inumio</a>
+              <p class="setup-next-note">Mention <strong id="wizard-success-mention">@inumio</strong> or start a message with the agent’s name in any channel. Change a room’s behaviour in <strong>Room info → Inumio Intelligence</strong>.</p>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+
+    <noscript>
+      <div class="setup-noscript">AI Agent Setup needs JavaScript. Enable it in this browser, then reload the page.</div>
+    </noscript>
+    <script type="module" src="/assets/ai-setup.js"></script>
+  </body>
+</html>

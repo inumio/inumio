@@ -1,0 +1,157 @@
+# Inumio
+
+Inumio is a self-hosted chat server and web client ideal for a **LAN or private network**. It runs
+as one Node process with SQLite storage, a small browser client, and WebSocket updates. There
+is no cloud account, no telemetry, and no email required or used for account access —
+accounts use **one-time recovery codes** instead. Run it on your secure server, a trusted LAN,
+or behind your TLS proxy; the self-contained release is suited to **air-gapped installs**,
+with a **low threat surface** and a **stable and robust** operating model. AI is optional and
+uses the engine you configure. Channels, direct messages, presence, read receipts, files,
+search, notifications and an administration surface are built in.
+
+**Version:** `0.3.0-rc.2.11` (release candidate).
+**Status:** fresh-install candidate, not a production-cutover claim.
+
+## At a glance
+
+![The Inumio workspace: Inumio Lounge with an in-progress conversation and the Inumio assistant](promo/inumio-workspace.jpg)
+
+A clean look at the workspace.
+
+## Visual walk
+
+The admin flow runs from first-run setup through AI setup, admin screens and updates. The
+client flow starts at registration and continues through the account and Inumio Intelligence
+features.
+
+| Admin flow — setup to updates | Client flow — registration to AI |
+| --- | --- |
+| [![First-run administrator](promo/admin/01-install-setup-first-administrator.png)](promo/admin/01-install-setup-first-administrator.png) | [![User registration](promo/client/01-user-registration.png)](promo/client/01-user-registration.png) |
+| [![AI setup ready](promo/admin/06-ai-setup-ready.png)](promo/admin/06-ai-setup-ready.png) | [![Gated AI in Ask Inumio](promo/client/05-ai-gated-single-turn.png)](promo/client/05-ai-gated-single-turn.png) |
+| [![Update history](promo/admin/16-update-history.png)](promo/admin/16-update-history.png) | [![Every-message AI in Inumio Lounge](promo/client/06-ai-every-message-conversation.png)](promo/client/06-ai-every-message-conversation.png) |
+
+**The admin flow ends at update history. The client flow starts at registration.**
+
+[Browse the full visual walk →](promo/)
+
+## What is here
+
+This repository is the source tree for the application:
+
+- `src/` — server, browser client, shared logic, installer, and assistant integration
+- `public/` — the browser shell, stylesheet, standard emoji, sounds, and brand assets
+- `migrations/` — numbered SQLite migrations, applied at boot
+- `tests/` — the automated suite
+- `seed/` — custom-emoji fixture images used by the test suite
+- `deploy/` — the development-checkout installer and the release installer
+- `docs/install.md` — the operator installation guide
+- `promo/` — annotated product screenshots and the full visual walk
+
+This repository is the public release source. The self-contained Linux release package is
+built from a clean tagged commit of it and published separately; it is not committed here.
+The same signed source feeds the optional browser updater.
+
+## Run from source
+
+Node 22.5 or newer is required.
+
+```bash
+npm ci
+npm run build
+INUMIO_ADMIN_PASSWORD='choose-a-long-password' npm run seed   # local demo database
+npm run start                                                  # http://127.0.0.1:3300
+```
+
+`npm run seed` is for a local demonstration database only. It refuses an installation that
+has already completed the browser setup flow. A deployed installation uses the release
+installer described in [docs/install.md](docs/install.md).
+
+For a development loop:
+
+```bash
+npm run dev
+```
+
+The process listens on `127.0.0.1:3300` by default. Set `HOST` and `PORT` to change that.
+
+## Assistant and optional services
+
+The assistant is off by default. No AI engine or image-service endpoint is prefilled.
+Configure an OpenAI-compatible engine and, if wanted, a web-search provider from
+**Admin → AI**. For a source checkout, the same values can be
+supplied through `state/ai.env`; [docs/ai-env.example](docs/ai-env.example) lists the
+variables. Keep that file private, mode 600, and out of version control. Never commit real
+provider keys.
+
+The chat server itself does not need an AI service. Image generation, vision, web search,
+and the assistant remain disabled until explicitly configured.
+
+## Signed updates and rollback
+
+The release includes an optional, offline-verifiable updater: an administrator must
+explicitly check a configured signed channel, inspect the release, and confirm the
+one-time root bootstrap. Updates stop the application behind a maintenance page, snapshot
+the database and uploads, run the signed migration path, switch releases, and restore the
+previous release automatically if admission fails. Administrators can manually restore a
+retained point or reinstate a rollback safety copy. Nothing checks, downloads or installs
+on a timer.
+
+Release packages are built only from this clean tagged source with
+`npm run package:runtime` and an offline release key.
+
+## Build, test, and package
+
+```bash
+npm run build            # compile the server/client and copy generated assets
+npm run typecheck
+npm test                 # runs the local secret-pattern check first
+npm run package:runtime  # build the Linux x64 release package from a clean tag into ignored release/
+```
+
+`npm test` runs entirely locally and does not require a browser. The release packaging
+step needs the pinned Node runtime tarball, from its local cache or the official Node
+download.
+
+## Installation
+
+The supported deployment path is the self-contained release archive on Ubuntu 22.04 or
+24.04 LTS, x86_64, with systemd. The installer asks about the network mode, installs the
+service, and prints a one-time browser setup link. No default administrator password is
+created.
+
+Read [docs/install.md](docs/install.md) before installing. It covers requirements, the
+network choices, the setup flow, service operation, and the limits of this candidate.
+The supported release is fresh-install only.
+
+## Security and data
+
+- No default password and no unauthenticated first-run takeover.
+- `state/`, `uploads/`, `*.env`, databases, and logs are ignored by Git.
+- Provider keys can be supplied from the environment or saved write-only from **Admin → AI**.
+- The browser UI and API never return saved provider keys.
+- Session cookies are HttpOnly; use the installer's URL/reverse-proxy choices for TLS.
+
+If you find a security problem, contact the Inumio maintainers privately rather than
+opening a public issue with exploit details.
+
+## Project links
+
+- Company: <https://www.inumio.net>
+- Infrastructure and hosting: <https://www.inum.io>
+
+## License
+
+Inumio is licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) and
+[NOTICE](NOTICE).
+
+## Third-party material
+
+The standard emoji artwork and metadata, notification sounds, font, and runtime
+dependencies retain their own licences and notices. The relevant notices are beside the
+assets under `public/` and in the generated release package. Inumio does not include
+third-party chat-server code.
+
+## Development notes
+
+The source tree is intentionally small: TypeScript, plain CSS, no front-end framework and
+no ORM. SQLite is accessed through Node's built-in SQLite binding.

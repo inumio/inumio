@@ -1,0 +1,14 @@
+# Copy to state/ai.env, chmod 600, then fill with your own endpoints and credentials.
+# state/ is gitignored; never commit real values.
+# The engine key can also be set (and rotated) in Admin → AI → Engine; a saved key wins
+# over AI_ENGINE_KEY and removing it falls back to this file.
+AI_ENABLED=false
+AI_ENGINE_URL=http://127.0.0.1:8080/v1
+AI_ENGINE_KEY=
+AI_MODEL=
+AI_SEARCH_PROVIDER=tavily
+AI_SEARCH_ENABLED=false
+AI_SEARCH_KEY=
+AI_IMAGE_BASE_URL=http://127.0.0.1:8188
+AI_IMAGE_ENABLED=false
+AI_MCP_TOKEN=

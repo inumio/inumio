@@ -1,0 +1,52 @@
+{
+  "1": {
+    "class_type": "CheckpointLoaderSimple",
+    "_meta": { "title": "RealVisXL_V5.0_fp16 — pinned, never 'whatever is loaded'" },
+    "inputs": { "ckpt_name": "RealVisXL_V5.0_fp16.safetensors" }
+  },
+  "2": {
+    "class_type": "VAELoader",
+    "_meta": { "title": "fp16-fix VAE — the Volta NaN fix" },
+    "inputs": { "vae_name": "sdxl_vae_fp16fix.safetensors" }
+  },
+  "3": {
+    "class_type": "CLIPTextEncode",
+    "_meta": { "title": "positive — the app replaces the text" },
+    "inputs": { "text": "a lighthouse on a rocky island at dusk, one beam of light", "clip": ["1", 1] }
+  },
+  "4": {
+    "class_type": "CLIPTextEncode",
+    "_meta": { "title": "negative — fixed, not caller-supplied" },
+    "inputs": { "text": "blurry, low resolution, text, letters, watermark, signature", "clip": ["1", 1] }
+  },
+  "5": {
+    "class_type": "EmptyLatentImage",
+    "_meta": { "title": "size pinned at 1024x1024, batch 1" },
+    "inputs": { "width": 1024, "height": 1024, "batch_size": 1 }
+  },
+  "6": {
+    "class_type": "KSampler",
+    "_meta": { "title": "the app replaces seed only; everything else is fixed" },
+    "inputs": {
+      "seed": 20261202,
+      "steps": 30,
+      "cfg": 7.0,
+      "sampler_name": "dpmpp_2m",
+      "scheduler": "karras",
+      "denoise": 1.0,
+      "model": ["1", 0],
+      "positive": ["3", 0],
+      "negative": ["4", 0],
+      "latent_image": ["5", 0]
+    }
+  },
+  "7": {
+    "class_type": "VAEDecode",
+    "inputs": { "samples": ["6", 0], "vae": ["2", 0] }
+  },
+  "8": {
+    "class_type": "SaveImage",
+    "_meta": { "title": "output/ is temporary and can be pruned" },
+    "inputs": { "images": ["7", 0], "filename_prefix": "inumio" }
+  }
+}

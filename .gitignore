@@ -1,0 +1,12 @@
+node_modules/
+.npm-cache/
+dist/
+public/fonts/
+state/
+uploads/
+*.env
+*.log
+*.sqlite*
+__pycache__/
+.DS_Store
+/release/

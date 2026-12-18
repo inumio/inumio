@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta name="referrer" content="no-referrer">
+    <title>Create an account · Inumio</title>
+    <link rel="icon" href="/favicon.ico" sizes="any">
+    <link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32x32.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="/brand/apple-touch-icon.png">
+    <link rel="manifest" href="/brand/site.webmanifest">
+    <meta name="theme-color" content="#0163eb">
+    <link rel="preload" href="/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="/brand/inumio-mark-512.png" as="image" type="image/png">
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body class="setup-body register-body">
+    <div class="setup-shell">
+      <aside class="setup-rail">
+        <div class="setup-brand">
+          <img class="setup-brand-mark" src="/brand/inumio-mark-512.png" alt="" width="34" height="34">
+          <span class="setup-brand-name">Inumio</span>
+        </div>
+
+        <div class="setup-rail-copy">
+          <p class="setup-rail-kicker">Create an account</p>
+          <p class="setup-rail-title">Join your workspace.</p>
+          <p class="setup-rail-text">Choose how you sign in, save a set of recovery codes, then wait for an administrator to approve your account.</p>
+        </div>
+
+        <div class="setup-progress" aria-label="Registration progress">
+          <div class="setup-mobile-progress" aria-hidden="true">
+            <span id="register-mobile-step">Step 1 of 3</span>
+            <span class="setup-mobile-bars">
+              <span data-register-bar="1"></span>
+              <span data-register-bar="2"></span>
+              <span data-register-bar="3"></span>
+            </span>
+          </div>
+          <ol class="setup-steps">
+            <li class="setup-step" data-register-step-indicator="1">
+              <span class="setup-step-dot" aria-hidden="true">1</span>
+              <span class="setup-step-label">Your account</span>
+            </li>
+            <li class="setup-step" data-register-step-indicator="2">
+              <span class="setup-step-dot" aria-hidden="true">2</span>
+              <span class="setup-step-label">Sign-in</span>
+            </li>
+            <li class="setup-step" data-register-step-indicator="3">
+              <span class="setup-step-dot" aria-hidden="true">3</span>
+              <span class="setup-step-label">Recovery codes</span>
+            </li>
+          </ol>
+        </div>
+
+        <div class="setup-rail-footer">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2"></rect><path d="M8 10V7a4 4 0 0 1 8 0v3"></path></svg>
+          <span>Self-hosted. Your account waits for an administrator before it can sign in.</span>
+        </div>
+      </aside>
+
+      <main class="setup-main">
+        <div class="setup-topline">
+          <span class="setup-topline-label">Inumio</span>
+          <span class="setup-topline-context">Create an account</span>
+        </div>
+
+        <div class="setup-stage">
+          <section class="setup-loading-view" id="register-loading" aria-live="polite">
+            <span class="setup-spinner" aria-hidden="true"></span>
+            <p>Checking whether registration is open…</p>
+          </section>
+
+          <section class="setup-status-view" id="register-offline" hidden>
+            <span class="setup-status-icon setup-status-icon-warn" aria-hidden="true">!</span>
+            <h1 tabindex="-1">We can’t check registration</h1>
+            <p class="setup-lede">This browser could not talk to the server. Nothing has been submitted.</p>
+            <button class="setup-button setup-button-primary" id="register-retry" type="button">Try again</button>
+            <p class="setup-link-help">You can also <a href="/login">return to sign in</a>.</p>
+          </section>
+
+          <section class="setup-status-view" id="register-closed" hidden>
+            <span class="setup-status-icon setup-status-icon-warn" aria-hidden="true">!</span>
+            <h1 tabindex="-1">Registration is closed</h1>
+            <p class="setup-lede">An administrator has not opened public registration on this workspace. Ask them to turn it on in Admin → Users.</p>
+            <a class="setup-button setup-button-primary" href="/login">Go to sign in</a>
+          </section>
+
+          <form class="setup-form" id="register-form" method="post" action="/register" novalidate hidden>
+            <div class="setup-alert" id="register-alert" role="alert" hidden></div>
+
+            <section class="setup-panel" data-register-panel="1">
+              <p class="setup-eyebrow">Step 1 of 3</p>
+              <h1 tabindex="-1">Tell us who you are</h1>
+              <p class="setup-lede">This is how you will appear in the workspace. An administrator reviews new accounts before they can sign in.</p>
+
+              <div class="setup-field-row">
+                <div class="setup-field">
+                  <label for="register-name">Your name</label>
+                  <input id="register-name" name="displayName" type="text" autocomplete="name" maxlength="80" required aria-describedby="register-name-help register-name-error">
+                  <p class="setup-help" id="register-name-help">Shown on your messages and in the directory.</p>
+                  <p class="setup-field-error" id="register-name-error" data-register-error="displayName" hidden></p>
+                </div>
+                <div class="setup-field">
+                  <label for="register-username">Username</label>
+                  <input id="register-username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required aria-describedby="register-username-help register-username-error">
+                  <p class="setup-help" id="register-username-help">Used to sign in and mention you.</p>
+                  <p class="setup-field-error" id="register-username-error" data-register-error="username" hidden></p>
+                </div>
+              </div>
+
+              <div class="setup-field">
+                <label for="register-email">Email <span class="setup-optional">Optional</span></label>
+                <input id="register-email" name="email" type="text" inputmode="email" autocomplete="email" autocapitalize="none" spellcheck="false" maxlength="254" aria-describedby="register-email-help register-email-error">
+                <p class="setup-help register-email-note" id="register-email-help">We check only that this looks like a single email address. It is not verified, and it will not be used to sign in, reset your password, or recover your codes.</p>
+                <p class="setup-field-error" id="register-email-error" data-register-error="email" hidden></p>
+              </div>
+            </section>
+
+            <section class="setup-panel" data-register-panel="2" hidden>
+              <p class="setup-eyebrow">Step 2 of 3</p>
+              <h1 tabindex="-1">Choose your sign-in</h1>
+              <p class="setup-lede">You will use this username and password after an administrator approves the account. We will show your recovery codes next.</p>
+
+              <div class="setup-field">
+                <label for="register-password">Password</label>
+                <div class="setup-input-action">
+                  <input id="register-password" name="password" type="password" autocomplete="new-password" maxlength="200" required aria-describedby="register-password-help register-password-error">
+                  <button class="setup-reveal" type="button" data-register-reveal="register-password" aria-label="Show password">Show</button>
+                </div>
+                <p class="setup-help" id="register-password-help">At least 10 characters. A passphrase is welcome.</p>
+                <p class="setup-field-error" id="register-password-error" data-register-error="password" hidden></p>
+              </div>
+
+              <div class="setup-field">
+                <label for="register-confirm-password">Confirm password</label>
+                <div class="setup-input-action">
+                  <input id="register-confirm-password" name="confirmPassword" type="password" autocomplete="new-password" maxlength="200" required aria-describedby="register-confirm-error">
+                  <button class="setup-reveal" type="button" data-register-reveal="register-confirm-password" aria-label="Show password confirmation">Show</button>
+                </div>
+                <p class="setup-field-error" id="register-confirm-error" data-register-error="confirmPassword" hidden></p>
+              </div>
+
+              <p class="setup-panel-note">Next you will save ten one-time recovery codes. They are the only self-service way back in if you forget the password; we do not send anything to the optional email.</p>
+            </section>
+
+            <div class="setup-actions" id="register-actions">
+              <button class="setup-button setup-button-quiet" id="register-back" type="button" hidden>Back</button>
+              <button class="setup-button setup-button-primary" id="register-next" type="submit">
+                <span id="register-next-label">Continue</span>
+                <svg class="setup-button-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"></path></svg>
+              </button>
+            </div>
+            <p class="setup-submit-help" id="register-submit-help">Nothing is created until the final step. You can go back before then.</p>
+          </form>
+
+          <section id="register-recovery" hidden>
+            <p class="setup-eyebrow">Step 3 of 3</p>
+            <h1 tabindex="-1">Save your recovery codes</h1>
+            <p class="setup-lede" id="register-recovery-copy">Your registration is saved, but the account cannot sign in until an administrator approves it. Save these ten codes now. They will work once the account is approved.</p>
+            <div class="account-recovery-codes register-code-panel">
+              <p class="register-code-warning">These codes are shown once. Each works once, and using one leaves the rest valid. We cannot send them to the optional email. Stay on this tab until you have saved them; this tab can restore them on refresh.</p>
+              <ul class="recovery-code-list" id="register-code-list"></ul>
+              <div class="account-recovery-actions">
+                <button class="admin-submit secondary" id="register-copy" type="button">Copy all</button>
+                <span class="register-copy-status" id="register-copy-status" role="status"></span>
+              </div>
+            </div>
+            <label class="admin-check register-code-check" for="register-codes-saved">
+              <input id="register-codes-saved" type="checkbox">
+              I have saved these codes. I understand they will not be shown again.
+            </label>
+            <div class="setup-actions">
+              <a class="setup-button setup-button-quiet" href="/login" id="register-signin-later">Go to sign in</a>
+              <button class="setup-button setup-button-primary" id="register-finish" type="button" disabled>Finish registration</button>
+            </div>
+            <p class="setup-submit-help">If you lose the codes after approval, sign in and generate a new set in My Account → Password &amp; recovery.</p>
+          </section>
+
+          <section class="setup-success" id="register-complete" hidden>
+            <span class="setup-success-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg>
+            </span>
+            <p class="setup-eyebrow">Registration saved</p>
+            <h1 tabindex="-1">Waiting for administrator approval</h1>
+            <p class="setup-lede">You cannot sign in yet. Once an administrator approves your registration, sign in with your username and the password you chose.</p>
+            <div class="setup-success-summary">
+              <p><span>Account</span><strong id="register-complete-name">—</strong></p>
+              <p><span>Username</span><strong id="register-complete-username">—</strong></p>
+              <p><span>Status</span><strong>Awaiting approval</strong></p>
+            </div>
+            <div class="setup-success-actions">
+              <a class="setup-button setup-button-primary" href="/login">Go to sign in</a>
+              <p class="setup-next-note">The sign-in page will explain that the account is waiting if you try too early.</p>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+
+    <noscript>
+      <div class="setup-noscript">Registration needs JavaScript. Enable it in this browser, then reload the page.</div>
+    </noscript>
+    <script type="module" src="/assets/register.js"></script>
+  </body>
+</html>

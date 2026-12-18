@@ -1,0 +1,177 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  closeSocket,
+  connectSocket,
+  createTestApp,
+  destroyTestApp,
+  login,
+  makeUser,
+  request,
+  waitForEvent,
+} from './helpers.js';
+import { getEmojiDisplaySize, saveEmojiDisplaySize } from '../src/server/emoji-display.js';
+import { EMOJI_SIZE_PRESETS } from '../src/shared/emoji.js';
+import type { EmojiDisplaySize } from '../src/shared/emoji.js';
+
+interface DisplayPayload {
+  display: EmojiDisplaySize;
+  presets: typeof EMOJI_SIZE_PRESETS;
+  limits: { min: number; max: number };
+}
+
+function display(
+  width: number,
+  height: number,
+  preset: EmojiDisplaySize['preset'],
+  customWidth = 22,
+  customHeight = 22,
+): EmojiDisplaySize {
+  return { width, height, preset, customWidth, customHeight };
+}
+
+test('emoji display size defaults to the default 22 px medium preset', async (t) => {
+  const context = await createTestApp();
+  await makeUser(context, 'admin', { role: 'admin' });
+  const session = await login(context, 'admin');
+  t.after(() => destroyTestApp(context));
+
+  const anonymous = await request(context, '/api/chat/emoji');
+  assert.equal(anonymous.status, 401);
+
+  const response = await request(context, '/api/chat/emoji', { cookie: session.cookie });
+  assert.equal(response.status, 200);
+  const payload = response.body as DisplayPayload;
+  assert.deepEqual(payload.display, display(22, 22, 'medium'));
+  assert.deepEqual(
+    payload.presets.map((preset) => [preset.key, preset.width, preset.height]),
+    [
+      ['small', 16, 16],
+      ['medium', 22, 22],
+      ['large', 44, 44],
+    ],
+  );
+  assert.deepEqual(payload.limits, { min: 8, max: 128 });
+  assert.deepEqual(getEmojiDisplaySize(context.app.db), display(22, 22, 'medium'));
+});
+
+test('standard presets and the custom row are independent, and every socket hears it', async (t) => {
+  const context = await createTestApp();
+  const admin = await makeUser(context, 'admin', { role: 'admin' });
+  await makeUser(context, 'bob');
+  const adminSession = await login(context, 'admin');
+  const bobSession = await login(context, 'bob');
+  const bobSocket = await connectSocket(context, bobSession.cookie);
+  t.after(async () => {
+    await closeSocket(bobSocket);
+    await destroyTestApp(context);
+  });
+
+  const memberPatch = await request(context, '/api/admin/chat/emoji', {
+    method: 'PATCH',
+    cookie: bobSession.cookie,
+    body: { width: 16, height: 16 },
+  });
+  assert.equal(memberPatch.status, 403);
+
+  const smallEvent = waitForEvent(
+    bobSocket,
+    (event) => event.type === 'emoji_display_changed' && event.emojiDisplay?.preset === 'small',
+  );
+  const small = await request(context, '/api/admin/chat/emoji', {
+    method: 'PATCH',
+    cookie: adminSession.cookie,
+    body: { width: 16, height: 16 },
+  });
+  assert.equal(small.status, 200);
+  assert.deepEqual((small.body as DisplayPayload).display, display(16, 16, 'small'));
+  const event = await smallEvent;
+  assert.deepEqual(event.emojiDisplay, display(16, 16, 'small'));
+
+  // A standard preset leaves the custom row where it was.
+  const large = await request(context, '/api/admin/chat/emoji', {
+    method: 'PATCH',
+    cookie: adminSession.cookie,
+    body: { width: 44, height: 44 },
+  });
+  assert.equal(large.status, 200);
+  assert.deepEqual((large.body as DisplayPayload).display, display(44, 44, 'large'));
+
+  // The custom row changes only the uploaded-image box.
+  const customEvent = waitForEvent(
+    bobSocket,
+    (socketEvent) =>
+      socketEvent.type === 'emoji_display_changed' &&
+      socketEvent.emojiDisplay?.customWidth === 52 &&
+      socketEvent.emojiDisplay?.customHeight === 40,
+  );
+  const custom = await request(context, '/api/admin/chat/emoji', {
+    method: 'PATCH',
+    cookie: adminSession.cookie,
+    body: { customWidth: 52, customHeight: 40 },
+  });
+  assert.equal(custom.status, 200);
+  assert.deepEqual((custom.body as DisplayPayload).display, display(44, 44, 'large', 52, 40));
+  assert.deepEqual((await customEvent).emojiDisplay, display(44, 44, 'large', 52, 40));
+
+  // A custom standard size also leaves the custom row alone.
+  const standardCustom = await request(context, '/api/admin/chat/emoji', {
+    method: 'PATCH',
+    cookie: adminSession.cookie,
+    body: { width: 30, height: 24 },
+  });
+  assert.equal(standardCustom.status, 200);
+  assert.deepEqual((standardCustom.body as DisplayPayload).display, display(30, 24, 'custom', 52, 40));
+  assert.deepEqual(getEmojiDisplaySize(context.app.db), display(30, 24, 'custom', 52, 40));
+
+  const readBack = await request(context, '/api/chat/emoji', { cookie: bobSession.cookie });
+  assert.equal(readBack.status, 200);
+  assert.deepEqual((readBack.body as DisplayPayload).display, display(30, 24, 'custom', 52, 40));
+  const adminRead = await request(context, '/api/admin/chat/emoji', {
+    cookie: adminSession.cookie,
+  });
+  assert.equal(adminRead.status, 200);
+  assert.equal((adminRead.body as DisplayPayload).display.customWidth, 52);
+  assert.equal(admin.id.length > 0, true);
+
+  // An old row has one box for both sets; the missing custom fields fall back to it.
+  context.app.db
+    .prepare('UPDATE app_settings SET value = ? WHERE key = ?')
+    .run(JSON.stringify({ width: 36, height: 28 }), 'emoji_display');
+  assert.deepEqual(getEmojiDisplaySize(context.app.db), display(36, 28, 'custom', 36, 28));
+});
+
+test('invalid emoji display dimensions are refused', async (t) => {
+  const context = await createTestApp();
+  const admin = await makeUser(context, 'admin', { role: 'admin' });
+  const session = await login(context, 'admin');
+  t.after(() => destroyTestApp(context));
+
+  for (const body of [
+    { width: 0, height: 22 },
+    { width: 22, height: 129 },
+    { width: 12.5, height: 22 },
+    { width: 'abc', height: 22 },
+    { width: 22, height: -1 },
+    { customWidth: 0, customHeight: 22 },
+    { customWidth: 22, customHeight: 129 },
+    { customWidth: 3.5, customHeight: 22 },
+  ]) {
+    const response = await request(context, '/api/admin/chat/emoji', {
+      method: 'PATCH',
+      cookie: session.cookie,
+      body,
+    });
+    assert.equal(response.status, 400, JSON.stringify(body));
+  }
+  assert.deepEqual(getEmojiDisplaySize(context.app.db), display(22, 22, 'medium'));
+
+  // The store clamps nothing: it refuses a bad row into the defaults rather than saving it.
+  const saved = saveEmojiDisplaySize(
+    context.app.db,
+    { width: 40, height: 40, customWidth: 48, customHeight: 32 },
+    admin.id,
+  );
+  assert.equal(saved.errors.length, 0);
+  assert.deepEqual(saved.display, display(40, 40, 'custom', 48, 32));
+});

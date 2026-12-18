@@ -1,0 +1,45 @@
+{
+  "name": "inumio",
+  "version": "0.3.0-rc.2.11",
+  "private": true,
+  "description": "Inumio — chat server and web client",
+  "license": "Apache-2.0",
+  "homepage": "https://www.inumio.net",
+  "type": "module",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
+    "emoji:build": "node --disable-warning=ExperimentalWarning --import tsx tools/build-emoji-assets.ts",
+    "favicon:build": "node --disable-warning=ExperimentalWarning --import tsx tools/build-favicons.ts",
+    "dev": "npm run build && tsx watch src/server/index.ts",
+    "start": "node --disable-warning=ExperimentalWarning dist/server/index.js",
+    "seed": "node --disable-warning=ExperimentalWarning --import tsx src/server/seed.ts",
+    "test": "node --disable-warning=ExperimentalWarning --import tsx --test tests/*.test.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "check-secrets": "node --disable-warning=ExperimentalWarning --import tsx tools/check-secrets.ts",
+    "pretest": "npm run check-secrets",
+    "package:runtime": "node --disable-warning=ExperimentalWarning --import tsx tools/package-release.ts",
+    "release:seal": "node --disable-warning=ExperimentalWarning --import tsx tools/seal-release.ts",
+    "release:path": "node --disable-warning=ExperimentalWarning --import tsx tools/release-path.ts",
+    "feed:build": "node --disable-warning=ExperimentalWarning --import tsx tools/build-update-feed.ts",
+    "update:keygen": "node --disable-warning=ExperimentalWarning --import tsx tools/create-update-key.ts",
+    "kit:build": "node --disable-warning=ExperimentalWarning --import tsx tools/build-offline-kit.ts"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.2.8",
+    "argon2": "^0.45.3",
+    "sharp": "^0.35.6",
+    "ws": "^8.23.2"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "@types/pngjs": "^6.0.5",
+    "@types/ws": "^8.18.1",
+    "pixelmatch": "^8.0.0",
+    "pngjs": "^7.0.0",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2"
+  }
+}

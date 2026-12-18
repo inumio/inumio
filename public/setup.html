@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta name="referrer" content="no-referrer">
+    <title>Set up Inumio</title>
+    <link rel="icon" href="/favicon.ico" sizes="any">
+    <link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32x32.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="/brand/apple-touch-icon.png">
+    <link rel="manifest" href="/brand/site.webmanifest">
+    <meta name="theme-color" content="#0163eb">
+    <link rel="preload" href="/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="/brand/inumio-mark-512.png" as="image" type="image/png">
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body class="setup-body">
+    <div class="setup-shell">
+      <aside class="setup-rail">
+        <div class="setup-brand">
+          <img class="setup-brand-mark" src="/brand/inumio-mark-512.png" alt="" width="34" height="34">
+          <span class="setup-brand-name">Inumio</span>
+        </div>
+
+        <div class="setup-rail-copy">
+          <p class="setup-rail-kicker">Workspace setup</p>
+          <p class="setup-rail-title">A calm place for your team to talk.</p>
+          <p class="setup-rail-text">Set up the first account and a few defaults. You can change everything later in Admin.</p>
+        </div>
+
+        <div class="setup-progress" aria-label="Setup progress">
+          <div class="setup-mobile-progress" aria-hidden="true">
+            <span id="setup-mobile-step">Step 1 of 4</span>
+            <span class="setup-mobile-bars">
+              <span data-setup-bar="1"></span>
+              <span data-setup-bar="2"></span>
+              <span data-setup-bar="3"></span>
+              <span data-setup-bar="4"></span>
+            </span>
+          </div>
+          <ol class="setup-steps" id="setup-steps">
+            <li class="setup-step" data-setup-step-indicator="1">
+              <span class="setup-step-dot" aria-hidden="true">1</span>
+              <span class="setup-step-label">Administrator</span>
+            </li>
+            <li class="setup-step" data-setup-step-indicator="2">
+              <span class="setup-step-dot" aria-hidden="true">2</span>
+              <span class="setup-step-label">Starter channel</span>
+            </li>
+            <li class="setup-step" data-setup-step-indicator="3">
+              <span class="setup-step-dot" aria-hidden="true">3</span>
+              <span class="setup-step-label">Defaults</span>
+            </li>
+            <li class="setup-step" data-setup-step-indicator="4">
+              <span class="setup-step-dot" aria-hidden="true">4</span>
+              <span class="setup-step-label">Review</span>
+            </li>
+          </ol>
+        </div>
+
+        <div class="setup-rail-footer">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2"></rect><path d="M8 10V7a4 4 0 0 1 8 0v3"></path></svg>
+          <span>Self-hosted. Your data stays on this server.</span>
+        </div>
+      </aside>
+
+      <main class="setup-main">
+        <div class="setup-topline">
+          <span class="setup-topline-label">Inumio</span>
+          <span class="setup-topline-context">Setup</span>
+        </div>
+
+        <div class="setup-stage">
+          <section class="setup-loading-view" id="setup-loading" aria-live="polite">
+            <span class="setup-spinner" aria-hidden="true"></span>
+            <p>Checking your setup link…</p>
+          </section>
+
+          <section class="setup-link-view" id="setup-link-view" hidden>
+            <span class="setup-overline">Setup access</span>
+            <h1 id="setup-link-heading" tabindex="-1">Use your setup link</h1>
+            <p class="setup-lede" id="setup-link-copy">Open the link that the installer printed, or paste it below.</p>
+            <form class="setup-link-form" id="setup-link-form" method="post" action="/setup" novalidate>
+              <label for="setup-link-input">Setup link</label>
+              <input id="setup-link-input" name="setup-link" type="text" spellcheck="false" autocomplete="off" autocapitalize="none" placeholder="https://chat.example.com/setup#token=…">
+              <p class="setup-field-error" id="setup-link-error" role="alert" hidden></p>
+              <button class="setup-button setup-button-primary" id="setup-link-submit" type="submit">Continue setup</button>
+            </form>
+            <p class="setup-link-help">Treat this link as a secret: it stops working when setup completes. If it has expired, ask the host to issue a fresh one with <code>--new-setup-link</code>.</p>
+          </section>
+
+          <section class="setup-status-view" id="setup-offline-view" hidden>
+            <span class="setup-status-icon setup-status-icon-warn" aria-hidden="true">!</span>
+            <h1 tabindex="-1">We can’t reach Inumio</h1>
+            <p class="setup-lede">This browser could not talk to the server. Your workspace has not been changed.</p>
+            <button class="setup-button setup-button-primary" id="setup-retry" type="button">Try again</button>
+          </section>
+
+          <section class="setup-status-view" id="setup-complete-view" hidden>
+            <span class="setup-status-icon setup-status-icon-check" aria-hidden="true">✓</span>
+            <h1 tabindex="-1">Setup is already complete</h1>
+            <p class="setup-lede">This workspace has been configured. Sign in with the administrator account to continue.</p>
+            <a class="setup-button setup-button-primary" href="/login">Go to sign in</a>
+          </section>
+
+          <form class="setup-form" id="setup-form" method="post" action="/setup" novalidate hidden>
+            <div class="setup-alert" id="setup-alert" role="alert" hidden></div>
+
+            <section class="setup-panel" data-setup-panel="1">
+              <p class="setup-eyebrow">Step 1 of 4</p>
+              <h1 tabindex="-1">Create your administrator</h1>
+              <p class="setup-lede">This is the first account and the one that can manage users, channels and settings.</p>
+
+              <div class="setup-field-row">
+                <div class="setup-field">
+                  <label for="setup-display-name">Your name</label>
+                  <input id="setup-display-name" name="displayName" type="text" autocomplete="name" maxlength="80" required aria-describedby="setup-display-name-help setup-display-name-error">
+                  <p class="setup-help" id="setup-display-name-help">Shown on your messages and in the directory.</p>
+                  <p class="setup-field-error" id="setup-display-name-error" data-error-for="admin.displayName" hidden></p>
+                </div>
+                <div class="setup-field">
+                  <label for="setup-username">Username</label>
+                  <input id="setup-username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required aria-describedby="setup-username-help setup-username-error">
+                  <p class="setup-help" id="setup-username-help">Used to sign in and mention you.</p>
+                  <p class="setup-field-error" id="setup-username-error" data-error-for="admin.username" hidden></p>
+                </div>
+              </div>
+
+              <div class="setup-field">
+                <label for="setup-password">Password</label>
+                <div class="setup-input-action">
+                  <input id="setup-password" name="password" type="password" autocomplete="new-password" maxlength="200" required aria-describedby="setup-password-help setup-password-error">
+                  <button class="setup-reveal" type="button" data-reveal="setup-password" aria-label="Show password">Show</button>
+                </div>
+                <p class="setup-help" id="setup-password-help">At least 10 characters. A passphrase is welcome.</p>
+                <p class="setup-field-error" id="setup-password-error" data-error-for="admin.password" hidden></p>
+              </div>
+
+              <div class="setup-field">
+                <label for="setup-confirm-password">Confirm password</label>
+                <div class="setup-input-action">
+                  <input id="setup-confirm-password" name="confirmPassword" type="password" autocomplete="new-password" maxlength="200" required aria-describedby="setup-confirm-password-error">
+                  <button class="setup-reveal" type="button" data-reveal="setup-confirm-password" aria-label="Show password confirmation">Show</button>
+                </div>
+                <p class="setup-field-error" id="setup-confirm-password-error" data-error-for="admin.confirmPassword" hidden></p>
+              </div>
+            </section>
+
+            <section class="setup-panel" data-setup-panel="2" hidden>
+              <p class="setup-eyebrow">Step 2 of 4</p>
+              <h1 tabindex="-1">Start with a channel</h1>
+              <p class="setup-lede">Every workspace needs a place for the first conversation. You can rename it or make more channels later.</p>
+
+              <div class="setup-field">
+                <label for="setup-channel-title">Channel name</label>
+                <input id="setup-channel-title" name="channelTitle" type="text" value="General" maxlength="80" required aria-describedby="setup-channel-slug setup-channel-title-error">
+                <p class="setup-help" id="setup-channel-slug">Address: <strong>#general</strong></p>
+                <p class="setup-field-error" id="setup-channel-title-error" data-error-for="channel.title" hidden></p>
+              </div>
+
+              <div class="setup-field">
+                <label for="setup-channel-topic">Topic <span class="setup-optional">Optional</span></label>
+                <textarea id="setup-channel-topic" name="channelTopic" rows="3" maxlength="500" aria-describedby="setup-channel-topic-error"></textarea>
+                <p class="setup-help">A short line people see when they open the channel.</p>
+                <p class="setup-field-error" id="setup-channel-topic-error" data-error-for="channel.topic" hidden></p>
+              </div>
+
+              <label class="setup-switch-card" for="setup-channel-private">
+                <span class="setup-switch-copy">
+                  <span class="setup-switch-title">Private channel</span>
+                  <span class="setup-switch-help">Only people you add can see or join it. Leave this off if everyone in the workspace should be able to join.</span>
+                </span>
+                <span class="setup-switch">
+                  <input id="setup-channel-private" name="channelPrivate" type="checkbox">
+                  <span class="setup-switch-track" aria-hidden="true"><span class="setup-switch-thumb"></span></span>
+                </span>
+              </label>
+              <p class="setup-field-error" data-error-for="channel.isPrivate" hidden></p>
+            </section>
+
+            <section class="setup-panel" data-setup-panel="3" hidden>
+              <p class="setup-eyebrow">Step 3 of 4</p>
+              <h1 tabindex="-1">Choose your defaults</h1>
+              <p class="setup-lede">These are the choices most teams want to make before opening the workspace. They stay editable in Admin.</p>
+
+              <div class="setup-field">
+                <label for="setup-timezone">Workspace timezone</label>
+                <select id="setup-timezone" name="timezone" required aria-describedby="setup-timezone-help setup-timezone-error"></select>
+                <p class="setup-help" id="setup-timezone-help">The clock for the workspace. The AI agent's time, quiet hours and other time-based features use it; you can change it later in Admin.</p>
+                <p class="setup-field-error" id="setup-timezone-error" data-error-for="options.timezone" hidden></p>
+              </div>
+
+              <label class="setup-option-card" for="setup-files">
+                <span class="setup-option-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><path d="M20 11.5 12 19.5a4.5 4.5 0 0 1-6.4-6.4l8-8a3 3 0 0 1 4.3 4.3l-8 8a1.5 1.5 0 0 1-2.1-2.1l7.4-7.4"></path></svg>
+                </span>
+                <span class="setup-option-copy">
+                  <span class="setup-switch-title">File attachments</span>
+                  <span class="setup-switch-help">Let people share images, video and text files. The server’s upload size limit still applies.</span>
+                </span>
+                <span class="setup-switch">
+                  <input id="setup-files" name="fileSharing" type="checkbox" checked>
+                  <span class="setup-switch-track" aria-hidden="true"><span class="setup-switch-thumb"></span></span>
+                </span>
+              </label>
+
+              <label class="setup-option-card" for="setup-detailed-receipts">
+                <span class="setup-option-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><path d="M4 12.5 9 17l11-11"></path></svg>
+                </span>
+                <span class="setup-option-copy">
+                  <span class="setup-switch-title">Detailed read receipts</span>
+                  <span class="setup-switch-help">Show who has read a message in its <strong>Read by</strong> list. The single read check on messages stays on either way.</span>
+                </span>
+                <span class="setup-switch">
+                  <input id="setup-detailed-receipts" name="detailedReadReceipts" type="checkbox" checked>
+                  <span class="setup-switch-track" aria-hidden="true"><span class="setup-switch-thumb"></span></span>
+                </span>
+              </label>
+
+              <p class="setup-panel-note">You can fine-tune upload types and read receipt behaviour later in Admin → Chat.</p>
+            </section>
+
+            <section class="setup-panel" data-setup-panel="4" hidden>
+              <p class="setup-eyebrow">Step 4 of 4</p>
+              <h1 tabindex="-1">Review and finish</h1>
+              <p class="setup-lede">One last look. Finishing creates the account and channel together; if something fails, nothing is left half-configured.</p>
+
+              <div class="setup-review">
+                <div class="setup-review-row">
+                  <div class="setup-review-main">
+                    <p class="setup-review-label">Administrator</p>
+                    <p class="setup-review-value" id="setup-review-admin">—</p>
+                    <p class="setup-review-detail" id="setup-review-admin-username">—</p>
+                  </div>
+                  <button class="setup-edit" type="button" data-setup-goto="1">Edit</button>
+                </div>
+                <div class="setup-review-row">
+                  <div class="setup-review-main">
+                    <p class="setup-review-label">Starter channel</p>
+                    <p class="setup-review-value" id="setup-review-channel">—</p>
+                    <p class="setup-review-detail" id="setup-review-channel-detail">—</p>
+                  </div>
+                  <button class="setup-edit" type="button" data-setup-goto="2">Edit</button>
+                </div>
+                <div class="setup-review-row">
+                  <div class="setup-review-main">
+                    <p class="setup-review-label">Starting options</p>
+                    <p class="setup-review-value" id="setup-review-options">—</p>
+                    <p class="setup-review-detail">Editable at any time in Admin.</p>
+                  </div>
+                  <button class="setup-edit" type="button" data-setup-goto="3">Edit</button>
+                </div>
+              </div>
+
+              <div class="setup-review-note">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2"></rect><path d="M8 10V7a4 4 0 0 1 8 0v3"></path></svg>
+                <p>The password is sent only to this server, stored as a hash, and never displayed again.</p>
+              </div>
+            </section>
+
+            <div class="setup-actions">
+              <button class="setup-button setup-button-quiet" id="setup-back" type="button" hidden>Back</button>
+              <button class="setup-button setup-button-primary" id="setup-next" type="submit">
+                <span id="setup-next-label">Continue</span>
+                <svg class="setup-button-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"></path></svg>
+              </button>
+            </div>
+            <p class="setup-submit-help" id="setup-submit-help">You can go back and change any answer before finishing.</p>
+          </form>
+
+          <section class="setup-success" id="setup-success" hidden>
+            <span class="setup-success-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg>
+            </span>
+            <p class="setup-eyebrow">All set</p>
+            <h1 tabindex="-1">Your workspace is ready</h1>
+            <p class="setup-lede" id="setup-success-copy">The administrator account and starter channel are created. You are signed in and can start talking.</p>
+            <div class="setup-success-summary">
+              <p><span>Administrator</span><strong id="setup-success-admin">—</strong></p>
+              <p><span>Starter channel</span><strong id="setup-success-channel">—</strong></p>
+            </div>
+            <div class="setup-success-actions">
+              <a class="setup-button setup-button-primary" id="setup-open-workspace" href="/">Open Inumio</a>
+              <p class="setup-next-note">Next: add people from <strong>Admin → Users</strong>. Options can be changed in <strong>Admin → Chat</strong>.</p>
+            </div>
+            <div class="setup-success-optional" id="setup-ai-optional" hidden>
+              <div class="setup-success-optional-copy">
+                <p class="setup-success-optional-kicker">Optional</p>
+                <p class="setup-success-optional-title">Give your workspace an AI agent</p>
+                <p class="setup-success-optional-text">Connect your engine, choose a model and name the assistant. You can skip this now and run it later from <strong>Admin → AI</strong>.</p>
+              </div>
+              <a class="setup-button setup-button-quiet" id="setup-ai-link" href="/ai-setup">Set up the AI agent</a>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+
+    <noscript>
+      <div class="setup-noscript">Setup needs JavaScript. Enable it in this browser, then reload the page.</div>
+    </noscript>
+    <script type="module" src="/assets/setup.js"></script>
+  </body>
+</html>
