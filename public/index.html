@@ -91,6 +91,9 @@
               <button class="icon-button directory-button" type="button" id="directory-button" title="Directory" aria-label="Directory">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M3 12h18M12 3c2.5 2.6 4 5.7 4 9s-1.5 6.4-4 9c-2.5-2.6-4-5.7-4-9s1.5-6.4 4-9Z"></path></svg>
               </button>
+              <button class="icon-button image-playground-button" type="button" id="image-playground-button" title="Image Playground" aria-label="Image Playground">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l1.4-2h7.2L17 7h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z"></path><circle cx="12" cy="13" r="3.5"></circle></svg>
+              </button>
               <button class="icon-button" type="button" id="font-size-button" title="Increase font size" aria-label="Increase font size">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19 8 5l5 14"></path><path d="M4.6 14.5h6.8"></path><path d="M18.5 19V8"></path><path d="m15.5 11 3-3 3 3"></path></svg>
               </button>
@@ -163,6 +166,83 @@
             </div>
             <div class="directory-nudge" id="directory-nudge" hidden></div>
             <div class="directory-list" id="directory-list"></div>
+          </div>
+        </section>
+
+        <section class="image-playground-pane" id="image-playground-pane" aria-labelledby="image-playground-heading" hidden>
+          <div class="image-playground-scroll">
+            <div class="image-playground-inner">
+              <header class="image-playground-head">
+                <p class="image-playground-eyebrow">Create</p>
+                <h1 class="image-playground-title" id="image-playground-heading">Image Playground</h1>
+                <p class="image-playground-subtitle">Make an image with ComfyUI and keep the ones you like in your private gallery.</p>
+              </header>
+
+              <p class="image-playground-notice" id="image-playground-unavailable" role="status" hidden></p>
+
+              <div id="image-playground-home">
+                <div class="image-playground-layout">
+                  <section class="image-playground-create-card" aria-labelledby="image-playground-create-heading">
+                    <h2 class="image-playground-card-title" id="image-playground-create-heading">Make an image</h2>
+                    <form class="image-playground-form" id="image-playground-form">
+                      <label class="image-playground-label" for="image-playground-prompt">Prompt</label>
+                      <textarea class="image-playground-prompt" id="image-playground-prompt" name="prompt" rows="5" maxlength="2000" placeholder="A lighthouse on a rocky island at dusk…" required></textarea>
+                      <div class="image-playground-field-meta">
+                        <span id="image-playground-counter">0 / 2,000</span>
+                      </div>
+                      <div class="image-playground-controls">
+                        <div class="image-playground-seed-field">
+                          <label class="image-playground-label" for="image-playground-seed">Seed <span class="image-playground-optional">Optional</span></label>
+                          <input class="image-playground-seed" id="image-playground-seed" name="seed" type="number" min="0" max="2147483647" step="1" inputmode="numeric" placeholder="Random" autocomplete="off">
+                          <p class="image-playground-help">Leave this empty for a random seed. Zero is a valid seed.</p>
+                        </div>
+                        <button class="admin-submit image-playground-generate" id="image-playground-generate" type="submit">Generate</button>
+                      </div>
+                    </form>
+                    <p class="image-playground-status" id="image-playground-status" role="status" aria-live="polite" hidden></p>
+                    <section class="image-playground-result" id="image-playground-result" aria-label="Generated image" hidden>
+                      <button class="image-playground-result-open" id="image-playground-result-open" type="button" title="Open generated image" aria-label="Open generated image" aria-haspopup="dialog">
+                        <img id="image-playground-result-image" alt="" draggable="false">
+                      </button>
+                      <div class="image-playground-result-copy">
+                        <p class="image-playground-result-prompt" id="image-playground-result-prompt"></p>
+                        <p class="image-playground-result-meta" id="image-playground-result-meta"></p>
+                        <button class="admin-submit secondary image-playground-save" id="image-playground-save" type="button">Save to gallery</button>
+                      </div>
+                    </section>
+                  </section>
+
+                  <section class="image-playground-gallery" aria-labelledby="image-playground-recent-heading">
+                    <header class="image-playground-gallery-head">
+                      <div>
+                        <p class="image-playground-eyebrow">Private</p>
+                        <h2 class="image-playground-card-title" id="image-playground-recent-heading">Recent images</h2>
+                        <p class="image-playground-gallery-count" id="image-playground-recent-count">No saved images</p>
+                      </div>
+                      <div class="image-playground-gallery-actions">
+                        <button class="admin-action secondary" id="image-playground-shuffle" type="button">Shuffle</button>
+                        <button class="admin-action secondary" id="image-playground-open-gallery" type="button">Open gallery</button>
+                      </div>
+                    </header>
+                    <div class="image-playground-grid" id="image-playground-recent-grid"></div>
+                    <p class="image-playground-empty" id="image-playground-recent-empty" hidden>Save an image and a small, recent selection will appear here.</p>
+                  </section>
+                </div>
+              </div>
+
+              <section class="image-playground-full" id="image-playground-full" aria-labelledby="image-playground-full-heading" hidden>
+                <header class="image-playground-gallery-head">
+                  <div>
+                    <p class="image-playground-eyebrow">Private</p>
+                    <h2 class="image-playground-card-title" id="image-playground-full-heading">Your gallery</h2>
+                    <p class="image-playground-gallery-count" id="image-playground-full-count">No saved images</p>
+                  </div>
+                  <button class="admin-action secondary" id="image-playground-back" type="button">Back to create</button>
+                </header>
+                <div class="image-playground-grid" id="image-playground-full-grid"></div>
+                <p class="image-playground-empty" id="image-playground-full-empty" hidden>No saved images yet.</p>
+              </section>
+            </div>
           </div>
         </section>
 
@@ -484,6 +564,7 @@
           <button class="admin-tab active" type="button" data-admin-tab="rooms">Rooms</button>
           <button class="admin-tab" type="button" data-admin-tab="users">Users<span class="admin-tab-count" id="admin-users-pending" hidden></span></button>
           <button class="admin-tab" type="button" data-admin-tab="ai">AI</button>
+          <button class="admin-tab" type="button" data-admin-tab="image-playground">Image Playground</button>
           <button class="admin-tab" type="button" data-admin-tab="chat">Chat</button>
           <button class="admin-tab" type="button" data-admin-tab="emoji">Emoji</button>
           <button class="admin-tab" type="button" data-admin-tab="server">Server</button>
@@ -525,6 +606,65 @@
             </div>
             <div id="admin-ai-settings" class="ai-settings"></div>
           </section>
+          <section id="admin-image-playground" class="admin-section" hidden>
+            <article class="ai-field ai-capability-card image-admin-capability" id="admin-image-capability">
+              <div class="ai-capability-head">
+                <span class="ai-capability-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><path d="M4 7h3l1.4-2h7.2L17 7h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z"></path><circle cx="12" cy="13" r="3.5"></circle></svg>
+                </span>
+                <div class="ai-capability-copy">
+                  <div class="ai-capability-title-row">
+                    <h3 class="ai-capability-title">Image generation</h3>
+                    <span class="ai-capability-state is-off" id="admin-image-state">Off</span>
+                  </div>
+                  <p class="ai-capability-help">Generate images on the standalone Image Playground page. Turning this off stops new generations and leaves saved images available.</p>
+                </div>
+              </div>
+              <div class="ai-capability-foot">
+                <span class="ai-capability-note">ComfyUI</span>
+                <label class="ai-capability-switch" id="admin-image-switch" title="Toggle image generation">
+                  <input type="checkbox" id="admin-image-enabled" aria-label="Image generation">
+                  <span class="ai-capability-track"><span class="ai-capability-thumb"></span></span>
+                </label>
+              </div>
+            </article>
+
+            <div class="ai-settings-head">
+              <div class="ai-settings-heading">
+                <h3 class="ai-settings-title">Connection and gallery</h3>
+                <p class="ai-settings-subtitle">ComfyUI connection and private gallery limits. The assistant cannot use this service.</p>
+              </div>
+              <div class="image-admin-actions">
+                <button class="admin-action secondary" id="admin-image-check" type="button">Check connection</button>
+                <button class="admin-submit" id="admin-image-save" type="button">Save image settings</button>
+              </div>
+            </div>
+
+            <div class="ai-field">
+              <label for="admin-image-url">ComfyUI service URL <span class="ai-badge empty" id="admin-image-url-badge">Not checked</span></label>
+              <p class="ai-help">The base URL of your ComfyUI instance. The workflow and model below are fixed by this build.</p>
+              <input class="admin-input" id="admin-image-url" type="url" placeholder="http://127.0.0.1:8188" autocomplete="off" spellcheck="false">
+            </div>
+
+            <div class="ai-field">
+              <label for="admin-image-gallery-max">Gallery limit (images per user)</label>
+              <p class="ai-help">Each person’s saved gallery is private. Zero disables new saves but still allows generation and viewing saved images. Lowering the limit keeps existing images.</p>
+              <input class="admin-input" id="admin-image-gallery-max" type="number" min="0" step="1" inputmode="numeric">
+            </div>
+
+            <section class="image-admin-workflow" aria-labelledby="admin-image-workflow-heading">
+              <div class="image-admin-workflow-head">
+                <div>
+                  <h3 class="ai-settings-title" id="admin-image-workflow-heading">Workflow and model</h3>
+                  <p class="ai-settings-subtitle">Read-only settings supplied by the bundled ComfyUI workflow.</p>
+                </div>
+              </div>
+              <dl class="image-admin-workflow-grid" id="admin-image-workflow"></dl>
+            </section>
+
+            <p class="admin-note image-admin-status" id="admin-image-status" role="status" aria-live="polite"></p>
+          </section>
+
           <section id="admin-chat" class="admin-section" hidden>
             <div class="ai-settings-head">
               <div class="ai-settings-heading">

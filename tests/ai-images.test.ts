@@ -15,7 +15,7 @@ import {
 import { repoRoot } from '../src/server/config.js';
 import { findRichLinks } from '../src/shared/richtext.js';
 import { fetchGuardedImage, type ImageTransport } from '../src/ai/image-fetch.js';
-import { insertMessage } from '../src/server/store.js';
+import { createUpload, insertMessage } from '../src/server/store.js';
 import { markAiBot } from '../src/server/bot-identity.js';
 import type { Message } from '../src/shared/types.js';
 
@@ -23,7 +23,7 @@ const png = fs.readFileSync(path.join(repoRoot, 'seed', 'custom-emoji', '3hearts
 const catjam = fs.readFileSync(path.join(repoRoot, 'seed', 'custom-emoji', 'catjam.gif'));
 const ONE_PIXEL_URL = 'https://203.0.113.10/image.png';
 
-async function mockEngine(): Promise<{
+async function mockEngine(options: { rejectAssistantImages?: boolean } = {}): Promise<{
   baseUrl: string;
   requests: Array<Record<string, unknown>>;
   close: () => Promise<void>;
@@ -39,9 +39,31 @@ async function mockEngine(): Promise<{
         return;
       }
       if (req.url === '/v1/chat/completions') {
-        requests.push(
-          JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>,
+        const payload = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+          messages?: Array<{ role?: string; content?: unknown }>;
+        };
+        requests.push(payload as Record<string, unknown>);
+        const assistantImage = (payload.messages ?? []).some(
+          (message) =>
+            message.role === 'assistant' &&
+            Array.isArray(message.content) &&
+            message.content.some(
+              (part) => (part as { type?: string }).type === 'image_url',
+            ),
         );
+        if (assistantImage && options.rejectAssistantImages) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              error: {
+                message: 'Image in assistant message is not supported',
+                type: 'invalid_request_error',
+                code: 'invalid_request_error',
+              },
+            }),
+          );
+          return;
+        }
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(
           JSON.stringify({
@@ -72,8 +94,6 @@ function aiConfig(baseUrl: string) {
     searchProvider: 'tavily',
     searchKey: '',
     searchEnabled: false,
-    imageBaseUrl: 'http://127.0.0.1:1',
-    imageEnabled: false,
     mcpToken: '',
   };
 }
@@ -457,6 +477,78 @@ test('vision fetches a repeated URL once, stops at the cap and does not fetch be
   assert.equal(imageParts.length, 2, 'the image cap is enforced');
   assert.equal(calls.length, 1, 'the repeated URL is fetched only once');
   assert.equal(calls[0]?.url, 'https://203.0.113.10/a.png');
+});
+
+test('the assistant\'s own image replies are not forwarded as assistant image parts', async (t) => {
+  const engine = await mockEngine({ rejectAssistantImages: true });
+  const context = await createTestApp({ ai: aiConfig(engine.baseUrl) });
+  const admin = await makeUser(context, 'admin', { role: 'admin' });
+  const bot = await makeUser(context, 'inumio', { displayName: 'Inumio' });
+  markAiBot(context.app.db, bot.id);
+  const room = makeRoom(context, 'general', 'General', [admin, bot]);
+  const session = await login(context, 'admin');
+  t.after(async () => {
+    await destroyTestApp(context);
+    await engine.close();
+  });
+  // The test app's AI config is replaced by the mock; point vision at the test uploads dir.
+  const ai = (context.app as unknown as { config: { ai: { uploadsDir: string } } }).config.ai;
+  ai.uploadsDir = context.dir + '/uploads';
+
+  // Only one image slot: the assistant's older picture must not use it up.
+  const limited = await request(context, '/api/admin/ai/settings', {
+    method: 'PATCH',
+    cookie: session.cookie,
+    body: { values: { AI_Vision_Max_Images: 1 } },
+  });
+  assert.equal(limited.status, 200);
+
+  const humanUpload = await uploadRoomImage(context, session.cookie, room.id, 'human.png');
+  const humanPost = await request(context, `/api/rooms/${room.id}/messages`, {
+    method: 'POST',
+    cookie: session.cookie,
+    body: { body: 'what is this?', uploadIds: [humanUpload] },
+  });
+  assert.equal(humanPost.status, 201);
+
+  fs.writeFileSync(path.join(context.dir, 'uploads', 'bot-image.png'), png);
+  const botUpload = createUpload(context.app.db, {
+    roomId: room.id,
+    userId: bot.id,
+    filename: 'inumio-1.png',
+    mime: 'image/png',
+    size: png.length,
+    storedName: 'bot-image.png',
+  });
+  insertMessage(context.app.db, {
+    roomId: room.id,
+    userId: bot.id,
+    body: 'a cat I drew',
+    uploadIds: [botUpload.id],
+  });
+
+  const asked = await request(context, '/api/ai/ask', {
+    method: 'POST',
+    cookie: session.cookie,
+    body: { roomId: room.id, prompt: 'say OK' },
+  });
+  assert.equal(asked.status, 200, JSON.stringify(asked.body));
+
+  const payload = engine.requests[0] as {
+    messages: Array<{ role: string; content: unknown }>;
+  };
+  const assistant = payload.messages.find((message) => message.role === 'assistant');
+  assert.ok(assistant, 'the bot\'s earlier reply is still in the transcript');
+  assert.equal(typeof assistant.content, 'string', 'no image parts on an assistant message');
+  assert.match(assistant.content as string, /a cat I drew/);
+  const imageMessages = payload.messages.filter((message) => Array.isArray(message.content));
+  assert.equal(imageMessages.length, 1);
+  assert.equal(imageMessages[0]?.role, 'user');
+  const imageParts = (imageMessages[0]?.content as Array<{ type?: string }>).filter(
+    (part) => part.type === 'image_url',
+  );
+  assert.equal(imageParts.length, 1, 'the human image is forwarded within the cap');
+  assert.match(JSON.stringify(payload.messages), /Image 1 — human\.png/);
 });
 
 test('bot and system messages are not scanned for image URLs, and vision off starts no fetch', async (t) => {

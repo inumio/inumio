@@ -38,11 +38,10 @@ import { runtimeAiConfig } from '../src/ai/store.js';
 import type { Message } from '../src/shared/types.js';
 
 test('the settings surface keeps the app contract', async () => {
-  assert.equal(SETTINGS.length, 48);
-  assert.equal(SECTIONS.length, 9);
+  assert.equal(SETTINGS.length, 45);
+  assert.equal(SECTIONS.length, 8);
   assert.equal(SETTINGS_BY_ID.AI_Enabled?.defaultValue, false);
   assert.equal(SETTINGS_BY_ID.AI_Base_URL?.defaultValue, '');
-  assert.equal(SETTINGS_BY_ID.AI_Image_Base_URL?.defaultValue, '');
   assert.equal(SETTINGS_BY_ID.AI_Model?.defaultValue, '');
   assert.equal(SETTINGS_BY_ID.AI_Bot_Display_Name?.defaultValue, 'Inumio');
   assert.equal(SETTINGS_BY_ID.AI_Reply_Mode, undefined);
@@ -145,8 +144,6 @@ test('the AI ask lane talks to the engine and posts as the bot', async (t) => {
       searchProvider: 'tavily',
       searchKey: '',
       searchEnabled: false,
-      imageBaseUrl: 'http://127.0.0.1:1',
-      imageEnabled: false,
       mcpToken: '',
     },
   });
@@ -167,7 +164,6 @@ test('the AI ask lane talks to the engine and posts as the bot', async (t) => {
       enabled: boolean;
       model: string;
       baseUrl?: string;
-      imageBaseUrl?: string;
       engine: { reachable: boolean; models?: string[] };
     };
   };
@@ -176,17 +172,15 @@ test('the AI ask lane talks to the engine and posts as the bot', async (t) => {
   assert.equal(statusBody.status.model, 'test-model');
   assert.equal(statusBody.status.engine.models, undefined);
   assert.equal(statusBody.status.baseUrl, undefined);
-  assert.equal(statusBody.status.imageBaseUrl, undefined);
 
   const adminStatus = await request(context, '/api/admin/ai/status', {
     cookie: adminSession.cookie,
   });
   assert.equal(adminStatus.status, 200);
   const adminBody = adminStatus.body as {
-    status: { baseUrl: string; imageBaseUrl: string; engine: { models: string[] } };
+    status: { baseUrl: string; engine: { models: string[] } };
   };
   assert.equal(adminBody.status.baseUrl, engine.baseUrl);
-  assert.equal(adminBody.status.imageBaseUrl, 'http://127.0.0.1:1');
   assert.deepEqual(adminBody.status.engine.models, ['test-model']);
 
   const asked = await request(context, '/api/ai/ask', {
@@ -231,8 +225,6 @@ test('a reply is stored without the bot name when the engine prefixes it', async
       searchProvider: 'tavily',
       searchKey: '',
       searchEnabled: false,
-      imageBaseUrl: 'http://127.0.0.1:1',
-      imageEnabled: false,
       mcpToken: '',
     },
   });
@@ -282,8 +274,6 @@ test('A6: messages written by an AI lane notify the room like a typed message', 
       searchProvider: 'tavily',
       searchKey: '',
       searchEnabled: false,
-      imageBaseUrl: 'http://127.0.0.1:1',
-      imageEnabled: false,
       mcpToken: '',
     },
   });
@@ -350,8 +340,6 @@ test('an engine image-load rejection retries once without images and still answe
     searchProvider: 'tavily',
     searchKey: '',
     searchEnabled: false,
-    imageBaseUrl: 'http://127.0.0.1:1',
-    imageEnabled: false,
     mcpToken: '',
   };
   const answer = await askEngine(
@@ -385,8 +373,6 @@ test('the AI ask lane refuses while the master switch is off', async (t) => {
       searchProvider: 'tavily',
       searchKey: '',
       searchEnabled: false,
-      imageBaseUrl: 'http://127.0.0.1:1',
-      imageEnabled: false,
       mcpToken: '',
     },
   });
@@ -427,8 +413,6 @@ test('the Tavily adapter sends the key and never returns it', async () => {
     searchProvider: 'tavily',
     searchKey: 'tavily-test-key',
     searchEnabled: true,
-    imageBaseUrl: 'http://127.0.0.1:1',
-    imageEnabled: false,
     mcpToken: '',
   };
   const found = await searchWeb(config, 'acme', 5, fakeFetch);
@@ -486,8 +470,6 @@ test('a tool-call turn is not an empty answer, and the request carries the decla
     searchProvider: 'tavily',
     searchKey: 'tavily-test-key',
     searchEnabled: true,
-    imageBaseUrl: 'http://127.0.0.1:1',
-    imageEnabled: false,
     mcpToken: '',
   };
   const answer = await askEngine(config, [{ role: 'user', content: 'look it up' }], {
@@ -535,8 +517,6 @@ test('the search loop searches once, hands the model a fenced result, and answer
     searchProvider: 'tavily',
     searchKey: 'tavily-test-key',
     searchEnabled: true,
-    imageBaseUrl: 'http://127.0.0.1:1',
-    imageEnabled: false,
     mcpToken: '',
   };
   const result = await runSearchLoop(config, [{ role: 'user', content: 'what is acme?' }], {
@@ -586,8 +566,6 @@ test('the search loop stops at the cap and answers with the tool dropped', async
     searchProvider: 'tavily',
     searchKey: 'tavily-test-key',
     searchEnabled: true,
-    imageBaseUrl: 'http://127.0.0.1:1',
-    imageEnabled: false,
     mcpToken: '',
   };
   const result = await runSearchLoop(config, [{ role: 'user', content: 'tell me' }], {
@@ -625,8 +603,6 @@ test('a search that fails with nothing in hand ends the loop instead of inventin
     searchProvider: 'tavily',
     searchKey: 'tavily-test-key',
     searchEnabled: true,
-    imageBaseUrl: 'http://127.0.0.1:1',
-    imageEnabled: false,
     mcpToken: '',
   };
   await assert.rejects(
@@ -696,8 +672,6 @@ test('the ask and mention lanes expose web_search and post the searched answer',
       searchProvider: 'tavily',
       searchKey: '',
       searchEnabled: false,
-      imageBaseUrl: 'http://127.0.0.1:1',
-      imageEnabled: false,
       mcpToken: '',
     },
   });
@@ -759,164 +733,6 @@ test('the ask and mention lanes expose web_search and post the searched answer',
 });
 
 
-async function mockComfy(): Promise<{
-  baseUrl: string;
-  prompts: Array<Record<string, any>>;
-  close: () => Promise<void>;
-}> {
-  const prompts: Array<Record<string, any>> = [];
-  const png = Buffer.from(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lw1c9wAAAABJRU5ErkJggg==',
-    'base64',
-  );
-  const server = http.createServer((req, res) => {
-    const chunks: Buffer[] = [];
-    req.on('data', (chunk: Buffer) => chunks.push(chunk));
-    req.on('end', () => {
-      if (req.method === 'POST' && req.url === '/prompt') {
-        const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, any>;
-        prompts.push(body);
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ prompt_id: 'job-1' }));
-        return;
-      }
-      if (req.method === 'GET' && req.url === '/history/job-1') {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(
-          JSON.stringify({
-            'job-1': {
-              status: { status_str: 'success' },
-              outputs: { '8': { images: [{ filename: 'out.png', subfolder: '', type: 'output' }] } },
-            },
-          }),
-        );
-        return;
-      }
-      if (req.method === 'GET' && req.url?.startsWith('/view')) {
-        res.writeHead(200, { 'Content-Type': 'image/png' });
-        res.end(png);
-        return;
-      }
-      res.writeHead(404).end();
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const address = server.address();
-  const port = address && typeof address === 'object' ? address.port : 0;
-  return {
-    baseUrl: `http://127.0.0.1:${port}`,
-    prompts,
-    close: () => new Promise((resolve) => server.close(() => resolve())),
-  };
-}
-
-test('the image lane queues the pinned workflow and attaches the PNG', async (t) => {
-  const comfy = await mockComfy();
-  const context = await createTestApp({
-    ai: {
-      enabled: true,
-      baseUrl: 'http://127.0.0.1:1/v1',
-      apiKey: '',
-      model: 'test-model',
-      searchProvider: 'tavily',
-      searchKey: '',
-      searchEnabled: false,
-      imageBaseUrl: comfy.baseUrl,
-      imageEnabled: true,
-      mcpToken: '',
-    },
-  });
-  const alice = await makeUser(context, 'alice');
-  const room = makeRoom(context, 'general', 'General', [alice]);
-  const session = await login(context, 'alice');
-  t.after(async () => {
-    await destroyTestApp(context);
-    await comfy.close();
-  });
-
-  const posted = await request(context, '/api/ai/image', {
-    method: 'POST',
-    cookie: session.cookie,
-    body: { roomId: room.id, prompt: 'a lighthouse on a rocky island' },
-  });
-  assert.equal(posted.status, 200);
-  const body = posted.body as { seed: number; messages: Message[]; attachment: { id: string; url: string } };
-  assert.equal(body.messages.length, 2);
-  assert.equal(body.messages[1]?.author.username, 'inumio');
-  assert.ok(body.messages[1]?.attachment);
-  assert.equal(body.messages[1]?.attachment?.mime, 'image/png');
-
-  assert.equal(comfy.prompts.length, 1);
-  const graph = comfy.prompts[0]?.prompt as Record<string, any>;
-  assert.equal(graph['3'].inputs.text, 'a lighthouse on a rocky island');
-  assert.equal(typeof graph['6'].inputs.seed, 'number');
-  assert.ok(graph['6'].inputs.seed >= 0 && graph['6'].inputs.seed <= 2147483647);
-
-  const file = await fetch(`${context.baseUrl}${body.attachment.url}`, {
-    headers: { Cookie: session.cookie },
-  });
-  assert.equal(file.status, 200);
-  assert.equal(file.headers.get('content-type'), 'image/png');
-  const bytes = Buffer.from(await file.arrayBuffer());
-  assert.deepEqual([...bytes.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
-});
-
-
-test('the image lane follows AI_Image_Enabled and AI_Image_Base_URL saved in Admin → AI', async (t) => {
-  const comfy = await mockComfy();
-  const context = await createTestApp({
-    ai: {
-      enabled: true,
-      baseUrl: 'http://127.0.0.1:1/v1',
-      apiKey: '',
-      model: 'test-model',
-      searchProvider: 'tavily',
-      searchKey: '',
-      searchEnabled: false,
-      // The env-facing config is off and points nowhere; only the settings page can
-      // turn this lane on, which is the reported bug.
-      imageBaseUrl: 'http://127.0.0.1:1',
-      imageEnabled: false,
-      mcpToken: '',
-    },
-  });
-  const admin = await makeUser(context, 'admin', { role: 'admin' });
-  const room = makeRoom(context, 'general', 'General', [admin]);
-  const session = await login(context, 'admin');
-  t.after(async () => {
-    await destroyTestApp(context);
-    await comfy.close();
-  });
-
-  const off = await request(context, '/api/ai/image', {
-    method: 'POST',
-    cookie: session.cookie,
-    body: { roomId: room.id, prompt: 'a red apple' },
-  });
-  assert.equal(off.status, 503);
-
-  const saved = await request(context, '/api/admin/ai/settings', {
-    method: 'PATCH',
-    cookie: session.cookie,
-    body: { values: { AI_Image_Enabled: true, AI_Image_Base_URL: comfy.baseUrl } },
-  });
-  assert.equal(saved.status, 200);
-
-  const status = await request(context, '/api/ai/status', { cookie: session.cookie });
-  assert.equal((status.body as { status: { imageEnabled: boolean } }).status.imageEnabled, true);
-
-  const posted = await request(context, '/api/ai/image', {
-    method: 'POST',
-    cookie: session.cookie,
-    body: { roomId: room.id, prompt: 'a red apple' },
-  });
-  assert.equal(posted.status, 200);
-  assert.equal(comfy.prompts.length, 1);
-  const body = posted.body as { messages: Message[] };
-  assert.equal(body.messages[1]?.attachment?.mime, 'image/png');
-});
-
-
 test('a room @mention gets a bot reply, and a plain message does not', async (t) => {
   const engine = await mockEngine();
   const context = await createTestApp({
@@ -928,8 +744,6 @@ test('a room @mention gets a bot reply, and a plain message does not', async (t)
       searchProvider: 'tavily',
       searchKey: '',
       searchEnabled: false,
-      imageBaseUrl: 'http://127.0.0.1:1',
-      imageEnabled: false,
       mcpToken: '',
     },
   });
@@ -982,8 +796,6 @@ test('a leading @mention of another person silences the bot even in a gateless r
       searchProvider: 'tavily',
       searchKey: '',
       searchEnabled: false,
-      imageBaseUrl: 'http://127.0.0.1:1',
-      imageEnabled: false,
       mcpToken: '',
     },
   });
@@ -1053,8 +865,6 @@ test('a bare bot name begins a session, and the AI is a real mention target', as
       searchProvider: 'tavily',
       searchKey: '',
       searchEnabled: false,
-      imageBaseUrl: 'http://127.0.0.1:1',
-      imageEnabled: false,
       mcpToken: '',
     },
   });
@@ -1124,8 +934,6 @@ test('an @mention in the first message creates the bot row so it highlights', as
       searchProvider: 'tavily',
       searchKey: '',
       searchEnabled: false,
-      imageBaseUrl: 'http://127.0.0.1:1',
-      imageEnabled: false,
       mcpToken: '',
     },
   });
@@ -1165,8 +973,6 @@ test('admin AI settings persist and feed the sampler and token budget', async (t
       searchProvider: 'tavily',
       searchKey: '',
       searchEnabled: false,
-      imageBaseUrl: 'http://127.0.0.1:1',
-      imageEnabled: false,
       mcpToken: '',
     },
   });
@@ -1185,7 +991,7 @@ test('admin AI settings persist and feed the sampler and token budget', async (t
     values: Record<string, unknown>;
     secrets: Record<string, boolean>;
   };
-  assert.equal(schema.settings.length, 48);
+  assert.equal(schema.settings.length, 45);
   assert.equal(schema.values.AI_Max_Tokens_Out, 4096);
   assert.equal('AI_API_Key' in schema.values, false);
   assert.equal(typeof schema.secrets.AI_API_Key, 'boolean');
@@ -1288,8 +1094,6 @@ test('a saved engine key is stored, masked, validated and used by the engine lan
       searchProvider: 'tavily',
       searchKey: '',
       searchEnabled: false,
-      imageBaseUrl: 'http://127.0.0.1:1',
-      imageEnabled: false,
       mcpToken: '',
     },
   });
@@ -1402,8 +1206,6 @@ test('a saved web-search key is stored, masked, and used by the search lane', as
       searchProvider: 'tavily',
       searchKey: '',
       searchEnabled: false,
-      imageBaseUrl: 'http://127.0.0.1:1',
-      imageEnabled: false,
       mcpToken: '',
     },
   });
@@ -1453,12 +1255,10 @@ test('a saved web-search key is stored, masked, and used by the search lane', as
     ...context.app.config.ai,
     searchKey: 'environment-key-wins',
     searchEnabled: false,
-    imageEnabled: false,
   };
   const resolved = runtimeAiConfig(context.app.db, envConfig);
   assert.equal(resolved.searchKey, 'environment-key-wins');
   assert.equal(resolved.searchEnabled, true);
-  assert.equal(resolved.imageEnabled, false);
 
   // Intercept only the provider call; the engine and the test app stay local. The
   // request proves the stored fallback is what the Tavily adapter sends.
@@ -1537,8 +1337,6 @@ test('the room gate refuses a disabled room and applies gateless allowlist, temp
       searchProvider: 'tavily',
       searchKey: '',
       searchEnabled: false,
-      imageBaseUrl: 'http://127.0.0.1:1',
-      imageEnabled: false,
       mcpToken: '',
     },
   });
@@ -1729,6 +1527,55 @@ test('the vision token allowance prices images in the context budget', () => {
   assert.equal(roomMessages(messages, bot, 1000, 0, images, '', 800).length, 1);
 });
 
+test('room context never puts image parts on an assistant turn', () => {
+  const bot = {
+    id: 'bot',
+    username: 'inumio',
+    displayName: 'Inumio',
+    role: 'member' as const,
+    avatarColor: '#1D74F5',
+  };
+  const messages = [
+    {
+      id: 'bot-image',
+      roomId: 'r',
+      body: 'a cat I drew',
+      createdAt: new Date().toISOString(),
+      editedAt: null,
+      author: { ...bot },
+      mentions: [],
+      attachment: null,
+    },
+    {
+      id: 'human-image',
+      roomId: 'r',
+      body: 'what is this?',
+      createdAt: new Date().toISOString(),
+      editedAt: null,
+      author: { ...bot, id: 'u1', username: 'alice', displayName: 'Alice' },
+      mentions: [],
+      attachment: null,
+    },
+  ] as unknown as Message[];
+  const images = new Map([
+    ['bot-image', [{ source: 'inumio-1.png', dataUrl: 'data:image/png;base64,AA==' }]],
+    ['human-image', [{ source: 'photo.png', dataUrl: 'data:image/png;base64,AA==' }]],
+  ]);
+
+  const context = roomMessages(messages, bot, 4000, 0, images);
+  const assistant = context[0];
+  assert.equal(assistant?.role, 'assistant');
+  assert.equal(typeof assistant?.content, 'string');
+  assert.equal((assistant?.content as string).includes('Image 1'), false);
+  const human = context[1];
+  assert.equal(human?.role, 'user');
+  assert.ok(Array.isArray(human?.content));
+  assert.equal(
+    (human?.content as Array<{ type: string }>).filter((part) => part.type === 'image_url').length,
+    1,
+  );
+});
+
 test('room context labels people but never the assistant, including legacy self-prefixes', () => {
   const bot = {
     id: 'bot',
@@ -1857,8 +1704,6 @@ test('the stored AI_Enabled switch works when the env force-on is absent', async
       searchProvider: 'tavily',
       searchKey: '',
       searchEnabled: false,
-      imageBaseUrl: 'http://127.0.0.1:1',
-      imageEnabled: false,
       mcpToken: '',
     },
   });
@@ -1913,8 +1758,6 @@ test('field validation reports valid, invalid and empty with measured detail', a
     searchProvider: 'tavily',
     searchKey: '',
     searchEnabled: false,
-    imageBaseUrl: 'http://comfy.test',
-    imageEnabled: false,
     mcpToken: '',
   };
   const fakeFetch: typeof fetch = async (url) => {
@@ -1928,7 +1771,6 @@ test('field validation reports valid, invalid and empty with measured detail', a
     if (text.includes('/health')) {
       return new Response(JSON.stringify({ model: 'test-model' }), { status: 200 });
     }
-    if (text.includes('/system_stats')) return new Response('{}', { status: 200 });
     return new Response('', { status: 404 });
   };
 
@@ -1940,8 +1782,6 @@ test('field validation reports valid, invalid and empty with measured detail', a
   assert.equal(JSON.stringify(key).includes('env-key'), false);
   const model = await validateAiField(config, { field: 'AI_Model', value: 'test-model' }, fakeFetch);
   assert.equal(model.verdict, 'valid');
-  const image = await validateAiField(config, { field: 'AI_Image_Base_URL', value: 'http://comfy.test' }, fakeFetch);
-  assert.equal(image.verdict, 'valid');
   const empty = await validateAiField(config, { field: 'AI_Base_URL', value: '' }, fakeFetch);
   assert.equal(empty.verdict, 'empty');
 
@@ -1963,8 +1803,6 @@ test('the admin model picker overrides the configured model and can clear', asyn
       searchProvider: 'tavily',
       searchKey: '',
       searchEnabled: false,
-      imageBaseUrl: 'http://127.0.0.1:1',
-      imageEnabled: false,
       mcpToken: '',
     },
   });
@@ -2016,8 +1854,6 @@ test('compaction summarizes old messages, reuses the summary, and /ai clear drop
       searchProvider: 'tavily',
       searchKey: '',
       searchEnabled: false,
-      imageBaseUrl: 'http://127.0.0.1:1',
-      imageEnabled: false,
       mcpToken: '',
     },
   });
@@ -2125,8 +1961,6 @@ test('clearing an unsummarized room forgets the ask and mention lanes', async (t
       searchProvider: 'tavily',
       searchKey: '',
       searchEnabled: false,
-      imageBaseUrl: 'http://127.0.0.1:1',
-      imageEnabled: false,
       mcpToken: '',
     },
   });
@@ -2218,8 +2052,6 @@ test('vision forwards each room image as a labeled part in order within the cap'
       searchProvider: 'tavily',
       searchKey: '',
       searchEnabled: false,
-      imageBaseUrl: 'http://127.0.0.1:1',
-      imageEnabled: false,
       mcpToken: '',
     },
   });
@@ -2311,8 +2143,6 @@ test('the MCP endpoint is token-gated and exposes the status tool without spendi
       searchProvider: 'tavily',
       searchKey: '',
       searchEnabled: false,
-      imageBaseUrl: 'http://127.0.0.1:1',
-      imageEnabled: false,
       mcpToken: 'mcp-test-token',
     },
   });
@@ -2365,8 +2195,6 @@ test('AI_Bot_Alias is carried on the bot reply without changing the bot account'
       searchProvider: 'tavily',
       searchKey: '',
       searchEnabled: false,
-      imageBaseUrl: 'http://127.0.0.1:1',
-      imageEnabled: false,
       mcpToken: '',
     },
   });

@@ -159,6 +159,12 @@ export async function visionImages(
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
     if (!message) continue;
+    // An automated message is either the assistant's own turn or a system notice.
+    // Its attachments are not user-supplied vision input: the assistant's own image
+    // replies would come back as image parts on an `assistant` message, which some
+    // engines reject, and they would otherwise consume the image cap. Only human
+    // turns are scanned for attachments, custom emoji and image URLs.
+    if (isAutomated(message, botId)) continue;
     const images: VisionImage[] = [];
 
     for (const attachment of message.attachments ?? []) {

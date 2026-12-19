@@ -163,9 +163,34 @@ import {
 } from '../ai/room-state.js';
 import { maybeAnswer } from '../ai/respond.js';
 import { searchContext, searchAvailable, searchWeb, sourceList, runSearchLoop } from '../ai/search.js';
-import { imagePromptFromProse } from '../ai/image-prose.js';
-import { createImageReply } from '../ai/image-reply.js';
 import { validateAiField } from '../ai/validate.js';
+import {
+  checkImageService,
+  generationUnavailableReason,
+  getImagePlaygroundSettings,
+  saveImagePlaygroundSettings,
+  DEFAULT_GALLERY_MAX,
+  GALLERY_MAX_LIMIT,
+} from '../image-playground/settings.js';
+import {
+  countSavedPlaygroundImages,
+  createPlaygroundImage,
+  deleteAllPlaygroundImagesForUser,
+  deleteExpiredPlaygroundPreviews,
+  deletePlaygroundImageForUser,
+  getPlaygroundImageForUser,
+  imagePlaygroundImageFromRow,
+  isPlaygroundImageExpired,
+  listRecentSavedPlaygroundImages,
+  listSavedPlaygroundImages,
+  pruneUnsavedPlaygroundImages,
+  savePlaygroundImage,
+  IMAGE_PLAYGROUND_DIRECTORY,
+  IMAGE_PREVIEW_TTL_MS,
+} from '../image-playground/store.js';
+import { generateImage, ImageGenerationError } from '../image-playground/generate.js';
+import { imageWorkflowSettings } from '../image-playground/workflows.js';
+import { sampleRecentImages } from '../image-playground/sampling.js';
 import { adminModelState } from '../ai/models.js';
 import {
   aiSetupSnapshot,
@@ -791,6 +816,9 @@ export async function createApp(
     mode: config.migrationMode === 'verify' ? 'verify-runtime' : 'apply',
   });
   fs.mkdirSync(config.uploadsDir, { recursive: true });
+  const imagePlaygroundRoot = path.join(config.uploadsDir, IMAGE_PLAYGROUND_DIRECTORY);
+  fs.mkdirSync(imagePlaygroundRoot, { recursive: true, mode: 0o700 });
+  const activeImageGenerations = new Set<string>();
   const realtime = createRealtime(db, config);
   const gatePath = config.updateGatePath;
   const gateActive = (): boolean => {
@@ -1122,6 +1150,33 @@ export async function createApp(
   function roomIconDir(): string {
     return path.join(config.uploadsDir, 'room-icons');
   }
+
+  function imagePlaygroundFile(storedName: string): string {
+    const file = path.join(imagePlaygroundRoot, storedName);
+    if (!file.startsWith(`${imagePlaygroundRoot}${path.sep}`)) {
+      throw new Error('invalid image playground file name');
+    }
+    return file;
+  }
+
+  function unlinkImagePlaygroundFiles(storedNames: string[]): void {
+    for (const storedName of storedNames) {
+      try {
+        fs.rmSync(imagePlaygroundFile(storedName), { force: true });
+      } catch (error) {
+        // The database is already authoritative; a leftover private file is better than
+        // failing the action whose row has been removed.
+        console.error('could not remove an image playground file', error);
+      }
+    }
+  }
+
+  function cleanupImagePlaygroundPreviews(): void {
+    const removed = deleteExpiredPlaygroundPreviews(db, new Date().toISOString());
+    if (removed.length > 0) unlinkImagePlaygroundFiles(removed);
+  }
+
+  cleanupImagePlaygroundPreviews();
 
   function unlinkRoomIcon(file: string | null): void {
     if (!file) return;
@@ -2680,7 +2735,6 @@ export async function createApp(
           },
           typing,
           options.visionFetch,
-          config.uploadsDir,
         ).catch((error: unknown) => {
           console.error('AI mention reply failed', error instanceof Error ? error.message : error);
         });
@@ -2926,6 +2980,191 @@ export async function createApp(
       return true;
     }
 
+
+    if (pathname === '/api/image-playground' && req.method === 'GET') {
+      const user = currentUser(req);
+      cleanupImagePlaygroundPreviews();
+      const settings = getImagePlaygroundSettings(db, config.image);
+      const reason = generationUnavailableReason(settings);
+      const candidates = listRecentSavedPlaygroundImages(db, user.id, 30);
+      const recent = sampleRecentImages(candidates, 8, 30).map(imagePlaygroundImageFromRow);
+      json(res, 200, {
+        generationAvailable: reason === null,
+        unavailableReason: reason,
+        galleryMax: settings.galleryMax,
+        galleryCount: countSavedPlaygroundImages(db, user.id),
+        recent,
+        workflow: imageWorkflowSettings(),
+      });
+      return true;
+    }
+
+    if (pathname === '/api/image-playground/gallery' && req.method === 'GET') {
+      const user = currentUser(req);
+      cleanupImagePlaygroundPreviews();
+      const settings = getImagePlaygroundSettings(db, config.image);
+      const images = listSavedPlaygroundImages(db, user.id).map(imagePlaygroundImageFromRow);
+      json(res, 200, {
+        images,
+        galleryMax: settings.galleryMax,
+        galleryCount: images.length,
+      });
+      return true;
+    }
+
+    if (pathname === '/api/image-playground/generate' && req.method === 'POST') {
+      const user = currentUser(req);
+      if (activeImageGenerations.has(user.id)) {
+        throw new HttpError(429, 'an image is already being generated for this account', {
+          retryAfterSeconds: 5,
+        });
+      }
+      activeImageGenerations.add(user.id);
+      try {
+        const body = bodyRecord(await readJson(req, config.maxBodyBytes));
+        const prompt = requiredString(body, 'prompt', { min: 1, max: 2000 });
+        const workflow = imageWorkflowSettings();
+        let seed: number | undefined;
+        if (body.seed !== undefined && body.seed !== null) {
+          if (
+            typeof body.seed !== 'number' ||
+            !Number.isInteger(body.seed) ||
+            body.seed < workflow.seedMin ||
+            body.seed > workflow.seedMax
+          ) {
+            throw new HttpError(
+              400,
+              `seed must be a whole number from ${workflow.seedMin} to ${workflow.seedMax}`,
+            );
+          }
+          seed = body.seed;
+        }
+        const settings = getImagePlaygroundSettings(db, config.image);
+        const reason = generationUnavailableReason(settings);
+        if (reason === 'disabled') {
+          throw new HttpError(503, 'image generation is turned off (Admin → Image Playground)');
+        }
+        if (reason === 'not-configured') {
+          throw new HttpError(503, 'the ComfyUI service URL is not configured');
+        }
+        cleanupImagePlaygroundPreviews();
+        const generated = await generateImage({ baseUrl: settings.comfyUrl, prompt, seed });
+        if (!getPublicUser(db, user.id)) {
+          throw new HttpError(401, 'this account is no longer available');
+        }
+        const now = Date.now();
+        const id = crypto.randomUUID();
+        const storedName = `${id}.png`;
+        const file = imagePlaygroundFile(storedName);
+        fs.writeFileSync(file, generated.bytes, { mode: 0o600 });
+        try {
+          createPlaygroundImage(db, {
+            id,
+            userId: user.id,
+            prompt: generated.prompt,
+            seed: generated.seed,
+            storedName,
+            filename: `image-${generated.seed}.png`,
+            mime: 'image/png',
+            fileSize: generated.bytes.length,
+            width: generated.width,
+            height: generated.height,
+            workflowName: workflow.name,
+            workflowLabel: workflow.label,
+            modelName: workflow.modelName,
+            generationSettings: JSON.stringify(workflow),
+            createdAt: new Date(now).toISOString(),
+            expiresAt: new Date(now + IMAGE_PREVIEW_TTL_MS).toISOString(),
+          });
+        } catch (error) {
+          unlinkImagePlaygroundFiles([storedName]);
+          throw error;
+        }
+        const row = getPlaygroundImageForUser(db, user.id, id);
+        if (!row) throw new Error('the generated image could not be read back');
+        unlinkImagePlaygroundFiles(pruneUnsavedPlaygroundImages(db, user.id, id));
+        json(res, 201, { image: imagePlaygroundImageFromRow(row) });
+        return true;
+      } catch (error) {
+        if (error instanceof ImageGenerationError) {
+          throw new HttpError(error.timedOut ? 504 : 502, error.message.slice(0, 300));
+        }
+        throw error;
+      } finally {
+        activeImageGenerations.delete(user.id);
+      }
+    }
+
+    const playgroundImageMatch =
+      /^\/api\/image-playground\/images\/([^/]+)\/(content|save)$/.exec(pathname);
+    if (
+      playgroundImageMatch &&
+      playgroundImageMatch[2] === 'content' &&
+      (req.method === 'GET' || req.method === 'HEAD')
+    ) {
+      const user = currentUser(req);
+      const row = getPlaygroundImageForUser(db, user.id, decodePart(playgroundImageMatch[1]));
+      if (!row) throw new HttpError(404, 'image not found');
+      if (isPlaygroundImageExpired(row)) {
+        const removed = deletePlaygroundImageForUser(db, user.id, row.id);
+        if (removed) unlinkImagePlaygroundFiles([row.stored_name]);
+        throw new HttpError(410, 'this image preview has expired');
+      }
+      let data: Buffer;
+      try {
+        data = await fs.promises.readFile(imagePlaygroundFile(row.stored_name));
+      } catch {
+        throw new HttpError(404, 'image not found');
+      }
+      res.writeHead(200, {
+        ...SECURITY_HEADERS,
+        'Content-Type': row.mime,
+        'Content-Length': data.length,
+        'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(row.filename)}`,
+        'Cache-Control': 'private, no-store',
+      });
+      res.end(req.method === 'HEAD' ? undefined : data);
+      return true;
+    }
+
+    if (playgroundImageMatch && playgroundImageMatch[2] === 'save' && req.method === 'POST') {
+      const user = currentUser(req);
+      const id = decodePart(playgroundImageMatch[1]);
+      const settings = getImagePlaygroundSettings(db, config.image);
+      const result = savePlaygroundImage(db, user.id, id, settings.galleryMax);
+      if (result.kind === 'missing') throw new HttpError(404, 'image not found');
+      if (result.kind === 'expired') {
+        const removed = deletePlaygroundImageForUser(db, user.id, id);
+        if (removed) unlinkImagePlaygroundFiles([removed.stored_name]);
+        throw new HttpError(410, 'this image preview has expired; generate it again to save it');
+      }
+      if (result.kind === 'full') {
+        throw new HttpError(
+          409,
+          `your gallery is full (${settings.galleryMax} images). Delete an image to save another.`,
+        );
+      }
+      json(res, 200, {
+        image: imagePlaygroundImageFromRow(result.image.row),
+        alreadySaved: result.image.alreadySaved,
+      });
+      return true;
+    }
+
+    const playgroundDeleteMatch = /^\/api\/image-playground\/images\/([^/]+)$/.exec(pathname);
+    if (playgroundDeleteMatch && req.method === 'DELETE') {
+      const user = currentUser(req);
+      const removed = deletePlaygroundImageForUser(
+        db,
+        user.id,
+        decodePart(playgroundDeleteMatch[1]),
+      );
+      if (!removed) throw new HttpError(404, 'image not found');
+      unlinkImagePlaygroundFiles([removed.stored_name]);
+      json(res, 200, { ok: true, id: removed.id });
+      return true;
+    }
+
     if (pathname === '/api/ai/clear' && req.method === 'POST') {
       const user = currentUser(req);
       const body = bodyRecord(await readJson(req, config.maxBodyBytes));
@@ -3001,35 +3240,6 @@ export async function createApp(
       const replyNames = assistantReplyNames(bot, identityAliases);
       const userMessage = insertMessage(db, { roomId: room.id, userId: user.id, body: prompt });
       postMessage(room, userMessage);
-      // A prose picture request in this lane goes straight to the image pipeline, like
-      // the mention lane. A failed pipeline falls through to the text answer.
-      if (ai.imageEnabled && (await reader.getBoolean('AI_Image_Prose_Enabled'))) {
-        const imagePrompt = imagePromptFromProse(prompt, replyNames);
-        if (imagePrompt) {
-          const imageTyping = typing.begin(room.id, bot, 'image');
-          try {
-            const generated = await createImageReply(db, ai, room, bot, imagePrompt, {
-              uploadsDir: config.uploadsDir,
-              alias: botAlias || null,
-              avatarUrl: botAvatar || null,
-            });
-            postMessage(room, generated.message);
-            json(res, 200, {
-              seed: generated.generated.seed,
-              attachment: generated.upload,
-              messages: [userMessage, generated.message],
-            });
-            return true;
-          } catch (error) {
-            console.error(
-              'AI image reply failed',
-              error instanceof Error ? error.message : error,
-            );
-          } finally {
-            imageTyping.end();
-          }
-        }
-      }
       // Accepted: the room reads "the assistant is typing…" until the answer or the failure.
       // The lease renews every 5 s, so the 15 s indicator lapse cannot outrun an engine.
       const typingHandle = typing.begin(room.id, bot, 'agent');
@@ -3199,63 +3409,6 @@ export async function createApp(
       return true;
     }
 
-    if (pathname === '/api/ai/image' && req.method === 'POST') {
-      const user = currentUser(req);
-      const body = bodyRecord(await readJson(req, config.maxBodyBytes));
-      const roomId = requiredString(body, 'roomId');
-      const prompt = requiredString(body, 'prompt', { min: 1, max: 2000 });
-      const room = getRoomForUser(db, user.id, roomId);
-      if (!room) throw new HttpError(404, 'room not found');
-      const ai = runtimeAiConfig(db, config.ai);
-      if (!ai.enabled) {
-        throw new HttpError(503, 'Inumio Intelligence is switched off (AI_Enabled is false)');
-      }
-      if (!ai.imageEnabled) {
-        throw new HttpError(503, 'image generation is switched off (AI_Image_Enabled is false)');
-      }
-      if (roomAiDisabled(db, room.id)) {
-        throw new HttpError(403, 'this room switched its own AI off');
-      }
-      {
-        const reader = settingsReader(roomEngineOverrides(db, room.id, getAiSettingOverrides(db)));
-        const userLimit = await reader.getInt('AI_Rate_Limit_Per_Min');
-        const roomLimit = await reader.getInt('AI_Rate_Limit_Per_Room_Per_Min');
-        if (!allowRate(user.id, room.id, userLimit, roomLimit)) {
-          throw new HttpError(429, 'the AI rate limit for this user or room is reached');
-        }
-      }
-      const bot = await ensureAiBot(db);
-      const botAlias = (await settingsReader(getAiSettingOverrides(db)).getString('AI_Bot_Alias')).trim();
-      const botAvatar = (await settingsReader(getAiSettingOverrides(db)).getString('AI_Bot_Avatar_Url')).trim();
-      const userMessage = insertMessage(db, { roomId: room.id, userId: user.id, body: prompt });
-      postMessage(room, userMessage);
-      // The image lane has no answer until the PNG lands, often >15 s on the GPU. The
-      // same lease the text lane uses is what keeps "the assistant is typing…" alive.
-      const typingHandle = typing.begin(room.id, bot, 'image');
-      try {
-        let reply;
-        try {
-          reply = await createImageReply(db, ai, room, bot, prompt, {
-            uploadsDir: config.uploadsDir,
-            alias: botAlias || null,
-            avatarUrl: botAvatar || null,
-          });
-        } catch (error) {
-          const detail = error instanceof Error ? error.message : 'image generation failed';
-          throw new HttpError(502, detail.slice(0, 300));
-        }
-        postMessage(room, reply.message);
-        json(res, 200, {
-          seed: reply.generated.seed,
-          attachment: reply.upload,
-          messages: [userMessage, reply.message],
-        });
-      } finally {
-        typingHandle.end();
-      }
-      return true;
-    }
-
     if (pathname === '/api/users' && req.method === 'GET') {
       const user = currentUser(req);
       json(res, 200, { users: listUsers(db).filter((entry) => entry.id !== user.id) });
@@ -3281,6 +3434,49 @@ export async function createApp(
 
     if (pathname.startsWith('/api/admin/')) {
       const admin = currentAdmin(req);
+
+      if (pathname === '/api/admin/image-playground') {
+        if (req.method === 'GET') {
+          const settings = getImagePlaygroundSettings(db, config.image);
+          const reason = generationUnavailableReason(settings);
+          json(res, 200, {
+            settings,
+            generationAvailable: reason === null,
+            unavailableReason: reason,
+            workflow: imageWorkflowSettings(),
+            galleryMaxLimit: GALLERY_MAX_LIMIT,
+            galleryMaxDefault: DEFAULT_GALLERY_MAX,
+          });
+          return true;
+        }
+        if (req.method === 'PATCH') {
+          const body = bodyRecord(await readJson(req, config.maxBodyBytes));
+          const saved = saveImagePlaygroundSettings(db, body, admin.id, config.image);
+          if (saved.errors.length > 0) throw new HttpError(400, saved.errors.join('; '));
+          const reason = generationUnavailableReason(saved.settings);
+          json(res, 200, {
+            settings: saved.settings,
+            generationAvailable: reason === null,
+            unavailableReason: reason,
+            workflow: imageWorkflowSettings(),
+            galleryMaxLimit: GALLERY_MAX_LIMIT,
+            galleryMaxDefault: DEFAULT_GALLERY_MAX,
+          });
+          return true;
+        }
+        throw new HttpError(405, 'method not allowed');
+      }
+
+      if (pathname === '/api/admin/image-playground/check' && req.method === 'POST') {
+        const body = bodyRecord(await readJson(req, config.maxBodyBytes));
+        if (body.comfyUrl !== undefined && typeof body.comfyUrl !== 'string') {
+          throw new HttpError(400, 'comfyUrl must be a string');
+        }
+        const settings = getImagePlaygroundSettings(db, config.image);
+        const url = typeof body.comfyUrl === 'string' ? body.comfyUrl : settings.comfyUrl;
+        json(res, 200, { check: await checkImageService(url) });
+        return true;
+      }
 
       if (pathname === '/api/admin/health' && req.method === 'GET') {
         json(res, 200, {
@@ -4093,6 +4289,7 @@ export async function createApp(
         const affectedRooms = listRoomIdsForUser(db, target.id);
         const deleted = deleteUserAccount(db, target.id);
         if (!deleted) throw new HttpError(404, 'user not found');
+        const deletedPlaygroundFiles = deleteAllPlaygroundImagesForUser(db, target.id);
         // A deleted account's in-memory failure windows must not follow a future
         // account that reuses the username.
         loginLimiter.clearIdentity(target.username);
@@ -4105,6 +4302,7 @@ export async function createApp(
           reason: 'account deleted',
         });
         unlinkAvatar(deleted.avatarFile);
+        unlinkImagePlaygroundFiles(deletedPlaygroundFiles);
         realtime.broadcastAll({
           type: 'user_deleted',
           userId: target.id,
@@ -4313,7 +4511,7 @@ export async function createApp(
       if (pathname === '/api/admin/ai/validate' && req.method === 'POST') {
         const body = bodyRecord(await readJson(req, config.maxBodyBytes));
         const field = requiredString(body, 'field', { min: 3, max: 64 });
-        if (!['AI_Base_URL', 'AI_API_Key', 'AI_Model', 'AI_Image_Base_URL'].includes(field)) {
+        if (!['AI_Base_URL', 'AI_API_Key', 'AI_Model'].includes(field)) {
           throw new HttpError(400, 'unknown field');
         }
         const check = await validateAiField(runtimeAiConfig(db, config.ai), {
@@ -4321,7 +4519,6 @@ export async function createApp(
           value: typeof body.value === 'string' ? body.value : '',
           baseUrl: typeof body.baseUrl === 'string' ? body.baseUrl : undefined,
           apiKey: typeof body.apiKey === 'string' ? body.apiKey : undefined,
-          imageBaseUrl: typeof body.imageBaseUrl === 'string' ? body.imageBaseUrl : undefined,
         });
         json(res, 200, { check });
         return true;
@@ -4330,6 +4527,10 @@ export async function createApp(
       if (pathname === '/api/admin/ai/settings' && req.method === 'GET') {
         const ai = runtimeAiConfig(db, config.ai);
         const values = effectiveAiSettings(db);
+        const knownSettings = new Set(SETTINGS.map((setting) => setting.id));
+        for (const id of Object.keys(values)) {
+          if (!knownSettings.has(id)) delete values[id];
+        }
         values.AI_Enabled = ai.enabled;
         const overrides = getAiSettingOverrides(db);
         // The four env-backed fields are write-only from the browser's point of view:
@@ -4473,6 +4674,10 @@ export async function createApp(
         // The response echoes the saved form for convenience, but the write-only fields
         // are omitted so a saved search key cannot travel back to the browser.
         const echoed = effectiveAiSettings(db);
+        const knownSettings = new Set(SETTINGS.map((setting) => setting.id));
+        for (const id of Object.keys(echoed)) {
+          if (!knownSettings.has(id)) delete echoed[id];
+        }
         for (const id of Object.keys(ENV_BACKED)) delete echoed[id];
         json(res, 200, {
           saved: saved.saved,
@@ -4849,6 +5054,7 @@ export async function createApp(
             pathname.startsWith('/direct/') ||
             pathname.startsWith('/join/') ||
             pathname === '/directory' ||
+            pathname === '/image-playground' ||
             pathname === '/ai-setup')
         ) {
           redirect(res, '/setup');
@@ -4887,7 +5093,8 @@ export async function createApp(
           pathname.startsWith('/channel/') ||
           pathname.startsWith('/direct/') ||
           pathname.startsWith('/join/') ||
-          pathname === '/directory'
+          pathname === '/directory' ||
+          pathname === '/image-playground'
         ) {
           sendFile(res, path.join(config.publicDir, 'index.html'));
           return;

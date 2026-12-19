@@ -87,7 +87,6 @@ export interface ValidateInput {
   value?: string;
   baseUrl?: string;
   apiKey?: string;
-  imageBaseUrl?: string;
 }
 
 /** The form checks, against the dirty form values. Never echoes a key. */
@@ -99,7 +98,6 @@ export async function validateAiField(
   const base = String(input.baseUrl ?? config.baseUrl).replace(/\/+$/, '');
   const value = String(input.value ?? '');
   const key = String(input.apiKey || config.apiKey);
-  const image = String(input.imageBaseUrl ?? config.imageBaseUrl).replace(/\/+$/, '');
 
   if (input.field === 'AI_Base_URL') {
     if (!value) return { verdict: 'empty', detail: 'No base URL — the engine is not configured.', ms: 0 };
@@ -167,20 +165,6 @@ export async function validateAiField(
       return { verdict: 'unknown', detail: 'The engine did not list any models, so this name could not be checked.', status: models.status, ms: models.ms };
     }
     return { verdict: 'invalid', detail: `Not in /v1/models (${ids.join(', ')}) — the engine may refuse this model id.`, status: models.status, ms: models.ms };
-  }
-
-  if (input.field === 'AI_Image_Base_URL') {
-    if (!image) return { verdict: 'empty', detail: 'No image base URL — ComfyUI is not configured.', ms: 0 };
-    const problem = urlProblem(image);
-    if (problem) return { verdict: 'invalid', detail: problem, ms: 0 };
-    const stats = await probe(`${trimBase(image)}/system_stats`, undefined, fetchImpl);
-    if (stats.answered && stats.status >= 200 && stats.status < 300) {
-      return { verdict: 'valid', detail: `ComfyUI answered /system_stats in ${stats.ms} ms.`, status: stats.status, ms: stats.ms };
-    }
-    if (!stats.answered) {
-      return { verdict: 'invalid', detail: `No answer from ComfyUI at /system_stats — ${stats.error ?? 'the connection failed'}.`, status: 0, ms: stats.ms };
-    }
-    return { verdict: 'invalid', detail: `ComfyUI answered ${stats.status} at /system_stats.`, status: stats.status, ms: stats.ms };
   }
 
   return { verdict: 'unknown', detail: `Unknown field: ${input.field}`, ms: 0 };

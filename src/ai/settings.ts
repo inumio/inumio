@@ -27,7 +27,6 @@ const LIMITS = 'Limits & queue';
 const ROOMS = 'Rooms & replies';
 const VISION = 'Vision';
 const SEARCH = 'Web search';
-const IMAGE = 'Image generation';
 const IDENTITY = 'Bot identity';
 const ADVANCED = 'Advanced';
 
@@ -125,10 +124,6 @@ export const SETTINGS: ReadonlyArray<SettingDef> = [
     str('AI_Search_API_Key', SEARCH, '', 'Search provider key. AI_SEARCH_KEY in the environment wins; a key saved in Admin → AI is the fallback. It is never returned by the API.', 'tvly-…'),
     int('AI_Search_Max_Results', SEARCH, 5, 'Results to pass to the model.'),
     int('AI_Search_Tool_Max_Loops', SEARCH, 3, 'Search-then-answer loops before giving up.'),
-
-    bool('AI_Image_Enabled', IMAGE, false, 'Let the app generate images.'),
-    str('AI_Image_Base_URL', IMAGE, '', 'Image-generation service base URL. Configure this for your own service.', 'http://host:port'),
-    bool('AI_Image_Prose_Enabled', IMAGE, true, 'Answer a picture asked for in prose — "make a picture of a sailboat", or "Inumio, draw me a sailboat" — with a picture instead of a paragraph. Only bites while AI_Image_Enabled is on; /ai image works either way.'),
 
     str('AI_Bot_Display_Name', IDENTITY, AI_BOT_DISPLAY_NAME, 'Label used for mention matching. The live value is read from the bot user; this is the fallback and the label /ai status prints.'),
     str('AI_Bot_Mention_Aliases', IDENTITY, '', 'Comma-separated extra names that trigger a reply. Text-matched only.', 'alias1, alias2'),

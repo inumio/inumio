@@ -15,10 +15,10 @@ const sourceFont = path.join(
 const sourceLicense = path.join(root, 'node_modules', '@fontsource-variable', 'inter', 'LICENSE');
 
 fs.mkdirSync(fontDir, { recursive: true });
-const workflowDir = path.join(root, 'dist', 'ai', 'workflows');
+const workflowDir = path.join(root, 'dist', 'image-playground', 'workflows');
 fs.mkdirSync(workflowDir, { recursive: true });
 fs.copyFileSync(
-  path.join(root, 'src', 'ai', 'workflows', 'realvisxl-v5-1024.json'),
+  path.join(root, 'src', 'image-playground', 'workflows', 'realvisxl-v5-1024.json'),
   path.join(workflowDir, 'realvisxl-v5-1024.json'),
 );
 if (!fs.existsSync(sourceFont)) {

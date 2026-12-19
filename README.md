@@ -83,16 +83,20 @@ supplied through `state/ai.env`; [docs/ai-env.example](docs/ai-env.example) list
 variables. Keep that file private, mode 600, and out of version control. Never commit real
 provider keys.
 
-The chat server itself does not need an AI service. Image generation, vision, web search,
-and the assistant remain disabled until explicitly configured.
+The chat server itself does not need an AI service. Vision, web search, and the assistant
+remain disabled until explicitly configured.
 
-Image generation is off by default. After configuring the image service and turning on
-`AI_Image_Enabled` in **Admin → AI**, `/ai image <prompt>` always uses the image pipeline.
-With the default-on `AI_Image_Prose_Enabled` setting, a request such as "Inumio, make a
-picture of a sailboat" is recognized locally and answered with an image without a
-text-engine completion; if generation fails it falls back to a text answer. Picture
-requests still follow the room's Inumio gate, so a gated room needs a mention or
-`/ai ask`, while a gateless room can answer an unprompted request.
+Image generation is separate from chat and is off by default. Configure the ComfyUI service
+and turn generation on in **Admin → Image Playground**. The camera icon beside the Directory
+globe opens the Image Playground: enter a prompt, optionally set a seed (leave it empty for a
+random seed), generate, and press **Save** to keep an image in your private gallery. The
+admin tab also shows the bundled ComfyUI workflow, model, and generation settings, and sets
+the per-user gallery limit.
+
+Images are never generated from chat messages, `/ai` commands, or assistant tools. The
+assistant cannot create images; it can still read images when vision is enabled. Each
+gallery is private to its owner, and sharing images into a public gallery is not part of
+this release.
 
 ## Signed updates and rollback
 

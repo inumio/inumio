@@ -92,8 +92,6 @@ export function runtimeAiConfig(db: DB, config: AiConfig): AiConfig {
     // is the fallback, never a replacement for the environment.
     searchKey: config.searchKey || storedSearchKey,
     searchEnabled: config.searchEnabled || overrideBool(overrides, 'AI_Web_Search_Enabled'),
-    imageBaseUrl: overrideText(overrides, 'AI_Image_Base_URL') || config.imageBaseUrl,
-    imageEnabled: config.imageEnabled || overrideBool(overrides, 'AI_Image_Enabled'),
   };
 }
 
@@ -125,7 +123,7 @@ const NUMBER_RANGES: Record<string, { min: number; max: number; float?: boolean 
   AI_Search_Tool_Max_Loops: { min: 1, max: 5 },
 };
 
-const URL_SETTINGS = new Set(['AI_Base_URL', 'AI_Image_Base_URL', 'AI_Bot_Avatar_Url']);
+const URL_SETTINGS = new Set(['AI_Base_URL', 'AI_Bot_Avatar_Url']);
 const QUIET_HOURS = /^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/;
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
 

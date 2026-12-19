@@ -97,6 +97,14 @@ import {
   type PendingRegistration,
 } from '../shared/registration.js';
 import type {
+  ImagePlaygroundAdminPayload,
+  ImagePlaygroundBootstrap,
+  ImagePlaygroundGallery,
+  ImagePlaygroundImage,
+  ImageServiceCheck,
+  ImageWorkflowSettings,
+} from '../shared/image-playground.js';
+import type {
   AdminUpdatesView,
   UpdateControllerView,
   UpdateHistoryView,
@@ -247,6 +255,22 @@ interface State {
   /** True while the main canvas is showing the Directory instead of a room. */
   directoryOpen: boolean;
   directoryQuery: string;
+  /** True while the main canvas is showing the Image Playground. */
+  imagePlaygroundOpen: boolean;
+  /** Page bootstrap: availability, limit, counts and the sampled recent images. */
+  imagePlayground?: ImagePlaygroundBootstrap;
+  /** The full private gallery, loaded only when its view is opened. */
+  imagePlaygroundGallery?: ImagePlaygroundGallery;
+  /** The current preview, saved or still waiting for the explicit Save action. */
+  imagePlaygroundResult?: ImagePlaygroundImage;
+  imagePlaygroundGenerating: boolean;
+  imagePlaygroundSaving: boolean;
+  imagePlaygroundFullOpen: boolean;
+  imagePlaygroundLoaded: boolean;
+  /** Invalidates asynchronous image responses when the signed-in account changes. */
+  imagePlaygroundEpoch: number;
+  adminImagePlayground?: ImagePlaygroundAdminPayload;
+  adminImageCheck?: ImageServiceCheck;
   messages: Message[];
   hasMore: boolean;
   loadingOlder: boolean;
@@ -326,6 +350,12 @@ const state: State = {
   directoryHasNew: false,
   directoryOpen: false,
   directoryQuery: '',
+  imagePlaygroundOpen: false,
+  imagePlaygroundGenerating: false,
+  imagePlaygroundSaving: false,
+  imagePlaygroundFullOpen: false,
+  imagePlaygroundLoaded: false,
+  imagePlaygroundEpoch: 0,
   messages: [],
   hasMore: false,
   loadingOlder: false,
@@ -418,6 +448,32 @@ const directoryList = $<HTMLDivElement>('#directory-list');
 const directoryCount = $<HTMLParagraphElement>('#directory-count');
 const directoryNudge = $<HTMLDivElement>('#directory-nudge');
 const directorySearch = $<HTMLInputElement>('#directory-search');
+const imagePlaygroundButton = $<HTMLButtonElement>('#image-playground-button');
+const imagePlaygroundPane = $<HTMLElement>('#image-playground-pane');
+const imagePlaygroundHome = $<HTMLDivElement>('#image-playground-home');
+const imagePlaygroundFull = $<HTMLElement>('#image-playground-full');
+const imagePlaygroundUnavailable = $<HTMLParagraphElement>('#image-playground-unavailable');
+const imagePlaygroundForm = $<HTMLFormElement>('#image-playground-form');
+const imagePlaygroundPrompt = $<HTMLTextAreaElement>('#image-playground-prompt');
+const imagePlaygroundCounter = $<HTMLSpanElement>('#image-playground-counter');
+const imagePlaygroundSeed = $<HTMLInputElement>('#image-playground-seed');
+const imagePlaygroundGenerate = $<HTMLButtonElement>('#image-playground-generate');
+const imagePlaygroundStatus = $<HTMLParagraphElement>('#image-playground-status');
+const imagePlaygroundResult = $<HTMLElement>('#image-playground-result');
+const imagePlaygroundResultImage = $<HTMLImageElement>('#image-playground-result-image');
+const imagePlaygroundResultOpen = $<HTMLButtonElement>('#image-playground-result-open');
+const imagePlaygroundResultPrompt = $<HTMLParagraphElement>('#image-playground-result-prompt');
+const imagePlaygroundResultMeta = $<HTMLParagraphElement>('#image-playground-result-meta');
+const imagePlaygroundSave = $<HTMLButtonElement>('#image-playground-save');
+const imagePlaygroundRecentCount = $<HTMLParagraphElement>('#image-playground-recent-count');
+const imagePlaygroundRecentGrid = $<HTMLDivElement>('#image-playground-recent-grid');
+const imagePlaygroundRecentEmpty = $<HTMLParagraphElement>('#image-playground-recent-empty');
+const imagePlaygroundShuffle = $<HTMLButtonElement>('#image-playground-shuffle');
+const imagePlaygroundOpenGallery = $<HTMLButtonElement>('#image-playground-open-gallery');
+const imagePlaygroundBack = $<HTMLButtonElement>('#image-playground-back');
+const imagePlaygroundFullCount = $<HTMLParagraphElement>('#image-playground-full-count');
+const imagePlaygroundFullGrid = $<HTMLDivElement>('#image-playground-full-grid');
+const imagePlaygroundFullEmpty = $<HTMLParagraphElement>('#image-playground-full-empty');
 const roomHeader = $<HTMLElement>('.room-header');
 const roomTitle = $<HTMLHeadingElement>('#room-title');
 const roomAvatar = $<HTMLDivElement>('#room-avatar');
@@ -568,6 +624,17 @@ const adminRegistrationDeclined = $<HTMLDivElement>('#admin-registration-decline
 const adminAiSection = $<HTMLElement>('#admin-ai');
 const adminAiSettings = $<HTMLDivElement>('#admin-ai-settings');
 const adminAiSave = $<HTMLButtonElement>('#admin-ai-save');
+const adminImagePlaygroundSection = $<HTMLElement>('#admin-image-playground');
+const adminImageCapability = $<HTMLElement>('#admin-image-capability');
+const adminImageEnabled = $<HTMLInputElement>('#admin-image-enabled');
+const adminImageState = $<HTMLSpanElement>('#admin-image-state');
+const adminImageUrl = $<HTMLInputElement>('#admin-image-url');
+const adminImageUrlBadge = $<HTMLSpanElement>('#admin-image-url-badge');
+const adminImageGalleryMax = $<HTMLInputElement>('#admin-image-gallery-max');
+const adminImageCheckButton = $<HTMLButtonElement>('#admin-image-check');
+const adminImageSave = $<HTMLButtonElement>('#admin-image-save');
+const adminImageWorkflow = $<HTMLDListElement>('#admin-image-workflow');
+const adminImageStatus = $<HTMLParagraphElement>('#admin-image-status');
 const adminAiWizardState = $<HTMLElement>('#admin-ai-wizard-state');
 const adminAiWizardHelp = $<HTMLElement>('#admin-ai-wizard-help');
 const adminChatSection = $<HTMLElement>('#admin-chat');
@@ -729,7 +796,7 @@ const chatMediaSave = $<HTMLButtonElement>('#chat-media-save');
 const chatDetailedReadReceipts = $<HTMLInputElement>('#chat-detailed-read-receipts');
 const chatReadReceiptsSave = $<HTMLButtonElement>('#chat-read-receipts-save');
 const chatReadReceiptsNote = $<HTMLParagraphElement>('#chat-read-receipts-note');
-const AI_BADGE_FIELDS = new Set(['AI_Base_URL', 'AI_API_Key', 'AI_Model', 'AI_Image_Base_URL']);
+const AI_BADGE_FIELDS = new Set(['AI_Base_URL', 'AI_API_Key', 'AI_Model']);
 const AI_BADGE_WORDS: Record<FieldCheck['verdict'], string> = {
   valid: 'Valid',
   invalid: 'Invalid',
@@ -749,10 +816,10 @@ const AI_BADGE_MEANING: Record<FieldCheck['verdict'], string> = {
   empty: 'Grey: the field is empty.',
 };
 /**
- * The three switches that decide what the assistant can do. They are rendered as
- * capability cards above the advanced settings instead of as raw fields in Engine,
- * Web search and Image generation. The definitions stay in SETTINGS so the API and
- * the advanced sections keep one source of truth.
+ * The two switches that decide what the assistant can do. They are rendered as
+ * capability cards above the advanced settings instead of as raw fields in Engine
+ * and Web search. The definitions stay in SETTINGS so the API and the advanced
+ * sections keep one source of truth.
  */
 const AI_CAPABILITIES: ReadonlyArray<{
   id: string;
@@ -780,17 +847,6 @@ const AI_CAPABILITIES: ReadonlyArray<{
       'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z',
       'M3 12h18',
       'M12 3c2.5 2.5 3.8 5.5 3.8 9s-1.3 6.5-3.8 9c-2.5-2.5-3.8-5.5-3.8-9S9.5 5.5 12 3Z',
-    ],
-  },
-  {
-    id: 'AI_Image_Enabled',
-    title: 'Image generation',
-    note: 'ComfyUI',
-    help: 'Let the app generate images. The endpoint and prose mode are in Image generation below.',
-    paths: [
-      'M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Z',
-      'm4 17 5-5 3.5 3.5 2.5-2.5L20 18',
-      'M8.5 7.5a1 1 0 1 0 0 2a1 1 0 1 0 0-2',
     ],
   },
 ];
@@ -1413,6 +1469,7 @@ function showLogin(message?: string): void {
   state.recoveryCodesRemaining = 0;
   state.forcedPassword = false;
   applyOwnPresence(undefined);
+  resetImagePlaygroundClient();
   state.room = undefined;
   state.rooms = [];
   state.messages = [];
@@ -1952,6 +2009,7 @@ function hideDirectory(): void {
 async function openDirectory(push: boolean): Promise<void> {
   closeImageViewer({ restoreFocus: false });
   clearRoomNotFound();
+  hideImagePlayground();
   hideDirectory();
   closeMobileNav();
   stopTyping();
@@ -1978,6 +2036,463 @@ async function openDirectory(push: boolean): Promise<void> {
     handleApiError(error, 'could not load the Directory');
   }
   await markDirectorySeen();
+}
+
+
+/* ---------------------------------------------------------------- image playground */
+
+const IMAGE_PLAYGROUND_PROMPT_MAX = 2000;
+
+function updateImagePlaygroundCounter(): void {
+  imagePlaygroundCounter.textContent =
+    `${imagePlaygroundPrompt.value.length.toLocaleString()} / ${IMAGE_PLAYGROUND_PROMPT_MAX.toLocaleString()}`;
+}
+
+function setImagePlaygroundStatus(message: string, error = false): void {
+  imagePlaygroundStatus.textContent = message;
+  imagePlaygroundStatus.hidden = message.length === 0;
+  imagePlaygroundStatus.classList.toggle('error', error);
+}
+
+function setImagePlaygroundView(full: boolean): void {
+  state.imagePlaygroundFullOpen = full;
+  imagePlaygroundHome.hidden = full;
+  imagePlaygroundFull.hidden = !full;
+}
+
+function updateImagePlaygroundChrome(): void {
+  const open = state.imagePlaygroundOpen;
+  imagePlaygroundButton.classList.toggle('is-active', open);
+  if (open) imagePlaygroundButton.setAttribute('aria-current', 'page');
+  else imagePlaygroundButton.removeAttribute('aria-current');
+  imagePlaygroundPane.hidden = !open;
+}
+
+function updateImagePlaygroundControls(): void {
+  const available = state.imagePlayground?.generationAvailable === true;
+  imagePlaygroundGenerate.disabled =
+    !available ||
+    state.imagePlaygroundGenerating ||
+    state.imagePlaygroundSaving ||
+    !state.imagePlayground;
+  imagePlaygroundGenerate.textContent = state.imagePlaygroundGenerating
+    ? 'Generating…'
+    : 'Generate';
+  imagePlaygroundPrompt.disabled = state.imagePlaygroundGenerating;
+  imagePlaygroundSeed.disabled = state.imagePlaygroundGenerating;
+  const count = state.imagePlayground?.galleryCount ?? 0;
+  imagePlaygroundShuffle.disabled = count < 2;
+  imagePlaygroundOpenGallery.disabled = count === 0;
+}
+
+function imagePlaygroundAvailabilityText(
+  reason: 'disabled' | 'not-configured' | null | undefined,
+): string {
+  if (reason === 'disabled') {
+    return 'Image generation is turned off by an administrator. Your saved gallery is still available.';
+  }
+  if (reason === 'not-configured') {
+    return 'Image generation is not configured yet. An administrator can set up ComfyUI under Admin → Image Playground.';
+  }
+  return '';
+}
+
+function renderImagePlaygroundAvailability(): void {
+  const reason = state.imagePlayground?.unavailableReason;
+  const message = imagePlaygroundAvailabilityText(reason);
+  imagePlaygroundUnavailable.textContent = message;
+  imagePlaygroundUnavailable.hidden = message.length === 0;
+}
+
+function renderImagePlaygroundResult(): void {
+  const image = state.imagePlaygroundResult;
+  if (!image) {
+    imagePlaygroundResult.hidden = true;
+    delete imagePlaygroundResult.dataset.imageId;
+    imagePlaygroundResultImage.onload = null;
+    imagePlaygroundResultImage.onerror = null;
+    imagePlaygroundResultImage.removeAttribute('src');
+    imagePlaygroundResultImage.alt = '';
+    imagePlaygroundResultPrompt.textContent = '';
+    imagePlaygroundResultMeta.textContent = '';
+    return;
+  }
+  imagePlaygroundResult.hidden = false;
+  if (imagePlaygroundResult.dataset.imageId !== image.id) {
+    imagePlaygroundResult.dataset.imageId = image.id;
+    imagePlaygroundResultImage.onerror = () => {
+      setImagePlaygroundStatus('The generated image could not be loaded.', true);
+    };
+    imagePlaygroundResultImage.onload = () => {
+      imagePlaygroundResultImage.onerror = null;
+    };
+    imagePlaygroundResultImage.src = image.imageUrl;
+    imagePlaygroundResultImage.alt = `Generated image: ${image.prompt.slice(0, 180)}`;
+  }
+  imagePlaygroundResultPrompt.textContent = image.prompt;
+  imagePlaygroundResultMeta.textContent =
+    `Seed ${image.seed} · ${image.workflowLabel} · ${image.width} × ${image.height}`;
+  const saved = Boolean(image.savedAt);
+  imagePlaygroundSave.disabled =
+    saved || state.imagePlaygroundSaving || state.imagePlaygroundGenerating;
+  imagePlaygroundSave.textContent = saved
+    ? 'Saved to gallery'
+    : state.imagePlaygroundSaving
+      ? 'Saving…'
+      : 'Save to gallery';
+}
+
+function makeImagePlaygroundCard(
+  image: ImagePlaygroundImage,
+  options: { remove?: boolean } = {},
+): HTMLElement {
+  const card = h('article', 'image-playground-card');
+  const open = h('button', 'image-playground-card-open');
+  open.type = 'button';
+  open.title = `Open ${image.filename}`;
+  open.setAttribute('aria-label', `Open image with seed ${image.seed}`);
+  open.setAttribute('aria-haspopup', 'dialog');
+  const img = document.createElement('img');
+  img.src = image.imageUrl;
+  img.alt = `Generated image: ${image.prompt.slice(0, 180)}`;
+  img.loading = 'lazy';
+  img.decoding = 'async';
+  img.draggable = false;
+  open.append(img);
+  open.addEventListener('click', () => {
+    openImageViewer({ url: image.imageUrl, filename: image.filename }, open);
+  });
+
+  const footer = h('div', 'image-playground-card-footer');
+  const copy = h('div', 'image-playground-card-copy');
+  const prompt = h('p', 'image-playground-card-prompt', image.prompt);
+  prompt.title = image.prompt;
+  const meta = h(
+    'p',
+    'image-playground-card-meta',
+    image.savedAt
+      ? `Seed ${image.seed} · ${formatDate(image.savedAt)}`
+      : `Seed ${image.seed} · Not saved`,
+  );
+  copy.append(prompt, meta);
+  footer.append(copy);
+  if (options.remove) {
+    const remove = h('button', 'admin-action danger image-playground-card-remove', 'Remove');
+    remove.type = 'button';
+    remove.title = `Remove image with seed ${image.seed} from your gallery`;
+    remove.setAttribute('aria-label', `Remove image with seed ${image.seed} from your gallery`);
+    remove.addEventListener('click', () => void removeImageFromGallery(image, remove));
+    footer.append(remove);
+  }
+  card.append(open, footer);
+  return card;
+}
+
+function renderImagePlaygroundRecent(): void {
+  const payload = state.imagePlayground;
+  if (!payload) return;
+  imagePlaygroundRecentCount.textContent =
+    `${payload.galleryCount} of ${payload.galleryMax} saved`;
+  imagePlaygroundRecentGrid.replaceChildren(
+    ...payload.recent.map((image) => makeImagePlaygroundCard(image)),
+  );
+  imagePlaygroundRecentEmpty.hidden = payload.recent.length > 0;
+}
+
+function renderImagePlaygroundBootstrap(): void {
+  const payload = state.imagePlayground;
+  if (!payload) {
+    updateImagePlaygroundControls();
+    return;
+  }
+  renderImagePlaygroundAvailability();
+  renderImagePlaygroundRecent();
+  updateImagePlaygroundControls();
+}
+
+function renderImagePlaygroundFull(): void {
+  const gallery = state.imagePlaygroundGallery;
+  if (!gallery) return;
+  imagePlaygroundFullCount.textContent =
+    `${gallery.galleryCount} of ${gallery.galleryMax} saved`;
+  imagePlaygroundFullGrid.replaceChildren(
+    ...gallery.images.map((image) => makeImagePlaygroundCard(image, { remove: true })),
+  );
+  imagePlaygroundFullEmpty.hidden = gallery.images.length > 0;
+}
+
+async function loadImagePlaygroundHome(): Promise<void> {
+  const epoch = state.imagePlaygroundEpoch;
+  try {
+    const payload = await api<ImagePlaygroundBootstrap>('/api/image-playground');
+    if (epoch !== state.imagePlaygroundEpoch) return;
+    state.imagePlayground = payload;
+    state.imagePlaygroundLoaded = true;
+    renderImagePlaygroundBootstrap();
+  } catch (error) {
+    if (epoch !== state.imagePlaygroundEpoch) return;
+    setImagePlaygroundStatus(
+      error instanceof Error ? error.message : 'could not load the Image Playground',
+      true,
+    );
+    handleApiError(error, 'could not load the Image Playground');
+  }
+}
+
+async function loadImagePlaygroundGallery(): Promise<void> {
+  const epoch = state.imagePlaygroundEpoch;
+  imagePlaygroundFullEmpty.textContent = 'Loading your gallery…';
+  imagePlaygroundFullEmpty.hidden = false;
+  imagePlaygroundFullGrid.replaceChildren();
+  try {
+    const gallery = await api<ImagePlaygroundGallery>('/api/image-playground/gallery');
+    if (epoch !== state.imagePlaygroundEpoch) return;
+    state.imagePlaygroundGallery = gallery;
+    renderImagePlaygroundFull();
+  } catch (error) {
+    if (epoch !== state.imagePlaygroundEpoch) return;
+    imagePlaygroundFullEmpty.textContent = 'Could not load your gallery.';
+    imagePlaygroundFullEmpty.hidden = false;
+    handleApiError(error, 'could not load your gallery');
+  }
+}
+
+function hideImagePlayground(): void {
+  if (!state.imagePlaygroundOpen) return;
+  state.imagePlaygroundOpen = false;
+  state.imagePlaygroundFullOpen = false;
+  setImagePlaygroundView(false);
+  updateImagePlaygroundChrome();
+}
+
+async function openImagePlayground(push: boolean): Promise<void> {
+  if (state.imagePlaygroundOpen) {
+    setImagePlaygroundView(false);
+    void loadImagePlaygroundHome();
+    imagePlaygroundPrompt.focus();
+    return;
+  }
+  closeImageViewer({ restoreFocus: false });
+  clearRoomNotFound();
+  hideDirectory();
+  closeMobileNav();
+  stopTyping();
+  state.imagePlaygroundOpen = true;
+  state.room = undefined;
+  state.messages = [];
+  state.hasMore = false;
+  state.loadingOlder = false;
+  state.directoryOpen = false;
+  directoryPane.hidden = true;
+  reportViewing();
+  roomHeader.hidden = true;
+  messagesScroll.hidden = true;
+  composer.hidden = true;
+  unreadBar.hidden = true;
+  setImagePlaygroundView(false);
+  updateImagePlaygroundChrome();
+  renderRooms();
+  if (push) history.pushState({ imagePlayground: true }, '', '/image-playground');
+  else if (location.pathname !== '/image-playground') {
+    history.replaceState({ imagePlayground: true }, '', '/image-playground');
+  }
+  updateImagePlaygroundCounter();
+  if (!state.imagePlaygroundGenerating && !state.imagePlaygroundSaving) {
+    setImagePlaygroundStatus('');
+  }
+  renderImagePlaygroundBootstrap();
+  updateImagePlaygroundControls();
+  imagePlaygroundPrompt.focus();
+  await loadImagePlaygroundHome();
+}
+
+function resetImagePlaygroundClient(): void {
+  state.imagePlaygroundEpoch += 1;
+  state.imagePlaygroundOpen = false;
+  state.imagePlaygroundFullOpen = false;
+  state.imagePlaygroundLoaded = false;
+  state.imagePlaygroundGenerating = false;
+  state.imagePlaygroundSaving = false;
+  state.imagePlayground = undefined;
+  state.imagePlaygroundGallery = undefined;
+  state.imagePlaygroundResult = undefined;
+  state.adminImagePlayground = undefined;
+  state.adminImageCheck = undefined;
+  imagePlaygroundForm.reset();
+  imagePlaygroundPrompt.disabled = false;
+  imagePlaygroundSeed.disabled = false;
+  updateImagePlaygroundCounter();
+  setImagePlaygroundStatus('');
+  renderImagePlaygroundResult();
+  imagePlaygroundRecentGrid.replaceChildren();
+  imagePlaygroundFullGrid.replaceChildren();
+  imagePlaygroundRecentCount.textContent = 'No saved images';
+  imagePlaygroundFullCount.textContent = 'No saved images';
+  imagePlaygroundRecentEmpty.textContent =
+    'Save an image and a small, recent selection will appear here.';
+  imagePlaygroundFullEmpty.textContent = 'No saved images yet.';
+  imagePlaygroundRecentEmpty.hidden = false;
+  imagePlaygroundFullEmpty.hidden = false;
+  setImagePlaygroundView(false);
+  updateImagePlaygroundChrome();
+  updateImagePlaygroundControls();
+  adminImageEnabled.checked = false;
+  adminImageUrl.value = '';
+  adminImageGalleryMax.value = '';
+  adminImageWorkflow.replaceChildren();
+  adminImageStatus.textContent = '';
+  updateAdminImageCapabilityState();
+  updateAdminImageBadge();
+}
+
+async function submitImagePlaygroundPrompt(): Promise<void> {
+  if (state.imagePlaygroundGenerating || state.imagePlaygroundSaving) return;
+  if (imagePlaygroundPrompt.value.trim().length === 0) {
+    setImagePlaygroundStatus('Enter a prompt before generating.', true);
+    imagePlaygroundPrompt.focus();
+    return;
+  }
+  if (imagePlaygroundPrompt.value.length > IMAGE_PLAYGROUND_PROMPT_MAX) {
+    setImagePlaygroundStatus(
+      `A prompt can be at most ${IMAGE_PLAYGROUND_PROMPT_MAX.toLocaleString()} characters.`,
+      true,
+    );
+    return;
+  }
+  if (imagePlaygroundSeed.validity.badInput) {
+    setImagePlaygroundStatus('Seed must be a whole number from 0 to 2,147,483,647.', true);
+    imagePlaygroundSeed.focus();
+    return;
+  }
+  const rawSeed = imagePlaygroundSeed.value.trim();
+  let seed: number | undefined;
+  if (rawSeed) {
+    if (!/^\d{1,10}$/.test(rawSeed)) {
+      setImagePlaygroundStatus('Seed must be a whole number from 0 to 2,147,483,647.', true);
+      imagePlaygroundSeed.focus();
+      return;
+    }
+    seed = Number(rawSeed);
+    if (!Number.isSafeInteger(seed) || seed < 0 || seed > 2147483647) {
+      setImagePlaygroundStatus('Seed must be a whole number from 0 to 2,147,483,647.', true);
+      imagePlaygroundSeed.focus();
+      return;
+    }
+  }
+
+  const epoch = state.imagePlaygroundEpoch;
+  state.imagePlaygroundGenerating = true;
+  setImagePlaygroundStatus('Generating an image…');
+  updateImagePlaygroundControls();
+  renderImagePlaygroundResult();
+  const body: { prompt: string; seed?: number } = {
+    prompt: imagePlaygroundPrompt.value.trim(),
+  };
+  if (seed !== undefined) body.seed = seed;
+  try {
+    const response = await api<{ image: ImagePlaygroundImage }>('/api/image-playground/generate', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+    if (epoch !== state.imagePlaygroundEpoch) return;
+    state.imagePlaygroundResult = response.image;
+    renderImagePlaygroundResult();
+    setImagePlaygroundStatus(`Image generated with seed ${response.image.seed}. Save it to your gallery to keep it.`);
+  } catch (error) {
+    if (epoch !== state.imagePlaygroundEpoch) return;
+    setImagePlaygroundStatus(
+      error instanceof Error ? error.message : 'the image could not be generated',
+      true,
+    );
+    handleApiError(error, 'image generation failed');
+  } finally {
+    if (epoch === state.imagePlaygroundEpoch) {
+      state.imagePlaygroundGenerating = false;
+      updateImagePlaygroundControls();
+      renderImagePlaygroundResult();
+    }
+  }
+}
+
+async function saveImagePlaygroundPreview(): Promise<void> {
+  const image = state.imagePlaygroundResult;
+  if (!image || image.savedAt || state.imagePlaygroundSaving || state.imagePlaygroundGenerating) return;
+  const epoch = state.imagePlaygroundEpoch;
+  state.imagePlaygroundSaving = true;
+  renderImagePlaygroundResult();
+  setImagePlaygroundStatus('Saving to your private gallery…');
+  try {
+    const response = await api<{ image: ImagePlaygroundImage }>(
+      `/api/image-playground/images/${encodeURIComponent(image.id)}/save`,
+      { method: 'POST' },
+    );
+    if (epoch !== state.imagePlaygroundEpoch) return;
+    state.imagePlaygroundResult = response.image;
+    renderImagePlaygroundResult();
+    setImagePlaygroundStatus('Saved to your private gallery.');
+    await loadImagePlaygroundHome();
+  } catch (error) {
+    if (epoch !== state.imagePlaygroundEpoch) return;
+    const message = error instanceof Error ? error.message : 'the image could not be saved';
+    if (error instanceof ApiError && (error.status === 404 || error.status === 410)) {
+      state.imagePlaygroundResult = undefined;
+    }
+    setImagePlaygroundStatus(message, true);
+    handleApiError(error, 'could not save the image');
+    if (error instanceof ApiError && error.status === 409) void loadImagePlaygroundHome();
+  } finally {
+    if (epoch === state.imagePlaygroundEpoch) {
+      state.imagePlaygroundSaving = false;
+      renderImagePlaygroundResult();
+      updateImagePlaygroundControls();
+    }
+  }
+}
+
+async function removeImageFromGallery(
+  image: ImagePlaygroundImage,
+  trigger?: HTMLButtonElement,
+): Promise<void> {
+  const confirmed = window.confirm(
+    'Remove this image from your private gallery? This cannot be undone.',
+  );
+  if (!confirmed) return;
+  const epoch = state.imagePlaygroundEpoch;
+  if (trigger) trigger.disabled = true;
+  try {
+    await api(`/api/image-playground/images/${encodeURIComponent(image.id)}`, {
+      method: 'DELETE',
+    });
+    if (epoch !== state.imagePlaygroundEpoch) return;
+    if (state.imagePlaygroundResult?.id === image.id) {
+      state.imagePlaygroundResult = undefined;
+      renderImagePlaygroundResult();
+    }
+    setImagePlaygroundStatus('Image removed from your gallery.');
+    await loadImagePlaygroundHome();
+    if (state.imagePlaygroundFullOpen) await loadImagePlaygroundGallery();
+  } catch (error) {
+    if (epoch !== state.imagePlaygroundEpoch) return;
+    setImagePlaygroundStatus(
+      error instanceof Error ? error.message : 'the image could not be removed',
+      true,
+    );
+    handleApiError(error, 'could not remove the image');
+    if (trigger) trigger.disabled = false;
+  }
+}
+
+async function openImagePlaygroundFull(): Promise<void> {
+  setImagePlaygroundView(true);
+  imagePlaygroundFullEmpty.textContent = 'Loading your gallery…';
+  imagePlaygroundFullEmpty.hidden = false;
+  imagePlaygroundFullGrid.replaceChildren();
+  imagePlaygroundFullCount.textContent = '';
+  await loadImagePlaygroundGallery();
+}
+
+function shuffleImagePlaygroundHome(): void {
+  void loadImagePlaygroundHome();
 }
 
 function renderUnreadBar(): void {
@@ -2788,6 +3303,7 @@ async function selectRoom(room: Room, push: boolean): Promise<void> {
   // A search hit may ask for a specific message; capture it before the join/load awaits.
   const pendingFocus = state.pendingMessageFocus;
   state.pendingMessageFocus = undefined;
+  hideImagePlayground();
   hideDirectory();
   closeMobileNav();
   // The composer's typing lease belongs to the room it was sent for, never to the next.
@@ -3182,6 +3698,7 @@ async function startApp(
 ): Promise<void> {
   // Capture the invite token before selectRoom replaces the path with /channel/….
   const inviteTokenAtStart = inviteTokenFromPath();
+  resetImagePlaygroundClient();
   state.stopping = false;
   state.directoryOpen = false;
   directoryPane.hidden = true;
@@ -3245,6 +3762,8 @@ async function startApp(
   if (routeRoom) {
     // An explicit channel or direct-message URL wins over the default landing.
     await selectRoom(routeRoom, false);
+  } else if (location.pathname === '/image-playground') {
+    await openImagePlayground(false);
   } else if (location.pathname === '/directory') {
     await openDirectory(false);
   } else {
@@ -3285,6 +3804,7 @@ function isRoomRoute(): boolean {
 
 function clearRoomNotFound(): void {
   roomNotFound.hidden = true;
+  roomHeader.hidden = false;
   messagesScroll.hidden = false;
   composer.hidden = false;
   roomAvatar.hidden = false;
@@ -3295,6 +3815,7 @@ function clearRoomNotFound(): void {
 
 function showRoomNotFound(): void {
   closeImageViewer({ restoreFocus: false });
+  hideImagePlayground();
   hideDirectory();
   closeMobileNav();
   stopTyping();
@@ -4064,7 +4585,7 @@ async function runAiCommand(rest: string): Promise<void> {
     return;
   }
   if (sub === 'help') {
-    showToast("/ai · /ai ask <q> · /ai status · /ai search <q> · /ai image <prompt> · /ai clear (forget this room's AI context)");
+    showToast("/ai · /ai ask <q> · /ai status · /ai search <q> · /ai clear (forget this room's AI context)");
     return;
   }
   if (sub === 'clear') {
@@ -4128,26 +4649,6 @@ async function runAiCommand(rest: string): Promise<void> {
       scrollToBottom();
     } catch (error) {
       handleApiError(error, 'the web search failed');
-    }
-    return;
-  }
-  if (sub === 'image') {
-    if (!prompt) {
-      showToast('Usage: /ai image <prompt>');
-      return;
-    }
-    const room = state.room;
-    if (!room) return;
-    showToast('Generating an image…');
-    try {
-      const response = await api<{ messages: Message[] }>('/api/ai/image', {
-        method: 'POST',
-        body: JSON.stringify({ roomId: room.id, prompt }),
-      });
-      for (const message of response.messages) appendMessage(message);
-      scrollToBottom();
-    } catch (error) {
-      handleApiError(error, 'image generation failed');
     }
     return;
   }
@@ -9975,10 +10476,11 @@ updateStartClose.addEventListener('click', () => closeUpdateWizard());
 updateStartReload.addEventListener('click', () => window.location.reload());
 document.addEventListener('keydown', updateWizardTrapTab);
 
-function switchAdminTab(tab: 'rooms' | 'users' | 'ai' | 'chat' | 'emoji' | 'server'): void {
+function switchAdminTab(tab: 'rooms' | 'users' | 'ai' | 'image-playground' | 'chat' | 'emoji' | 'server'): void {
   adminRoomsSection.hidden = tab !== 'rooms';
   adminUsersSection.hidden = tab !== 'users';
   adminAiSection.hidden = tab !== 'ai';
+  adminImagePlaygroundSection.hidden = tab !== 'image-playground';
   adminChatSection.hidden = tab !== 'chat';
   adminEmojiSection.hidden = tab !== 'emoji';
   adminServerSection.hidden = tab !== 'server';
@@ -9986,6 +10488,9 @@ function switchAdminTab(tab: 'rooms' | 'users' | 'ai' | 'chat' | 'emoji' | 'serv
     button.classList.toggle('active', button.dataset.adminTab === tab);
   }
   if (tab === 'ai' && !state.adminAi) void loadAdminAi();
+  if (tab === 'image-playground' && !state.adminImagePlayground) {
+    void loadAdminImagePlayground();
+  }
   if (tab === 'chat' && !state.adminChatMedia) void loadAdminChatMedia();
   if (tab === 'chat') void loadAdminTimezone();
   if (tab === 'chat') void loadAdminReadReceipts();
@@ -10536,6 +11041,184 @@ async function restartServer(): Promise<void> {
   await refreshAfterRestart();
 }
 
+function setAdminImageStatus(message: string, error = false): void {
+  adminImageStatus.textContent = message;
+  adminImageStatus.classList.toggle('error', error);
+}
+
+function updateAdminImageCapabilityState(): void {
+  const on = adminImageEnabled.checked;
+  adminImageCapability.classList.toggle('is-on', on);
+  adminImageState.classList.toggle('is-on', on);
+  adminImageState.classList.toggle('is-off', !on);
+  adminImageState.textContent = on ? 'On' : 'Off';
+  adminImageState.title = on
+    ? 'Image generation is switched on.'
+    : 'Image generation is switched off.';
+}
+
+function updateAdminImageBadge(): void {
+  const check = state.adminImageCheck;
+  if (!check) {
+    adminImageUrlBadge.className = 'ai-badge empty';
+    adminImageUrlBadge.textContent = 'Not checked';
+    adminImageUrlBadge.title = 'Check the connection to test this ComfyUI URL.';
+    return;
+  }
+  const words: Record<ImageServiceCheck['verdict'], string> = {
+    valid: 'Valid',
+    invalid: 'Invalid',
+    unknown: 'Unknown',
+    empty: 'Empty',
+  };
+  adminImageUrlBadge.className = `ai-badge ${check.verdict}`;
+  adminImageUrlBadge.textContent = words[check.verdict];
+  adminImageUrlBadge.title = check.detail;
+}
+
+function renderAdminImageWorkflow(workflow: ImageWorkflowSettings): void {
+  adminImageWorkflow.replaceChildren();
+  const rows: Array<[string, string]> = [
+    ['ComfyUI workflow', `${workflow.label} (${workflow.name})`],
+    ['Model', workflow.modelName],
+    ['VAE', workflow.vaeName],
+    ['Resolution', `${workflow.width} × ${workflow.height}`],
+    ['Steps', String(workflow.steps)],
+    ['CFG', String(workflow.cfg)],
+    ['Sampler', workflow.samplerName],
+    ['Scheduler', workflow.scheduler],
+    ['Denoise', String(workflow.denoise)],
+    ['Negative prompt', workflow.negativePrompt],
+    ['Seed range', `${workflow.seedMin}–${workflow.seedMax}`],
+    ['Output', workflow.outputFormat],
+    ['Timeout', `${workflow.timeoutSeconds} seconds`],
+  ];
+  for (const [label, value] of rows) {
+    const term = document.createElement('dt');
+    term.textContent = label;
+    const detail = document.createElement('dd');
+    detail.textContent = value;
+    adminImageWorkflow.append(term, detail);
+  }
+}
+
+function renderAdminImagePlayground(): void {
+  const payload = state.adminImagePlayground;
+  if (!payload) return;
+  adminImageEnabled.checked = payload.settings.enabled;
+  adminImageUrl.value = payload.settings.comfyUrl;
+  adminImageGalleryMax.max = String(payload.galleryMaxLimit);
+  adminImageGalleryMax.value = String(payload.settings.galleryMax);
+  updateAdminImageCapabilityState();
+  updateAdminImageBadge();
+  renderAdminImageWorkflow(payload.workflow);
+}
+
+async function loadAdminImagePlayground(): Promise<void> {
+  try {
+    const payload = await api<ImagePlaygroundAdminPayload>('/api/admin/image-playground');
+    state.adminImagePlayground = payload;
+    state.adminImageCheck = undefined;
+    renderAdminImagePlayground();
+  } catch (error) {
+    setAdminImageStatus(
+      error instanceof Error ? error.message : 'could not load image-playground settings',
+      true,
+    );
+    handleApiError(error, 'could not load the Image Playground settings');
+  }
+}
+
+async function checkAdminImageService(): Promise<void> {
+  adminImageCheckButton.disabled = true;
+  adminImageCheckButton.textContent = 'Checking…';
+  state.adminImageCheck = {
+    verdict: 'unknown',
+    detail: 'The ComfyUI connection is being checked.',
+    ms: 0,
+  };
+  updateAdminImageBadge();
+  setAdminImageStatus('Checking the ComfyUI connection…');
+  try {
+    const response = await api<{ check: ImageServiceCheck }>(
+      '/api/admin/image-playground/check',
+      {
+        method: 'POST',
+        body: JSON.stringify({ comfyUrl: adminImageUrl.value.trim() }),
+      },
+    );
+    state.adminImageCheck = response.check;
+    updateAdminImageBadge();
+    setAdminImageStatus(
+      response.check.detail,
+      response.check.verdict === 'invalid' || response.check.verdict === 'empty',
+    );
+  } catch (error) {
+    setAdminImageStatus(
+      error instanceof Error ? error.message : 'could not check the connection',
+      true,
+    );
+    handleApiError(error, 'could not check the ComfyUI connection');
+  } finally {
+    adminImageCheckButton.disabled = false;
+    adminImageCheckButton.textContent = 'Check connection';
+  }
+}
+
+async function saveAdminImagePlayground(): Promise<void> {
+  const payload = state.adminImagePlayground;
+  if (!payload) return;
+  const rawMax = adminImageGalleryMax.value.trim();
+  if (rawMax === '' || !/^\d+$/.test(rawMax)) {
+    setAdminImageStatus(
+      `Gallery limit must be a whole number from 0 to ${payload.galleryMaxLimit}.`,
+      true,
+    );
+    adminImageGalleryMax.focus();
+    return;
+  }
+  const max = Number(rawMax);
+  if (!Number.isSafeInteger(max) || max < 0 || max > payload.galleryMaxLimit) {
+    setAdminImageStatus(
+      `Gallery limit must be a whole number from 0 to ${payload.galleryMaxLimit}.`,
+      true,
+    );
+    adminImageGalleryMax.focus();
+    return;
+  }
+  adminImageSave.disabled = true;
+  setAdminImageStatus('Saving image settings…');
+  try {
+    const response = await api<ImagePlaygroundAdminPayload>('/api/admin/image-playground', {
+      method: 'PATCH',
+      body: JSON.stringify({
+        enabled: adminImageEnabled.checked,
+        comfyUrl: adminImageUrl.value.trim(),
+        galleryMax: max,
+      }),
+    });
+    state.adminImagePlayground = response;
+    state.adminImageCheck = undefined;
+    renderAdminImagePlayground();
+    setAdminImageStatus(
+      response.unavailableReason === 'not-configured'
+        ? 'Saved. Generation stays unavailable until a ComfyUI URL is set.'
+        : response.unavailableReason === 'disabled'
+          ? 'Saved. Image generation is off; the private galleries remain available.'
+          : 'Image settings saved.',
+    );
+    showToast('Image settings saved.');
+  } catch (error) {
+    setAdminImageStatus(
+      error instanceof Error ? error.message : 'could not save image settings',
+      true,
+    );
+    handleApiError(error, 'could not save image settings');
+  } finally {
+    adminImageSave.disabled = false;
+  }
+}
+
 async function loadAdminAi(): Promise<void> {
   try {
     const [settings, models] = await Promise.all([
@@ -10598,7 +11281,6 @@ async function checkAiField(id: string): Promise<FieldCheck> {
               : '',
         baseUrl: values.AI_Base_URL,
         apiKey: values.AI_API_Key,
-        imageBaseUrl: values.AI_Image_Base_URL,
       }),
     });
     check = result.check;
@@ -11844,10 +12526,39 @@ window.addEventListener('focus', () => {
 });
 sessionsButton.addEventListener('click', () => void openSessions());
 newDmButton.addEventListener('click', () => void openDmModal());
+imagePlaygroundButton.addEventListener('click', () => {
+  if (state.imagePlaygroundOpen) {
+    setImagePlaygroundView(false);
+    void loadImagePlaygroundHome();
+    imagePlaygroundPrompt.focus();
+    return;
+  }
+  void openImagePlayground(true);
+});
 directoryButton.addEventListener('click', () => void openDirectory(!state.directoryOpen));
 directorySearch.addEventListener('input', () => {
   state.directoryQuery = directorySearch.value;
   renderDirectory();
+});
+imagePlaygroundForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  void submitImagePlaygroundPrompt();
+});
+imagePlaygroundPrompt.addEventListener('input', updateImagePlaygroundCounter);
+imagePlaygroundSave.addEventListener('click', () => void saveImagePlaygroundPreview());
+imagePlaygroundResultOpen.addEventListener('click', () => {
+  const image = state.imagePlaygroundResult;
+  if (!image) return;
+  openImageViewer(
+    { url: image.imageUrl, filename: image.filename },
+    imagePlaygroundResultOpen,
+  );
+});
+imagePlaygroundShuffle.addEventListener('click', shuffleImagePlaygroundHome);
+imagePlaygroundOpenGallery.addEventListener('click', () => void openImagePlaygroundFull());
+imagePlaygroundBack.addEventListener('click', () => {
+  setImagePlaygroundView(false);
+  imagePlaygroundPrompt.focus();
 });
 searchButton.addEventListener('click', () => openSearchModal());
 headerSearchButton.addEventListener('click', () => openSearchModal());
@@ -12130,7 +12841,9 @@ for (const button of document.querySelectorAll<HTMLButtonElement>('.admin-tab'))
         ? 'users'
         : tab === 'ai'
           ? 'ai'
-          : tab === 'chat'
+          : tab === 'image-playground'
+            ? 'image-playground'
+            : tab === 'chat'
             ? 'chat'
             : tab === 'emoji'
               ? 'emoji'
@@ -12141,6 +12854,18 @@ for (const button of document.querySelectorAll<HTMLButtonElement>('.admin-tab'))
   });
 }
 adminAiSave.addEventListener('click', () => void saveAdminAi());
+adminImageEnabled.addEventListener('change', () => {
+  updateAdminImageCapabilityState();
+  setAdminImageStatus('');
+});
+adminImageUrl.addEventListener('input', () => {
+  state.adminImageCheck = undefined;
+  updateAdminImageBadge();
+  setAdminImageStatus('');
+});
+adminImageGalleryMax.addEventListener('input', () => setAdminImageStatus(''));
+adminImageCheckButton.addEventListener('click', () => void checkAdminImageService());
+adminImageSave.addEventListener('click', () => void saveAdminImagePlayground());
 chatMediaSave.addEventListener('click', () => void saveAdminChatMedia());
 chatTimezoneSave.addEventListener('click', () => void saveAdminTimezone());
 chatReadReceiptsSave.addEventListener('click', () => void saveAdminReadReceipts());
@@ -12230,6 +12955,10 @@ adminCreateUser.addEventListener('submit', (event) => {
 
 window.addEventListener('popstate', () => {
   closeImageViewer({ restoreFocus: false });
+  if (location.pathname === '/image-playground') {
+    void openImagePlayground(false);
+    return;
+  }
   if (location.pathname === '/directory') {
     void openDirectory(false);
     return;
@@ -12249,6 +12978,9 @@ window.addEventListener('popstate', () => {
 });
 
 applyFontSize(loadStoredFontSize());
+updateImagePlaygroundCounter();
+updateImagePlaygroundChrome();
+updateImagePlaygroundControls();
 
 void refreshSidebarVersion();
 

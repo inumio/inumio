@@ -24,10 +24,14 @@ export interface AiConfig {
   searchProvider: string;
   searchKey: string;
   searchEnabled: boolean;
-  imageBaseUrl: string;
-  imageEnabled: boolean;
   mcpToken: string;
   uploadsDir?: string;
+}
+
+/** Boot defaults for the standalone image service. Admin-saved settings override them. */
+export interface ImagePlaygroundConfig {
+  enabled: boolean;
+  comfyUrl: string;
 }
 
 /**
@@ -108,6 +112,7 @@ export interface Config {
   trustedProxies: string[];
   uploadsDir: string;
   ai: AiConfig;
+  image: ImagePlaygroundConfig;
   logRequests: boolean;
   /**
    * `spawn` closes the process and starts its own replacement (for a bare/detached
@@ -362,10 +367,13 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
       searchProvider: process.env.AI_SEARCH_PROVIDER ?? 'tavily',
       searchKey: process.env.AI_SEARCH_KEY ?? '',
       searchEnabled: envBool('AI_SEARCH_ENABLED', false),
-      imageBaseUrl: process.env.AI_IMAGE_BASE_URL ?? '',
-      imageEnabled: envBool('AI_IMAGE_ENABLED', false),
       mcpToken: process.env.AI_MCP_TOKEN ?? '',
       uploadsDir: path.resolve(process.env.UPLOADS_DIR ?? path.join(repoRoot, 'uploads')),
+    },
+    image: {
+      // Names kept from the old AI image settings so existing deployments keep working.
+      comfyUrl: process.env.AI_IMAGE_BASE_URL ?? '',
+      enabled: envBool('AI_IMAGE_ENABLED', false),
     },
     logRequests: envBool('INUMIO_LOG_REQUESTS', false),
     restartMode: envRestartMode('INUMIO_RESTART_MODE', 'spawn'),

@@ -13,8 +13,6 @@ export interface AiStatus {
   searchProvider: string;
   searchConfigured: boolean;
   searchEnabled: boolean;
-  imageBaseUrl: string;
-  imageEnabled: boolean;
   engine: AiEngineStatus;
 }
 
@@ -28,8 +26,6 @@ export async function probeAiStatus(config: AiConfig, fetchImpl: typeof fetch = 
     searchProvider: config.searchProvider,
     searchConfigured: config.searchKey.length > 0,
     searchEnabled: config.searchEnabled,
-    imageBaseUrl: config.imageBaseUrl,
-    imageEnabled: config.imageEnabled,
     engine,
   };
   try {

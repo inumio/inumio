@@ -332,8 +332,6 @@ test('F-21 public health and member AI status do not expose internals', async (t
       searchProvider: 'tavily',
       searchKey: '',
       searchEnabled: false,
-      imageBaseUrl: 'http://127.0.0.1:8188',
-      imageEnabled: false,
       mcpToken: '',
     },
   });
@@ -365,7 +363,6 @@ test('F-21 public health and member AI status do not expose internals', async (t
       enabled: boolean;
       model: string;
       baseUrl?: string;
-      imageBaseUrl?: string;
       searchEnabled: boolean;
       engine: { reachable: boolean; models?: string[] };
     };
@@ -373,7 +370,6 @@ test('F-21 public health and member AI status do not expose internals', async (t
   assert.equal(status.enabled, false);
   assert.equal(status.model, 'internal-model');
   assert.equal(status.baseUrl, undefined);
-  assert.equal(status.imageBaseUrl, undefined);
   assert.equal(status.engine.models, undefined);
   assert.equal(typeof status.engine.reachable, 'boolean');
   assert.equal(typeof status.searchEnabled, 'boolean');
@@ -383,10 +379,9 @@ test('F-21 public health and member AI status do not expose internals', async (t
   });
   assert.equal(adminStatus.status, 200);
   const full = (adminStatus.body as {
-    status: { baseUrl: string; imageBaseUrl: string; engine: { models: string[] } };
+    status: { baseUrl: string; engine: { models: string[] } };
   }).status;
   assert.equal(full.baseUrl, 'http://127.0.0.1:1/v1');
-  assert.equal(full.imageBaseUrl, 'http://127.0.0.1:8188');
   assert.ok(Array.isArray(full.engine.models));
   assert.equal(
     (

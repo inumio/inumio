@@ -55,48 +55,6 @@ async function mockEngine(delayMs: number): Promise<{ baseUrl: string; close: ()
   };
 }
 
-async function mockComfy(): Promise<{ baseUrl: string; close: () => Promise<void> }> {
-  const png = Buffer.from(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lw1c9wAAAABJRU5ErkJggg==',
-    'base64',
-  );
-  const server = http.createServer((req, res) => {
-    req.resume();
-    req.on('end', () => {
-      if (req.method === 'POST' && req.url === '/prompt') {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ prompt_id: 'typing-job' }));
-        return;
-      }
-      if (req.method === 'GET' && req.url === '/history/typing-job') {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(
-          JSON.stringify({
-            'typing-job': {
-              status: { status_str: 'success' },
-              outputs: { '8': { images: [{ filename: 'out.png', subfolder: '', type: 'output' }] } },
-            },
-          }),
-        );
-        return;
-      }
-      if (req.method === 'GET' && req.url?.startsWith('/view')) {
-        res.writeHead(200, { 'Content-Type': 'image/png' });
-        res.end(png);
-        return;
-      }
-      res.writeHead(404).end();
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const address = server.address();
-  const port = address && typeof address === 'object' ? address.port : 0;
-  return {
-    baseUrl: `http://127.0.0.1:${port}`,
-    close: () => new Promise((resolve) => server.close(() => resolve())),
-  };
-}
-
 async function waitForBot(
   context: Awaited<ReturnType<typeof createTestApp>>,
   cookie: string,
@@ -164,8 +122,6 @@ test('the ask lane keeps the bot in the typing line while the engine works', asy
       searchProvider: 'tavily',
       searchKey: '',
       searchEnabled: false,
-      imageBaseUrl: 'http://127.0.0.1:1',
-      imageEnabled: false,
       mcpToken: '',
     },
   });
@@ -211,8 +167,6 @@ test('a room mention opens the same agent lease through the post hook', async (t
       searchProvider: 'tavily',
       searchKey: '',
       searchEnabled: false,
-      imageBaseUrl: 'http://127.0.0.1:1',
-      imageEnabled: false,
       mcpToken: '',
     },
   });
@@ -240,50 +194,6 @@ test('a room mention opens the same agent lease through the post hook', async (t
   assert.deepEqual((await opened).typing?.users, [{ username: 'inumio', source: 'agent' }]);
   await closed;
   assert.ok(await waitForBot(context, aliceSession.cookie, room.id), 'the bot did not answer');
-});
-
-test('the image lane keeps the bot in the typing line until the PNG lands', async (t) => {
-  const comfy = await mockComfy();
-  const context = await createTestApp({
-    ai: {
-      enabled: true,
-      baseUrl: 'http://127.0.0.1:1/v1',
-      apiKey: '',
-      model: 'test-model',
-      searchProvider: 'tavily',
-      searchKey: '',
-      searchEnabled: false,
-      imageBaseUrl: comfy.baseUrl,
-      imageEnabled: true,
-      mcpToken: '',
-    },
-  });
-  const alice = await makeUser(context, 'alice');
-  const bob = await makeUser(context, 'bob');
-  const room = makeRoom(context, 'general', 'General', [alice, bob]);
-  const aliceSession = await login(context, 'alice');
-  const bobSession = await login(context, 'bob');
-  const observer = await connectSocket(context, bobSession.cookie);
-  t.after(async () => {
-    await closeSocket(observer);
-    await destroyTestApp(context);
-    await comfy.close();
-  });
-  await subscribe(observer, room.id);
-
-  const opened = waitForEvent(observer, typingEvent(room.id, (users) => users.some((user) => user.username === 'inumio')));
-  const closed = waitForEvent(observer, typingEvent(room.id, (users) => users.length === 0), 5000);
-  const pending = request(context, '/api/ai/image', {
-    method: 'POST',
-    cookie: aliceSession.cookie,
-    body: { roomId: room.id, prompt: 'a small red sailboat' },
-  });
-
-  assert.deepEqual((await opened).typing?.users, [{ username: 'inumio', source: 'image' }]);
-  const response = await pending;
-  assert.equal(response.status, 200);
-  assert.equal((response.body as { messages: Message[] }).messages[1]?.author.username, 'inumio');
-  await closed;
 });
 
 test('the rendered names filter the viewer, fold duplicates and follow the snapshot', () => {

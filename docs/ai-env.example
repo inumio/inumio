@@ -10,6 +10,8 @@ AI_MODEL=
 AI_SEARCH_PROVIDER=tavily
 AI_SEARCH_ENABLED=false
 AI_SEARCH_KEY=
+# Image Playground boot defaults. Admin -> Image Playground saves its own independent
+# settings and takes over once an administrator saves that tab.
 AI_IMAGE_BASE_URL=http://127.0.0.1:8188
 AI_IMAGE_ENABLED=false
 AI_MCP_TOKEN=

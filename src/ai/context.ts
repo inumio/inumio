@@ -38,14 +38,20 @@ export function roomMessages(
       ? stripSpeakerPrefix(message.body, replyNames)
       : `${message.author.displayName}: ${message.body}`;
     const messageImages = images?.get(message.id) ?? [];
-    const cost = Math.ceil(text.length / 4) + 4 + messageImages.length * imageTokens;
+    // The API accepts image parts on human turns only. The assistant's own picture
+    // replies stay in the transcript as text; forwarding their attachments would put
+    // `image_url` parts on an `assistant` message, which DeepSeek rejects with
+    // "Image in assistant message is not supported" — and that 400 used to repeat on
+    // every later turn because the old pictures never left the history.
+    const forwardedImages = own ? [] : messageImages;
+    const cost = Math.ceil(text.length / 4) + 4 + forwardedImages.length * imageTokens;
     if (out.length > 0 && used + cost > budget) break;
     out.unshift({
       role: own ? 'assistant' : 'user',
-      content: messageImages.length > 0
+      content: forwardedImages.length > 0
         ? [
             { type: 'text' as const, text },
-            ...messageImages.flatMap((image, position) => [
+            ...forwardedImages.flatMap((image, position) => [
               {
                 type: 'text' as const,
                 text: `Image ${position + 1} — ${image.source}`,

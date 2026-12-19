@@ -92,8 +92,6 @@ async function setupContext(t: TestContext, engine: { baseUrl: string }) {
       searchProvider: 'tavily',
       searchKey: '',
       searchEnabled: false,
-      imageBaseUrl: 'http://127.0.0.1:1',
-      imageEnabled: false,
       mcpToken: '',
     },
   });

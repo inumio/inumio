@@ -27,10 +27,6 @@ export function mcpStatus(config: AiConfig, settings: AiSettingOverrides): Recor
       enabled: settings.AI_Web_Search_Enabled === true,
       configured: Boolean(config.searchKey),
     },
-    image: {
-      enabled: settings.AI_Image_Enabled === true || config.imageEnabled,
-      configured: Boolean(config.imageBaseUrl),
-    },
     room_gate: {
       default_enabled: settings.AI_Default_Enabled === true,
       default_gating: settings.AI_Default_Gating,
@@ -77,7 +73,7 @@ export function handleMcp(
           {
             name: 'ai_status',
             description:
-              'What Inumio Intelligence can do right now: switches, model, search/image configuration and queue limit. Costs no completion.',
+              'What Inumio Intelligence can do right now: switches, model, search configuration and queue limit. Costs no completion.',
             inputSchema: { type: 'object', properties: {}, additionalProperties: false },
           },
         ],
