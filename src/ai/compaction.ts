@@ -130,7 +130,7 @@ export function clearContextMessage(result: ClearRoomContextResult): string {
   return `Context cleared — the next reply in this room answers its own message alone. ${droppedText}${summaryText} The room's chat history is untouched.`;
 }
 
-function estimate(messages: Message[], bot: PublicUser): number {
+function estimate(messages: Message[]): number {
   return messages.reduce((total, message) => {
     const text = `${message.author.displayName}: ${message.body}`;
     return total + Math.ceil(text.length / 4) + 4;
@@ -211,9 +211,18 @@ export async function buildRoomContext(
   const keepRecent = await reader.getInt('AI_Compaction_Keep_Recent');
   const summaryMaxChars = await reader.getInt('AI_Compaction_Summary_Max_Chars');
   const ttlHours = await reader.getInt('AI_Compaction_Ttl_Hours');
-  const totalEstimate = estimate(messages, bot);
+  const visionTokenAllowance = await reader.getInt('AI_Vision_Token_Allowance');
+  const totalEstimate = estimate(messages);
   if (!enabled || messages.length <= keepRecent || totalEstimate <= maxTokens - 1500) {
-    return roomMessages(messages, bot, maxTokens, 1500, images, botAliases);
+    return roomMessages(
+      messages,
+      bot,
+      maxTokens,
+      1500,
+      images,
+      botAliases,
+      visionTokenAllowance,
+    );
   }
   const boundary = Math.max(0, messages.length - keepRecent);
   const old = messages.slice(0, boundary);
@@ -230,7 +239,17 @@ export async function buildRoomContext(
     modelOverride,
     botAliases,
   );
-  if (!summary) return roomMessages(messages, bot, maxTokens, 1500, images, botAliases);
+  if (!summary) {
+    return roomMessages(
+      messages,
+      bot,
+      maxTokens,
+      1500,
+      images,
+      botAliases,
+      visionTokenAllowance,
+    );
+  }
   const coversIndex = messages.findIndex((message) => message.id === summary.coversThrough);
   const after = coversIndex >= 0 ? messages.slice(coversIndex + 1) : messages.slice(-keepRecent);
   const summaryTokens = Math.ceil(summary.summary.length / 4) + 8;
@@ -241,6 +260,7 @@ export async function buildRoomContext(
     0,
     images,
     botAliases,
+    visionTokenAllowance,
   );
   return [
     {

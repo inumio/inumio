@@ -38,13 +38,18 @@ import { runtimeAiConfig } from '../src/ai/store.js';
 import type { Message } from '../src/shared/types.js';
 
 test('the settings surface keeps the app contract', async () => {
-  assert.equal(SETTINGS.length, 51);
+  assert.equal(SETTINGS.length, 48);
   assert.equal(SECTIONS.length, 9);
   assert.equal(SETTINGS_BY_ID.AI_Enabled?.defaultValue, false);
   assert.equal(SETTINGS_BY_ID.AI_Base_URL?.defaultValue, '');
   assert.equal(SETTINGS_BY_ID.AI_Image_Base_URL?.defaultValue, '');
   assert.equal(SETTINGS_BY_ID.AI_Model?.defaultValue, '');
   assert.equal(SETTINGS_BY_ID.AI_Bot_Display_Name?.defaultValue, 'Inumio');
+  assert.equal(SETTINGS_BY_ID.AI_Reply_Mode, undefined);
+  assert.equal(SETTINGS_BY_ID.AI_Debug, undefined);
+  assert.equal(SETTINGS_BY_ID.AI_Avatar_Max_Bytes, undefined);
+  assert.deepEqual(SETTINGS_BY_ID.AI_Search_Provider?.values, ['tavily']);
+  assert.equal(SETTINGS_BY_ID.AI_Vision_Token_Allowance?.defaultValue, 1200);
   assert.deepEqual(Object.keys(ENV_BACKED).sort(), [
     'AI_API_Key',
     'AI_MCP_Token',
@@ -1180,7 +1185,7 @@ test('admin AI settings persist and feed the sampler and token budget', async (t
     values: Record<string, unknown>;
     secrets: Record<string, boolean>;
   };
-  assert.equal(schema.settings.length, 51);
+  assert.equal(schema.settings.length, 48);
   assert.equal(schema.values.AI_Max_Tokens_Out, 4096);
   assert.equal('AI_API_Key' in schema.values, false);
   assert.equal(typeof schema.secrets.AI_API_Key, 'boolean');
@@ -1695,6 +1700,33 @@ test('context keeps the newest messages that fit the budget', () => {
   const lastContent = selected[selected.length - 1]?.content;
   assert.ok(typeof lastContent === 'string' && lastContent.includes('message-7'));
   assert.ok(selected.length < messages.length);
+});
+
+test('the vision token allowance prices images in the context budget', () => {
+  const bot = {
+    id: 'bot',
+    username: 'inumio',
+    displayName: 'Inumio',
+    role: 'member' as const,
+    avatarColor: '#1D74F5',
+  };
+  const messages = ['one', 'two'].map((body, index) => ({
+    id: String(index),
+    roomId: 'r',
+    body,
+    createdAt: new Date().toISOString(),
+    editedAt: null,
+    author: { ...bot, id: `u${index}`, username: `u${index}`, displayName: 'User' },
+    mentions: [],
+    attachment: null,
+  })) as unknown as Message[];
+  const images = new Map([
+    ['0', [{ source: 'one.png', dataUrl: 'data:image/png;base64,AA==' }]],
+    ['1', [{ source: 'two.png', dataUrl: 'data:image/png;base64,AA==' }]],
+  ]);
+
+  assert.equal(roomMessages(messages, bot, 1000, 0, images, '', 100).length, 2);
+  assert.equal(roomMessages(messages, bot, 1000, 0, images, '', 800).length, 1);
 });
 
 test('room context labels people but never the assistant, including legacy self-prefixes', () => {

@@ -31,7 +31,7 @@ const IMAGE = 'Image generation';
 const IDENTITY = 'Bot identity';
 const ADVANCED = 'Advanced';
 
-/** Setting id → the env var that supplies it when no admin-saved value is in force. */
+/** Setting id → the env var that backs it. Precedence differs per field; see store.ts. */
 // Inumio reads these secrets from `state/ai.env` (mode 600). The engine and search
 // keys can also be saved from Admin → AI; see store.ts for the precedence.
 export const ENV_BACKED: { [id: string]: string } = {
@@ -72,13 +72,19 @@ function decimal(id: string, section: string, def: string, description: string, 
 }
 
 /**
+ * Search providers with an adapter in this build. Keep AI_Search_Provider's choices and
+ * runtimeAiConfig's fallback in sync with this list.
+ */
+export const SEARCH_PROVIDERS: readonly string[] = ['tavily'];
+
+/**
  * Every setting, in the order the admin page renders it, section by section.
  */
 export const SETTINGS: ReadonlyArray<SettingDef> = [
     bool('AI_Enabled', ENGINE, false, 'Master switch. Off means the app registers nothing user-visible.'),
     str('AI_Base_URL', ENGINE, '', 'OpenAI-compatible engine base URL. Configure this for your own engine.', 'http://host:port/v1'),
     str('AI_API_Key', ENGINE, '', 'Bearer token for the engine. Save a key here and the server uses it for every lane; state/ai.env is the fallback. The value is write-only: it is never returned by the API.', 'sk-…'),
-    str('AI_Model', ENGINE, '', 'Engine model id. Read from the environment first; the value here is the fallback.', ENV_BACKED.AI_Model),
+    str('AI_Model', ENGINE, '', 'Engine model id. A saved model selection overrides AI_MODEL; clear the selection to fall back to the environment.', ENV_BACKED.AI_Model),
 
     select('AI_Sampling_Preset', SAMPLING, 'thinking', ['thinking', 'instruct', 'custom'], 'Seeds the sampler fields below; custom means use the values as edited.'),
     decimal('AI_Temperature', SAMPLING, '1.0', 'Model-card thinking value. Stored as text because the settings store has no float type.', '0.0 - 2.0'),
@@ -106,7 +112,6 @@ export const SETTINGS: ReadonlyArray<SettingDef> = [
 
     bool('AI_Default_Enabled', ROOMS, false, 'Answer in rooms that carry no state of their own.'),
     select('AI_Default_Gating', ROOMS, 'gated', ['gated', 'gateless'], 'For rooms with no state: gated = only when mentioned or via /ai, gateless = unprompted answers too.'),
-    select('AI_Reply_Mode', ROOMS, 'auto', ['auto', 'top', 'thread'], 'auto answers in the prompt\'s thread when it has one; top always answers at the top level; thread answers under the prompt message.'),
     str('AI_Quiet_Hours', ROOMS, '', 'HH:MM-HH:MM. Suppresses unprompted gateless answers only; mentions and /ai ask always work.', 'HH:MM-HH:MM'),
     select('AI_Timezone', ROOMS, 'UTC', IANA_TIMEZONES, 'Timezone the quiet hours and the model\'s clock line are evaluated in. It is derived from the workspace timezone set during installation (Admin → Chat); changing it here updates the workspace timezone.'),
 
@@ -116,7 +121,7 @@ export const SETTINGS: ReadonlyArray<SettingDef> = [
     int('AI_Vision_Token_Allowance', VISION, 1200, 'Per-image token estimate added to the context budget.'),
 
     bool('AI_Web_Search_Enabled', SEARCH, false, 'On means the assistant may call a web_search tool during a reply, and /ai search forces one. Needs a search key: AI_SEARCH_KEY, or the saved fallback below.'),
-    select('AI_Search_Provider', SEARCH, 'tavily', ['tavily', 'brave', 'serper'], 'Which search adapter to call.'),
+    select('AI_Search_Provider', SEARCH, 'tavily', [...SEARCH_PROVIDERS], 'Which search adapter to call. Tavily is the only adapter in this build.'),
     str('AI_Search_API_Key', SEARCH, '', 'Search provider key. AI_SEARCH_KEY in the environment wins; a key saved in Admin → AI is the fallback. It is never returned by the API.', 'tvly-…'),
     int('AI_Search_Max_Results', SEARCH, 5, 'Results to pass to the model.'),
     int('AI_Search_Tool_Max_Loops', SEARCH, 3, 'Search-then-answer loops before giving up.'),
@@ -128,12 +133,10 @@ export const SETTINGS: ReadonlyArray<SettingDef> = [
     str('AI_Bot_Display_Name', IDENTITY, AI_BOT_DISPLAY_NAME, 'Label used for mention matching. The live value is read from the bot user; this is the fallback and the label /ai status prints.'),
     str('AI_Bot_Mention_Aliases', IDENTITY, '', 'Comma-separated extra names that trigger a reply. Text-matched only.', 'alias1, alias2'),
     str('AI_Bot_Avatar_Url', IDENTITY, '', 'Stamped on every reply. Prefer uploading an avatar on the user account.', 'https://…/avatar.png'),
-    int('AI_Avatar_Max_Bytes', IDENTITY, 4194304, 'Largest upload /ai avatar will write to the account, in bytes, checked against the upload record before a byte is read. Blank or junk is 4194304, and the floor is 16384.'),
     str('AI_Bot_Alias', IDENTITY, '', 'Per-message display-name alias. Empty leaves the account name alone.'),
 
     bool('AI_MCP_Enabled', ADVANCED, false, 'Serve the MCP endpoint at /mcp: JSON-RPC 2.0 over POST, one tool (ai_status), no completion spent. Off until an operator turns it on.'),
-    str('AI_MCP_Token', ADVANCED, '', 'The shared secret that endpoint demands, in Authorization: Bearer or X-MCP-Token. Read from the environment first; a value here is the fallback and is stored as plain text. Empty means the endpoint answers 401 to everything.', 'a long random string'),
-    bool('AI_Debug', ADVANCED, false, 'Verbose logging, and reasoning text shown in replies.'),
+    str('AI_MCP_Token', ADVANCED, '', 'The shared secret that endpoint demands, in Authorization: Bearer or X-MCP-Token. Read from AI_MCP_TOKEN in state/ai.env; the value is environment-only and is never stored here. Empty means the endpoint answers 401 to everything.', 'a long random string'),
 ];
 
 export { IANA_TIMEZONES };

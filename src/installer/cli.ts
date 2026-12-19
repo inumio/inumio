@@ -18,11 +18,9 @@ import {
   parseInstallerArgs,
   resolveInstallPlan,
   setupLinkFor,
-  managedMarker,
   type InstallPlan,
   type InstallerContext,
   type InstallerManifest,
-  type InstallerMode,
   type ParsedInstallerArgs,
 } from './plan.js';
 

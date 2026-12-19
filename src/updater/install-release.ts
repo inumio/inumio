@@ -84,11 +84,6 @@ function copyCheckedFile(
   }
 }
 
-function ensureDirectory(directory: string): void {
-  if (!lstat(directory)) fs.mkdirSync(directory, { mode: 0o755 });
-  fs.chmodSync(directory, 0o755);
-}
-
 function fsyncDirectory(directory: string): void {
   let descriptor: number | undefined;
   try {

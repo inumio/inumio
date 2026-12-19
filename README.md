@@ -9,7 +9,7 @@ with a **low threat surface** and a **stable and robust** operating model. AI is
 uses the engine you configure. Channels, direct messages, presence, read receipts, files,
 search, notifications and an administration surface are built in.
 
-**Version:** `0.3.0-rc.2.17` (release candidate).
+**Version:** `0.3.0-rc.2.18` (release candidate).
 **Status:** fresh-install candidate, not a production-cutover claim.
 
 ## At a glance
@@ -85,6 +85,14 @@ provider keys.
 
 The chat server itself does not need an AI service. Image generation, vision, web search,
 and the assistant remain disabled until explicitly configured.
+
+Image generation is off by default. After configuring the image service and turning on
+`AI_Image_Enabled` in **Admin → AI**, `/ai image <prompt>` always uses the image pipeline.
+With the default-on `AI_Image_Prose_Enabled` setting, a request such as "Inumio, make a
+picture of a sailboat" is recognized locally and answered with an image without a
+text-engine completion; if generation fails it falls back to a text answer. Picture
+requests still follow the room's Inumio gate, so a gated room needs a mention or
+`/ai ask`, while a gateless room can answer an unprompted request.
 
 ## Signed updates and rollback
 

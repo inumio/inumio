@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext as NodeTestContext } from 'node:test';
 import {
+  configuredAssetOrigins,
   loadConfig,
   OFFICIAL_UPDATE_FEED_URL,
   OFFICIAL_UPDATE_TRUST_FILE,
@@ -154,6 +155,16 @@ test('update feeds require TLS in production and loopback HTTP only in developme
   assert.equal(validateUpdateFeedUrl('http://127.0.0.1:4517/feed.json', false).port, '4517');
   assert.throws(() => validateUpdateFeedUrl('https://user:pass@updates.example/feed.json', true), /credentials/);
   assert.throws(() => validateUpdateFeedUrl('https://updates.example/feed.json?token=x', true), /query/);
+});
+
+test('asset origins require HTTPS in production and allow loopback HTTP in development', () => {
+  assert.deepEqual(configuredAssetOrigins('http://127.0.0.1:4517', undefined, false), [
+    'http://127.0.0.1:4517',
+  ]);
+  assert.throws(
+    () => configuredAssetOrigins('http://127.0.0.1:4517', undefined, true),
+    /HTTPS/,
+  );
 });
 
 test('SemVer precedence matches the standard', () => {
@@ -588,6 +599,30 @@ test('a fresh production install can check the published official feed', () => {
     assert.equal(update.configError, undefined);
     assert.ok(update.trustedKeys.some((key) => key.role === 'feed'));
     assert.ok(update.trustedKeys.some((key) => key.role === 'release'));
+  } finally {
+    if (previous.nodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous.nodeEnv;
+    if (previous.feed === undefined) delete process.env.INUMIO_UPDATE_FEED;
+    else process.env.INUMIO_UPDATE_FEED = previous.feed;
+    if (previous.trust === undefined) delete process.env.INUMIO_UPDATE_TRUST;
+    else process.env.INUMIO_UPDATE_TRUST = previous.trust;
+  }
+});
+
+test('development without a configured feed leaves update checks unconfigured', () => {
+  const previous = {
+    nodeEnv: process.env.NODE_ENV,
+    feed: process.env.INUMIO_UPDATE_FEED,
+    trust: process.env.INUMIO_UPDATE_TRUST,
+  };
+  try {
+    process.env.NODE_ENV = 'development';
+    delete process.env.INUMIO_UPDATE_FEED;
+    delete process.env.INUMIO_UPDATE_TRUST;
+    const update = loadConfig().update;
+    assert.equal(update.source, 'none');
+    assert.equal(update.feedUrl, undefined);
+    assert.equal(update.configError, undefined);
   } finally {
     if (previous.nodeEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = previous.nodeEnv;

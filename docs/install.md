@@ -50,9 +50,9 @@ Download the archive and its checksum from the trusted release channel. Verify t
 checksum before extracting and running anything:
 
 ```bash
-sha256sum -c inumio-0.3.0-rc.2.17-linux-x64.tar.gz.sha256
-tar -xzf inumio-0.3.0-rc.2.17-linux-x64.tar.gz
-cd inumio-0.3.0-rc.2.17-linux-x64
+sha256sum -c inumio-0.3.0-rc.2.18-linux-x64.tar.gz.sha256
+tar -xzf inumio-0.3.0-rc.2.18-linux-x64.tar.gz
+cd inumio-0.3.0-rc.2.18-linux-x64
 sudo ./install.sh
 ```
 
@@ -126,11 +126,11 @@ release installation path.
 
 | Item | Default |
 |---|---|
-| Code | `/opt/inumio/releases/0.3.0-rc.2.17`, with `/opt/inumio/current` pointing at it |
+| Code | `/opt/inumio/releases/0.3.0-rc.2.18`, with `/opt/inumio/current` pointing at it |
 | Service | `/etc/systemd/system/inumio.service` |
 | Configuration | `/etc/inumio/inumio.env` and `/etc/inumio/inumio.json` |
 | Data | `/var/lib/inumio` (SQLite, uploads and optional `ai.env`) |
-| Runtime | `/opt/inumio/releases/0.3.0-rc.2.17/runtime/node` |
+| Runtime | `/opt/inumio/releases/0.3.0-rc.2.18/runtime/node` |
 | Manager command | `/usr/local/bin/inumio` |
 
 The manager command is a small launcher for the bundled installer's host operations. The
@@ -190,7 +190,13 @@ screen name and optional mention aliases, enable vision, and send a test message
 optional vision test). The final **Finish setup** turns on Inumio Intelligence with vision;
 the connection, model, name and every other setting remain editable in **Admin → AI**.
 Per-room behaviour stays in **Room info → Inumio Intelligence**. Image generation is not
-part of this wizard.
+part of this wizard: enable it separately in **Admin → AI** by configuring the image-service
+endpoint and turning on `AI_Image_Enabled`. `/ai image <prompt>` always uses the image
+pipeline. With the default-on `AI_Image_Prose_Enabled` setting, a prose request such as
+"Inumio, make a picture of a sailboat" also goes straight to the image pipeline without a
+text-engine completion, falling back to a text answer if generation fails. Prose requests
+still obey the room gate: a gated room needs a mention or `/ai ask`, and a gateless room
+can answer an unprompted request.
 
 ## Recover a pending setup link
 
@@ -344,7 +350,7 @@ committed checkout with the offline release key:
 ```bash
 npm run package:runtime -- \
   --signing-key /secure/release-key.json \
-  --release-id release-0.3.0-rc.2.17 \
+  --release-id release-0.3.0-rc.2.18 \
   --channel stable \
   --trust-out state/release-trust.json
 ```
@@ -381,7 +387,7 @@ The feed builder extracts and verifies each package against the release trust, c
 version/release id/notes/direct-from from the signed manifest, pins outer size and SHA-256,
 signs the index with the feed key and emits a merged public trust file for the bootstrap.
 Keep the sequence monotonic and choose an expiry. The actual hosting address, key custody
-and clean signed release build remain operator tasks; the local mock feed is only for
+and clean signed release build remain operator tasks; a locally hosted feed is only for
 development.
 
 Sealing options requiring a release identity are only accepted with `--signing-key`;
@@ -403,7 +409,7 @@ shortest chain of declared direct steps:
 ```bash
 npm run release:path -- \
   --trust /path/to/update-trust.json \
-  --current 0.3.0-rc.2.17 \
+  --current 0.3.0-rc.2.18 \
   --target 0.16.0 \
   /path/to/sealed-0.4.0 /path/to/sealed-0.5.0 ... /path/to/sealed-0.16.0
 ```

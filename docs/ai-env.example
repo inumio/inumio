@@ -6,6 +6,7 @@ AI_ENABLED=false
 AI_ENGINE_URL=http://127.0.0.1:8080/v1
 AI_ENGINE_KEY=
 AI_MODEL=
+# Tavily is the only supported search provider in this build.
 AI_SEARCH_PROVIDER=tavily
 AI_SEARCH_ENABLED=false
 AI_SEARCH_KEY=

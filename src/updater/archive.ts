@@ -5,7 +5,6 @@ import { createGunzip } from 'node:zlib';
 import { UPDATE_PACKAGE_FORMAT } from '../shared/updater.js';
 import {
   loadReleaseTree,
-  RELEASE_MANIFEST_FILE,
   type LoadedRelease,
   type ReleaseManifest,
   type ReleaseTreeSummary,

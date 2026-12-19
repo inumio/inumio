@@ -807,7 +807,6 @@ const roomAiEnabledHelp = $<HTMLSpanElement>('#room-ai-enabled-help');
 const roomAiGatingHelp = $<HTMLSpanElement>('#room-ai-gating-help');
 const roomAiMentionHandle = $<HTMLElement>('#room-ai-mention-handle');
 const roomAiMentionName = $<HTMLElement>('#room-ai-mention-name');
-const roomAiAdvanced = $<HTMLDetailsElement>('#room-ai-advanced');
 const roomAiAdvancedNote = $<HTMLSpanElement>('#room-ai-advanced-note');
 const roomAiPeople = $<HTMLDivElement>('#room-ai-people');
 const roomAiAllowedCount = $<HTMLSpanElement>('#room-ai-allowed-count');

@@ -2,7 +2,7 @@ import type { DB } from '../server/db.js';
 import type { AiConfig } from '../server/config.js';
 import { getAppTimezone, saveAppTimezone } from '../server/app-timezone.js';
 import { isValidTimezone } from '../shared/timezone.js';
-import { ENV_BACKED, SETTINGS_BY_ID, defaultSettings } from './settings.js';
+import { ENV_BACKED, SEARCH_PROVIDERS, SETTINGS_BY_ID, defaultSettings } from './settings.js';
 import { agentHandleFromName, parseBotMentionAliases } from '../shared/ai-agent.js';
 import { AI_BOT_USERNAME } from '../shared/ai.js';
 import { defaultAiBotIdentity, findAiBotRow } from '../server/bot-identity.js';
@@ -76,12 +76,18 @@ export function runtimeAiConfig(db: DB, config: AiConfig): AiConfig {
   const overrides = getAiSettingOverrides(db);
   const storedApiKey = overrideText(overrides, 'AI_API_Key');
   const storedSearchKey = overrideText(overrides, 'AI_Search_API_Key');
+  const savedProvider = overrideText(overrides, 'AI_Search_Provider');
+  const searchProvider = SEARCH_PROVIDERS.includes(savedProvider)
+    ? savedProvider
+    : SEARCH_PROVIDERS.includes(config.searchProvider)
+      ? config.searchProvider
+      : SEARCH_PROVIDERS[0]!;
   return {
     ...config,
     enabled: aiMasterEnabled(db, config),
     apiKey: storedApiKey || config.apiKey,
     baseUrl: overrideText(overrides, 'AI_Base_URL') || config.baseUrl,
-    searchProvider: overrideText(overrides, 'AI_Search_Provider') || config.searchProvider,
+    searchProvider,
     // `config.searchKey` is loaded from `AI_SEARCH_KEY`; a key saved in the admin page
     // is the fallback, never a replacement for the environment.
     searchKey: config.searchKey || storedSearchKey,
@@ -117,7 +123,6 @@ const NUMBER_RANGES: Record<string, { min: number; max: number; float?: boolean 
   AI_Vision_Token_Allowance: { min: 100, max: 8000 },
   AI_Search_Max_Results: { min: 1, max: 10 },
   AI_Search_Tool_Max_Loops: { min: 1, max: 5 },
-  AI_Avatar_Max_Bytes: { min: 16384, max: 33554432 },
 };
 
 const URL_SETTINGS = new Set(['AI_Base_URL', 'AI_Image_Base_URL', 'AI_Bot_Avatar_Url']);

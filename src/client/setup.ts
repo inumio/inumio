@@ -436,15 +436,6 @@ function showWizardErrors(errors: Record<string, string>, targetStep = step): vo
   showErrors(visible, targetStep);
 }
 
-async function jsonBody(response: Response): Promise<ErrorPayload> {
-  try {
-    const parsed = (await response.json()) as unknown;
-    return asRecord(parsed) ?? {};
-  } catch {
-    return {};
-  }
-}
-
 function retrySeconds(response: Response): number | undefined {
   const header = response.headers.get('retry-after');
   if (!header) return undefined;

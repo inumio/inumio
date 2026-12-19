@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
-import type { UpdateJobState, UpdateJobView } from '../shared/updater.js';
+import type { UpdateJobView } from '../shared/updater.js';
 import type { ApplyReleaseInput, ApplyReleaseOutcome, ApplyReleaseFailure, UpdateStage } from './transaction.js';
 import type { RollbackInput, RollbackOutcome, RollbackStage } from './rollback.js';
 

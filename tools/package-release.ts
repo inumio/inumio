@@ -217,11 +217,6 @@ function verifySymlinks(stage: string): void {
   }
 }
 
-function glibcVersion(value: string): [number, number] | undefined {
-  const match = /^GLIBC_(\d+)\.(\d+)$/.exec(value);
-  return match ? [Number(match[1]), Number(match[2])] : undefined;
-}
-
 function checkGlibcFloor(stage: string): string {
   const candidates = [
     path.join(stage, 'runtime', 'node'),

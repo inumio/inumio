@@ -114,8 +114,8 @@ export async function resolveSampler(reader: SettingsReader): Promise<ISamplerSe
  *
  * The workspace tier is whatever `resolveSampler` just returned — the card's preset or
  * the six settings, depending on `AI_Sampling_Preset`. The room tier is the room's
- * stored temperature, written by the modal's temperature field and by `/ai temp`, and it
- * is `null` when the room declined to choose ("blank = workspace default"). The prompt
+ * stored temperature, written by the modal's temperature field, and it is `null` when
+ * the room declined to choose ("blank = workspace default"). The prompt
  * tier is deliberately *not* a parameter here: a caller that wants its own samplers —
  * the fold, which sends the `instruct` set at `reasoning_effort: low` — passes its own
  * set to `buildChatRequest` and never asks this function, so "prompt wins" is enforced

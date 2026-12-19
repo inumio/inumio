@@ -16,8 +16,13 @@ export function roomMessages(
   reserve = 1500,
   images?: Map<string, VisionImage[]>,
   botAliases = '',
+  visionTokenAllowance = 1200,
 ): ChatMessage[] {
   const budget = Math.max(400, maxTokens - reserve);
+  const imageTokens =
+    Number.isFinite(visionTokenAllowance) && visionTokenAllowance > 0
+      ? Math.trunc(visionTokenAllowance)
+      : 1200;
   const out: ChatMessage[] = [];
   const replyNames = assistantReplyNames(bot, botAliases);
   let used = 0;
@@ -33,7 +38,7 @@ export function roomMessages(
       ? stripSpeakerPrefix(message.body, replyNames)
       : `${message.author.displayName}: ${message.body}`;
     const messageImages = images?.get(message.id) ?? [];
-    const cost = Math.ceil(text.length / 4) + 4 + messageImages.length * 1200;
+    const cost = Math.ceil(text.length / 4) + 4 + messageImages.length * imageTokens;
     if (out.length > 0 && used + cost > budget) break;
     out.unshift({
       role: own ? 'assistant' : 'user',

@@ -2,7 +2,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { UpdateLayout, InstalledRelease, UpdateServiceControl, SnapshotReference } from './transaction.js';
-import type { ReleaseManifest } from './release.js';
 import type { UpdateTrustedKey } from '../shared/updater.js';
 import { loadReleaseTree } from './release.js';
 import { compareSemver } from '../server/version.js';
