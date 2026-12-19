@@ -9,7 +9,7 @@ with a **low threat surface** and a **stable and robust** operating model. AI is
 uses the engine you configure. Channels, direct messages, presence, read receipts, files,
 search, notifications and an administration surface are built in.
 
-**Version:** `0.3.0-rc.2.29` (release candidate).
+**Version:** `0.3.0-rc.2.30` (release candidate).
 **Status:** fresh-install candidate, not a production-cutover claim.
 
 ## At a glance
