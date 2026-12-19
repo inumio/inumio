@@ -4,6 +4,7 @@ import { getAppTimezone, saveAppTimezone } from '../server/app-timezone.js';
 import { isValidTimezone } from '../shared/timezone.js';
 import { ENV_BACKED, SEARCH_PROVIDERS, SETTINGS_BY_ID, defaultSettings } from './settings.js';
 import { agentHandleFromName, parseBotMentionAliases } from '../shared/ai-agent.js';
+import { evaluateAiCapabilities, type AiCapabilityStates } from '../shared/ai-capabilities.js';
 import { AI_BOT_USERNAME } from '../shared/ai.js';
 import { defaultAiBotIdentity, findAiBotRow } from '../server/bot-identity.js';
 
@@ -39,16 +40,6 @@ export function effectiveAiSettings(db: DB): Record<string, boolean | number | s
   return { ...defaultSettings(), ...getAiSettingOverrides(db) };
 }
 
-/**
- * The master switch. `AI_ENABLED=true` in the environment is a force-on for a
- * local/probe run; otherwise the stored `AI_Enabled` setting is authoritative.
- */
-export function aiMasterEnabled(db: DB, config: AiConfig): boolean {
-  if (config.enabled) return true;
-  const value = effectiveAiSettings(db).AI_Enabled;
-  return value === true || value === 'true';
-}
-
 function overrideText(overrides: AiSettingOverrides, id: string): string {
   const value = overrides[id];
   return typeof value === 'string' ? value.trim() : '';
@@ -59,12 +50,16 @@ function overrideBool(overrides: AiSettingOverrides, id: string): boolean {
 }
 
 /**
- * The AI config the lanes should use right now.
- *
- * The boot config carries the environment (and the `state/ai.env` file), but the
- * operator can change the non-secret switches and endpoints in Admin → AI without a
- * restart. Only settings that were actually saved override the environment, so a test
- * or probe that passes its own `AiConfig` is not shadowed by a schema default.
+ * The switch value before readiness is applied. `AI_ENABLED=true` in the environment
+ * is a force-on for a local/probe run; otherwise the stored `AI_Enabled` setting is
+ * authoritative.
+ */
+function requestedMasterEnabled(overrides: AiSettingOverrides, config: AiConfig): boolean {
+  return config.enabled || overrideBool(overrides, 'AI_Enabled');
+}
+
+/**
+ * The config as requested, before the capability checks decide what actually runs.
  *
  * Precedence: the engine API key saved in Admin → AI wins, with `state/ai.env` as the
  * fallback, so an operator can rotate or set it without a shell. The web-search key
@@ -72,8 +67,10 @@ function overrideBool(overrides: AiSettingOverrides, id: string): boolean {
  * For switches, the environment flag is a force-on so a probe can run a lane that the
  * stored settings leave off.
  */
-export function runtimeAiConfig(db: DB, config: AiConfig): AiConfig {
-  const overrides = getAiSettingOverrides(db);
+function requestedAiConfigFromOverrides(
+  config: AiConfig,
+  overrides: AiSettingOverrides,
+): AiConfig {
   const storedApiKey = overrideText(overrides, 'AI_API_Key');
   const storedSearchKey = overrideText(overrides, 'AI_Search_API_Key');
   const savedProvider = overrideText(overrides, 'AI_Search_Provider');
@@ -84,7 +81,7 @@ export function runtimeAiConfig(db: DB, config: AiConfig): AiConfig {
       : SEARCH_PROVIDERS[0]!;
   return {
     ...config,
-    enabled: aiMasterEnabled(db, config),
+    enabled: requestedMasterEnabled(overrides, config),
     apiKey: storedApiKey || config.apiKey,
     baseUrl: overrideText(overrides, 'AI_Base_URL') || config.baseUrl,
     searchProvider,
@@ -92,6 +89,57 @@ export function runtimeAiConfig(db: DB, config: AiConfig): AiConfig {
     // is the fallback, never a replacement for the environment.
     searchKey: config.searchKey || storedSearchKey,
     searchEnabled: config.searchEnabled || overrideBool(overrides, 'AI_Web_Search_Enabled'),
+  };
+}
+
+function requestedAiConfig(db: DB, config: AiConfig): AiConfig {
+  return requestedAiConfigFromOverrides(config, getAiSettingOverrides(db));
+}
+
+/** Prerequisite evaluation for a config whose switch fields are still "requested". */
+function capabilityStates(config: AiConfig): AiCapabilityStates {
+  return evaluateAiCapabilities({
+    engineBaseUrl: config.baseUrl,
+    searchKeyConfigured: config.searchKey.length > 0,
+    aiSwitchRequested: config.enabled,
+    searchSwitchRequested: config.searchEnabled,
+  });
+}
+
+/**
+ * What the two capability cards should say right now, including the fields that are
+ * keeping a requested capability from working.
+ */
+export function aiCapabilityStates(db: DB, config: AiConfig): AiCapabilityStates {
+  return capabilityStates(requestedAiConfig(db, config));
+}
+
+/**
+ * The master switch, after readiness. `AI_ENABLED=true` is still a force-on, but a
+ * missing engine URL means there is no capability to enable.
+ */
+export function aiMasterEnabled(db: DB, config: AiConfig): boolean {
+  return aiCapabilityStates(db, config).AI_Enabled.enabled;
+}
+
+/**
+ * The AI config the lanes should use right now.
+ *
+ * The boot config carries the environment (and the `state/ai.env` file), but the
+ * operator can change the non-secret switches and endpoints in Admin → AI without a
+ * restart. Only settings that were actually saved override the environment, so a test
+ * or probe that passes its own `AiConfig` is not shadowed by a schema default.
+ *
+ * A capability switch only counts when its prerequisites are present. The same
+ * evaluation backs the admin cards, so "on" there cannot mean "off" at runtime.
+ */
+export function runtimeAiConfig(db: DB, config: AiConfig): AiConfig {
+  const requested = requestedAiConfig(db, config);
+  const states = capabilityStates(requested);
+  return {
+    ...requested,
+    enabled: states.AI_Enabled.enabled,
+    searchEnabled: states.AI_Web_Search_Enabled.enabled,
   };
 }
 
@@ -218,6 +266,8 @@ export interface SaveResult {
   saved: number;
   ignoredSecrets: string[];
   errors: string[];
+  /** Non-fatal capability changes the operator should see (e.g. an auto-off). */
+  warnings: string[];
 }
 
 /** Engine/search keys an admin may save and rotate from the settings form. */
@@ -252,8 +302,9 @@ export function saveAiSettings(
   values: Record<string, unknown>,
   userId: string,
   at = new Date().toISOString(),
+  config?: AiConfig,
 ): SaveResult {
-  const result: SaveResult = { saved: 0, ignoredSecrets: [], errors: [] };
+  const result: SaveResult = { saved: 0, ignoredSecrets: [], errors: [], warnings: [] };
   const next: AiSettingOverrides = { ...storedAiOverrides(db) };
   let appTimezone: string | undefined;
   for (const [id, raw] of Object.entries(values)) {
@@ -327,6 +378,28 @@ export function saveAiSettings(
         result.errors.push(
           `AI_Bot_Mention_Aliases cannot repeat the bot's name or alias: ${conflicts.map((alias) => `@${alias}`).join(', ')}`,
         );
+      }
+    }
+  }
+  if (result.errors.length === 0 && config) {
+    // A capability may only stay on when the configuration behind it still works.
+    // A new "turn it on" is refused with the fix that is missing. A stored capability
+    // whose prerequisite is being removed is switched off instead, with a warning —
+    // never left looking on while it cannot do its job.
+    const requested = requestedAiConfigFromOverrides(config, next);
+    const states = capabilityStates(requested);
+    for (const state of Object.values(states)) {
+      if (!state.requested || state.ready) continue;
+      const fixes = state.issues.map((issue) => issue.message).join(' ');
+      if (values[state.id] === true) {
+        result.errors.push(
+          `${state.label} cannot be saved as on yet. ${fixes} Fix the configuration or turn it off.`,
+        );
+        continue;
+      }
+      if (overrideBool(next, state.id)) {
+        next[state.id] = false;
+        result.warnings.push(`${state.label} was turned off. ${fixes}`);
       }
     }
   }

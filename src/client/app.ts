@@ -34,6 +34,11 @@ import type {
 } from '../shared/types.js';
 import { passwordProblem } from '../shared/password.js';
 import {
+  evaluateAiCapabilities,
+  type AiCapabilityId,
+  type AiCapabilityState,
+} from '../shared/ai-capabilities.js';
+import {
   MESSAGE_COUNTER_VISIBLE_AT,
   MESSAGE_MAX,
   messageCharacterCount,
@@ -235,6 +240,10 @@ interface AiSettingsPayload {
   };
   /** True when the wizard has left the agent on, named and vision-enabled. */
   agentReady?: boolean;
+  /** Readiness and unmet prerequisites for the capability switches. */
+  capabilities?: Record<string, AiCapabilityState>;
+  /** Environment fallbacks the form needs to judge readiness before saving. */
+  environment?: { engineBaseUrl?: string };
 }
 
 interface SessionView {
@@ -13365,16 +13374,104 @@ function aiCapabilityIcon(paths: ReadonlyArray<string>): SVGSVGElement {
   return svg;
 }
 
-function setAiCapabilityState(id: string, on: boolean): void {
-  const card = adminAiSettings.querySelector<HTMLElement>(`[data-ai-capability="${id}"]`);
+/**
+ * Read the readiness of both capability switches from the form as it stands now.
+ * This uses the same evaluator as the server, with the environment URL as the
+ * fallback when the saved override is empty.
+ */
+function currentAiCapabilityStates(): Record<string, AiCapabilityState> | undefined {
+  const payload = state.adminAi;
+  if (!payload) return undefined;
+  const baseInput = adminAiSettings.querySelector<HTMLInputElement>('[data-ai-id="AI_Base_URL"]');
+  const keyInput = adminAiSettings.querySelector<HTMLInputElement>(
+    '[data-ai-id="AI_Search_API_Key"]',
+  );
+  const aiControl = adminAiSettings.querySelector<HTMLInputElement>('[data-ai-id="AI_Enabled"]');
+  const searchControl = adminAiSettings.querySelector<HTMLInputElement>(
+    '[data-ai-id="AI_Web_Search_Enabled"]',
+  );
+  return evaluateAiCapabilities({
+    engineBaseUrl: baseInput?.value.trim() || payload.environment?.engineBaseUrl || '',
+    searchKeyConfigured:
+      (keyInput?.value.trim().length ?? 0) > 0 || payload.secrets?.AI_Search_API_Key === true,
+    aiSwitchRequested: aiControl?.checked === true,
+    searchSwitchRequested: searchControl?.checked === true,
+  });
+}
+
+/** Repaint both cards from the current form without re-rendering the settings page. */
+function refreshAiCapabilityUi(): void {
+  const states = currentAiCapabilityStates();
+  if (!states) return;
+  for (const meta of AI_CAPABILITIES) {
+    const state = states[meta.id];
+    const card = adminAiSettings.querySelector<HTMLElement>(
+      `[data-ai-capability="${meta.id}"]`,
+    );
+    if (!state || !card) continue;
+    const control = card.querySelector<HTMLInputElement>(`[data-ai-id="${meta.id}"]`);
+    const checked = control?.checked === true;
+    const on = checked && state.ready;
+    card.classList.toggle('is-on', on);
+    card.classList.toggle('needs-setup', !state.ready);
+
+    const badge = card.querySelector<HTMLElement>('[data-ai-capability-state]');
+    if (badge) {
+      badge.classList.remove('is-on', 'is-off', 'is-setup');
+      badge.textContent = !state.ready ? 'Needs setup' : on ? 'On' : 'Off';
+      badge.classList.add(!state.ready ? 'is-setup' : on ? 'is-on' : 'is-off');
+      badge.title = !state.ready
+        ? 'This capability cannot be turned on until its configuration is fixed.'
+        : on
+          ? 'This capability is switched on and its prerequisites are configured.'
+          : 'This capability is switched off.';
+    }
+
+    const toggle = card.querySelector<HTMLElement>('.ai-capability-switch');
+    if (toggle) {
+      toggle.title = state.ready
+        ? `Toggle ${meta.title}`
+        : `Cannot turn on ${meta.title} yet: ${state.issues[0]?.message ?? 'configuration is incomplete'}`;
+    }
+
+    const gate = card.querySelector<HTMLElement>('[data-ai-capability-gate]');
+    const gateText = card.querySelector<HTMLElement>('[data-ai-capability-gate-text]');
+    const fix = card.querySelector<HTMLButtonElement>('[data-ai-capability-fix]');
+    if (gate && gateText && fix) {
+      gate.hidden = state.ready;
+      if (!state.ready) {
+        gateText.textContent = state.issues.map((issue) => issue.message).join(' ');
+        fix.dataset.aiCapabilityFix = state.issues[0]?.field ?? meta.id;
+      }
+    }
+  }
+}
+
+function nudgeAiCapability(id: AiCapabilityId, state: AiCapabilityState): void {
+  const card = adminAiSettings.querySelector<HTMLElement>(
+    `[data-ai-capability="${id}"]`,
+  );
   if (!card) return;
-  card.classList.toggle('is-on', on);
-  const badge = card.querySelector<HTMLElement>('[data-ai-capability-state]');
-  if (!badge) return;
-  badge.textContent = on ? 'On' : 'Off';
-  badge.classList.toggle('is-on', on);
-  badge.classList.toggle('is-off', !on);
-  badge.title = on ? 'This capability is switched on.' : 'This capability is switched off.';
+  card.classList.add('is-nudged');
+  window.setTimeout(() => card.classList.remove('is-nudged'), 700);
+  card.querySelector<HTMLElement>('[data-ai-capability-gate]')?.scrollIntoView({
+    block: 'nearest',
+    behavior: 'smooth',
+  });
+  const fix = state.issues[0]?.message;
+  showToast(`${state.label} cannot be turned on yet.${fix ? ` ${fix}` : ''}`);
+}
+
+/** Open the section that contains the field the nudge points at and focus it. */
+function focusAiCapabilityFix(field: string): void {
+  const target =
+    adminAiSettings.querySelector<HTMLElement>(`[data-ai-id="${field}"]`) ??
+    adminAiSettings.querySelector<HTMLElement>(`[data-ai-capability="${field}"]`);
+  if (!target) return;
+  const section = target.closest<HTMLDetailsElement>('details.ai-section');
+  if (section) section.open = true;
+  target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  target.focus({ preventScroll: true });
 }
 
 function makeAiField(setting: AiSettingDef, payload: AiSettingsPayload): HTMLElement {
@@ -13446,9 +13543,19 @@ function makeAiCapabilityField(
 
   const control = makeAiControl(setting, payload) as HTMLInputElement;
   control.setAttribute('aria-label', `${meta.title} — ${meta.note}`);
-  const sync = (): void => setAiCapabilityState(setting.id, control.checked);
-  control.addEventListener('input', sync);
-  control.addEventListener('change', sync);
+  control.setAttribute('aria-describedby', `ai-capability-gate-${setting.id}`);
+
+  const gate = h('div', 'ai-capability-gate');
+  gate.dataset.aiCapabilityGate = setting.id;
+  gate.id = `ai-capability-gate-${setting.id}`;
+  gate.hidden = true;
+  gate.setAttribute('role', 'status');
+  const gateText = h('span', 'ai-capability-gate-text');
+  gateText.dataset.aiCapabilityGateText = setting.id;
+  const fix = h('button', 'ai-capability-fix', 'Fix configuration');
+  fix.type = 'button';
+  fix.dataset.aiCapabilityFix = setting.id;
+  gate.append(gateText, fix);
 
   const foot = h('div', 'ai-capability-foot');
   foot.append(h('span', 'ai-capability-note', meta.note));
@@ -13459,7 +13566,7 @@ function makeAiCapabilityField(
   toggle.append(control, track);
   foot.append(toggle);
 
-  card.append(head, foot);
+  card.append(head, gate, foot);
   return card;
 }
 
@@ -13497,10 +13604,6 @@ function renderAdminAi(): void {
   }
   capabilities.append(capabilityHead, capabilityGrid);
   adminAiSettings.append(capabilities);
-  for (const meta of AI_CAPABILITIES) {
-    const control = capabilityGrid.querySelector<HTMLInputElement>(`[data-ai-id="${meta.id}"]`);
-    if (control) setAiCapabilityState(meta.id, control.checked);
-  }
 
   const advanced = h('section', 'ai-advanced');
   const groups = h('div', 'ai-advanced-list');
@@ -13548,6 +13651,7 @@ function renderAdminAi(): void {
     adminAiSettings.append(advanced);
   }
 
+  refreshAiCapabilityUi();
   for (const id of AI_BADGE_FIELDS) renderAiBadge(id);
   for (const id of AI_BADGE_FIELDS) void checkAiField(id);
 }
@@ -13579,11 +13683,14 @@ async function clearAiSecret(id: string): Promise<void> {
     return;
   }
   try {
-    await api('/api/admin/ai/settings', {
+    const result = await api<{ warnings?: string[] }>('/api/admin/ai/settings', {
       method: 'PATCH',
       body: JSON.stringify({ values: { [id]: '' } }),
     });
-    showToast(`Saved ${what} removed.`);
+    const warning = result.warnings?.join(' ') ?? '';
+    showToast(
+      warning ? `Saved ${what} removed. ${warning}` : `Saved ${what} removed.`,
+    );
     await loadAdminAi();
   } catch (error) {
     handleApiError(error, 'could not remove the saved key');
@@ -13599,6 +13706,37 @@ async function saveAdminAi(): Promise<void> {
   for (const id of ['AI_API_Key', 'AI_Search_API_Key'] as const) {
     if (typeof values[id] === 'string' && !values[id].trim()) delete values[id];
   }
+  // Never send a capability that is switched on without its prerequisites. The server
+  // enforces the same rule; this is what turns the rule into a nudge before a round trip.
+  const capabilityStates = currentAiCapabilityStates();
+  const blocked = capabilityStates
+    ? Object.values(capabilityStates).filter((capability) => capability.requested && !capability.ready)
+    : [];
+  const wasEnabled = (id: string): boolean => {
+    const previous = state.adminAi?.capabilities?.[id];
+    if (previous) return previous.enabled === true;
+    return state.adminAi?.values?.[id] === true;
+  };
+  const newlyBlocked = blocked.filter((capability) => !wasEnabled(capability.id));
+  if (newlyBlocked.length > 0) {
+    const first = newlyBlocked[0]!;
+    refreshAiCapabilityUi();
+    nudgeAiCapability(first.id, first);
+    return;
+  }
+  // A capability that was working and just lost a prerequisite is turned off here, with
+  // the same warning the server would return, instead of making the whole save fail.
+  const clientWarnings: string[] = [];
+  for (const capability of blocked) {
+    const control = adminAiSettings.querySelector<HTMLInputElement>(
+      `[data-ai-id="${capability.id}"]`,
+    );
+    if (control) control.checked = false;
+    values[capability.id] = false;
+    const fixes = capability.issues.map((issue) => issue.message).join(' ');
+    clientWarnings.push(`${capability.label} was turned off. ${fixes}`);
+  }
+  if (blocked.length > 0) refreshAiCapabilityUi();
   // A newly typed engine key is checked once more before it is stored. A red verdict
   // aborts the save; an unknown verdict (the engine is unreachable) still saves so an
   // operator can recover a stopped engine without editing a file.
@@ -13614,16 +13752,22 @@ async function saveAdminAi(): Promise<void> {
     }
   }
   try {
-    const result = await api<{ ignoredSecrets: string[] }>('/api/admin/ai/settings', {
-      method: 'PATCH',
-      body: JSON.stringify({ values }),
-    });
+    const result = await api<{ ignoredSecrets: string[]; warnings?: string[] }>(
+      '/api/admin/ai/settings',
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ values }),
+      },
+    );
+    const warning = [...clientWarnings, ...(result.warnings ?? [])].join(' ');
     showToast(
-      keyCheck && keyCheck.verdict !== 'valid'
-        ? 'AI settings saved; the engine did not answer, so the key could not be verified.'
-        : result.ignoredSecrets.length > 0
-          ? 'Saved; secrets stay in state/ai.env.'
-          : 'AI settings saved.',
+      warning
+        ? `AI settings saved. ${warning}`
+        : keyCheck && keyCheck.verdict !== 'valid'
+          ? 'AI settings saved; the engine did not answer, so the key could not be verified.'
+          : result.ignoredSecrets.length > 0
+            ? 'Saved; secrets stay in state/ai.env.'
+            : 'AI settings saved.',
     );
     await loadAdminAi();
   } catch (error) {
@@ -14910,6 +15054,36 @@ for (const button of document.querySelectorAll<HTMLButtonElement>('.admin-tab'))
   });
 }
 adminAiSave.addEventListener('click', () => void saveAdminAi());
+adminAiSettings.addEventListener('input', () => {
+  if (state.adminAi) refreshAiCapabilityUi();
+});
+adminAiSettings.addEventListener('change', (event) => {
+  const target = event.target;
+  if (target instanceof HTMLInputElement && target.type === 'checkbox') {
+    const card = target.closest<HTMLElement>('[data-ai-capability]');
+    const id = card?.dataset.aiCapability;
+    if (
+      target.checked &&
+      (id === 'AI_Enabled' || id === 'AI_Web_Search_Enabled') &&
+      card
+    ) {
+      const capability = currentAiCapabilityStates()?.[id];
+      if (capability && !capability.ready) {
+        target.checked = false;
+        refreshAiCapabilityUi();
+        nudgeAiCapability(id, capability);
+        return;
+      }
+    }
+  }
+  if (state.adminAi) refreshAiCapabilityUi();
+});
+adminAiSettings.addEventListener('click', (event) => {
+  const target = event.target;
+  if (!(target instanceof HTMLElement)) return;
+  const fix = target.closest<HTMLElement>('[data-ai-capability-fix]');
+  if (fix) focusAiCapabilityFix(fix.dataset.aiCapabilityFix ?? '');
+});
 adminImageEnabled.addEventListener('change', () => {
   updateAdminImageCapabilityState();
   setAdminImageStatus('');

@@ -3923,6 +3923,25 @@ button {
   box-shadow: 0 4px 18px rgba(31, 35, 41, 0.04);
 }
 
+.ai-capability-card.needs-setup {
+  border-color: rgba(243, 140, 57, 0.38);
+  background: #fffdf7;
+}
+
+.ai-capability-card.is-nudged {
+  animation: ai-capability-nudge 0.7s ease;
+}
+
+@keyframes ai-capability-nudge {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(243, 140, 57, 0);
+  }
+  40% {
+    box-shadow: 0 0 0 4px rgba(243, 140, 57, 0.18);
+  }
+}
+
 .ai-capability-card:focus-within {
   border-color: var(--accent);
 }
@@ -4012,11 +4031,62 @@ button {
   color: #647080;
 }
 
+.ai-capability-state.is-setup {
+  background: rgba(243, 140, 57, 0.16);
+  color: #9a5a00;
+}
+
 .ai-capability-help {
   margin: 0;
   color: #647080;
   font-size: 0.75rem;
   line-height: 1.125rem;
+}
+
+.ai-capability-gate {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fff7e8;
+  color: #7a5200;
+  font-size: 0.6875rem;
+  line-height: 1rem;
+}
+
+.ai-capability-gate[hidden] {
+  display: none;
+}
+
+.ai-capability-gate-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.ai-capability-fix {
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.ai-capability-fix:hover {
+  color: #0f5ecb;
+}
+
+.ai-capability-fix:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .ai-capability-foot {
@@ -4208,6 +4278,10 @@ button {
   .ai-capability-thumb,
   .ai-section-chevron {
     transition: none;
+  }
+
+  .ai-capability-card.is-nudged {
+    animation: none;
   }
 }
 

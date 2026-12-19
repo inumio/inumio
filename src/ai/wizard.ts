@@ -368,6 +368,7 @@ export async function finishAiSetup(
     { AI_Enabled: true, AI_Vision_Enabled: true },
     userId,
     at,
+    config,
   );
   if (saved.errors.length > 0) throw new Error(saved.errors.join('; '));
   const ai = runtimeAiConfig(db, config);

@@ -6,6 +6,7 @@
  */
 
 import { AI_BOT_DISPLAY_NAME } from '../shared/ai.js';
+import { AI_SEARCH_PROVIDERS } from '../shared/ai-capabilities.js';
 import { IANA_TIMEZONES } from '../shared/timezone.js';
 
 export type AiSettingType = 'boolean' | 'number' | 'string' | 'select';
@@ -71,10 +72,10 @@ function decimal(id: string, section: string, def: string, description: string, 
 }
 
 /**
- * Search providers with an adapter in this build. Keep AI_Search_Provider's choices and
- * runtimeAiConfig's fallback in sync with this list.
+ * Search providers with an adapter in this build. The list lives beside the capability
+ * evaluator so the UI and runtime share it.
  */
-export const SEARCH_PROVIDERS: readonly string[] = ['tavily'];
+export const SEARCH_PROVIDERS: readonly string[] = AI_SEARCH_PROVIDERS;
 
 /**
  * Every setting, in the order the admin page renders it, section by section.

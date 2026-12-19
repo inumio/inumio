@@ -2221,3 +2221,99 @@ test('AI_Bot_Alias is carried on the bot reply without changing the bot account'
   assert.equal(messages[1]?.alias, 'Acme');
   assert.equal(messages[1]?.avatarUrl, 'https://example.test/avatar.png');
 });
+
+
+test('capability switches stay off until their prerequisites are configured', async (t) => {
+  const context = await createTestApp({
+    ai: {
+      enabled: false,
+      baseUrl: '',
+      apiKey: '',
+      model: '',
+      searchProvider: 'tavily',
+      searchKey: '',
+      searchEnabled: false,
+      mcpToken: '',
+    },
+  });
+  const admin = await makeUser(context, 'admin', { role: 'admin' });
+  const session = await login(context, 'admin');
+  t.after(() => destroyTestApp(context));
+
+  const settings = () =>
+    request(context, '/api/admin/ai/settings', { cookie: session.cookie });
+  type CapabilityPayload = {
+    capabilities: Record<
+      string,
+      { requested: boolean; ready: boolean; enabled: boolean; issues: Array<{ field: string; message: string }> }
+    >;
+    values: Record<string, unknown>;
+    secrets: Record<string, boolean>;
+  };
+
+  const initial = await settings();
+  assert.equal(initial.status, 200);
+  const initialBody = initial.body as CapabilityPayload;
+  assert.equal(initialBody.capabilities.AI_Enabled?.ready, false);
+  assert.equal(
+    initialBody.capabilities.AI_Enabled?.issues.some((issue) => issue.field === 'AI_Base_URL'),
+    true,
+  );
+  assert.equal(initialBody.capabilities.AI_Web_Search_Enabled?.ready, false);
+  assert.equal(initialBody.values.AI_Enabled, false);
+  assert.equal(initialBody.values.AI_Web_Search_Enabled, false);
+
+  const noEngine = await request(context, '/api/admin/ai/settings', {
+    method: 'PATCH',
+    cookie: session.cookie,
+    body: { values: { AI_Enabled: true } },
+  });
+  assert.equal(noEngine.status, 400);
+  assert.match((noEngine.body as { error: string }).error, /engine base URL/i);
+
+  const noAi = await request(context, '/api/admin/ai/settings', {
+    method: 'PATCH',
+    cookie: session.cookie,
+    body: { values: { AI_Web_Search_Enabled: true } },
+  });
+  assert.equal(noAi.status, 400);
+  assert.match((noAi.body as { error: string }).error, /Turn on AI enabled first/i);
+
+  const ready = await request(context, '/api/admin/ai/settings', {
+    method: 'PATCH',
+    cookie: session.cookie,
+    body: {
+      values: {
+        AI_Enabled: true,
+        AI_Base_URL: 'http://127.0.0.1:9/v1',
+        AI_Web_Search_Enabled: true,
+        AI_Search_API_Key: 'tavily-capability-key',
+      },
+    },
+  });
+  assert.equal(ready.status, 200);
+  const readyBody = (await settings()).body as CapabilityPayload;
+  assert.equal(readyBody.capabilities.AI_Enabled?.enabled, true);
+  assert.equal(readyBody.capabilities.AI_Web_Search_Enabled?.enabled, true);
+  assert.equal(readyBody.values.AI_Enabled, true);
+  assert.equal(readyBody.values.AI_Web_Search_Enabled, true);
+
+  // Removing the key would leave the card on with no working capability. The server
+  // switches the capability off and says why, rather than silently degrading it.
+  const missingKey = await request(context, '/api/admin/ai/settings', {
+    method: 'PATCH',
+    cookie: session.cookie,
+    body: { values: { AI_Search_API_Key: '' } },
+  });
+  assert.equal(missingKey.status, 200);
+  assert.match(
+    ((missingKey.body as { warnings: string[] }).warnings ?? []).join(' '),
+    /search provider key/i,
+  );
+  const afterBody = (await settings()).body as CapabilityPayload;
+  assert.equal(afterBody.capabilities.AI_Web_Search_Enabled?.requested, false);
+  assert.equal(afterBody.capabilities.AI_Web_Search_Enabled?.enabled, false);
+  assert.equal(afterBody.values.AI_Web_Search_Enabled, false);
+  assert.equal(afterBody.secrets.AI_Search_API_Key, false);
+  assert.equal(afterBody.capabilities.AI_Enabled?.enabled, true);
+});

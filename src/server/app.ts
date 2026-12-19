@@ -153,7 +153,7 @@ import { probeAiStatus } from '../ai/status.js';
 import { askEngine, settingsReader, splitReply, type ChatMessage } from '../ai/engine.js';
 import { ensureAiBot, resolveAiAgentIdentity } from '../ai/bot.js';
 import { defaultAiBotIdentity, findAiBotRow } from './bot-identity.js';
-import { effectiveAiSettings, getAiSettingOverrides, getModelOverride, runtimeAiConfig, saveAiSettings, setModelOverride } from '../ai/store.js';
+import { aiCapabilityStates, effectiveAiSettings, getAiSettingOverrides, getModelOverride, runtimeAiConfig, saveAiSettings, setModelOverride } from '../ai/store.js';
 import {
   getRoomAiState,
   resetRoomAiState,
@@ -5109,13 +5109,16 @@ export async function createApp(
       }
 
       if (pathname === '/api/admin/ai/settings' && req.method === 'GET') {
-        const ai = runtimeAiConfig(db, config.ai);
         const values = effectiveAiSettings(db);
+        const capabilities = aiCapabilityStates(db, config.ai);
         const knownSettings = new Set(SETTINGS.map((setting) => setting.id));
         for (const id of Object.keys(values)) {
           if (!knownSettings.has(id)) delete values[id];
         }
-        values.AI_Enabled = ai.enabled;
+        // The cards show what the runtime will actually use. A requested switch whose
+        // prerequisites are missing is off here and carries the fixes in `capabilities`.
+        values.AI_Enabled = capabilities.AI_Enabled.enabled;
+        values.AI_Web_Search_Enabled = capabilities.AI_Web_Search_Enabled.enabled;
         const overrides = getAiSettingOverrides(db);
         // The four env-backed fields are write-only from the browser's point of view:
         // the GET says whether a value is configured and where it came from, never the
@@ -5166,6 +5169,10 @@ export async function createApp(
           secrets,
           secretSources,
           secretStored,
+          capabilities,
+          // The environment URL is the fallback when the form's saved override is
+          // empty; the browser needs it to judge readiness before the next save.
+          environment: { engineBaseUrl: config.ai.baseUrl },
           agent: setup.agent,
           agentReady: setup.ready,
         });
@@ -5248,7 +5255,7 @@ export async function createApp(
         if (!values || typeof values !== 'object' || Array.isArray(values)) {
           throw new HttpError(400, 'values must be an object');
         }
-        const saved = saveAiSettings(db, values as Record<string, unknown>, admin.id);
+        const saved = saveAiSettings(db, values as Record<string, unknown>, admin.id, undefined, config.ai);
         if (saved.errors.length > 0) {
           throw new HttpError(400, saved.errors.join('; '));
         }
@@ -5266,6 +5273,7 @@ export async function createApp(
         json(res, 200, {
           saved: saved.saved,
           ignoredSecrets: saved.ignoredSecrets,
+          warnings: saved.warnings,
           values: echoed,
         });
         return true;
