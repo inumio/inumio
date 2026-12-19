@@ -4464,6 +4464,12 @@ function makeMessageElement(message: Message): HTMLDivElement {
   } else {
     renderUserAvatar(avatar, message.author, displayName);
   }
+  const userState = state.userStates.get(message.author.id);
+  const statusDot = h('span', 'presence-dot presence-dot-avatar');
+  statusDot.dataset.presenceUser = message.author.id;
+  statusDot.dataset.presence = userState?.status ?? 'offline';
+  statusDot.title = userState ? presenceLabel(userState.status) : 'Offline';
+  avatar.append(statusDot);
   avatar.setAttribute('aria-hidden', 'true');
 
   const title = h('div', 'message-title');
