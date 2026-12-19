@@ -47,7 +47,7 @@ if [ -r /etc/os-release ]; then
   fi
   case "${VERSION_ID:-}" in
     22.04|24.04) ;;
-    *) echo "Warning: Inumio 0.3.0-rc.2.21 is validated on Ubuntu 22.04 and 24.04; this is ${VERSION_ID:-an unknown Ubuntu release}." >&2 ;;
+    *) echo "Warning: Inumio 0.3.0-rc.2.22 is validated on Ubuntu 22.04 and 24.04; this is ${VERSION_ID:-an unknown Ubuntu release}." >&2 ;;
   esac
 fi
 
