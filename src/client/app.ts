@@ -4650,7 +4650,6 @@ function makeMessageElement(message: Message): HTMLDivElement {
   } else {
     renderUserAvatar(avatar, message.author, displayName);
   }
-  avatar.append(makePresenceDot(message.author.id));
   avatar.setAttribute('aria-hidden', 'true');
 
   const title = h('div', 'message-title');
