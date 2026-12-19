@@ -107,16 +107,17 @@ import type {
   ImageServiceCheck,
   ImageWorkflowSettings,
 } from '../shared/image-playground.js';
-import type {
-  CommunityGalleryAdminItem,
-  CommunityGalleryAdminPayload,
-  CommunityGalleryCard,
-  CommunityGalleryEvent,
-  CommunityGalleryListing,
-  CommunityGallerySort,
-  CommunityGalleryStatus,
-  CommunityGalleryVote,
-  CommunityGalleryVoteSummary,
+import {
+  COMMUNITY_GALLERY_SORTS,
+  type CommunityGalleryAdminItem,
+  type CommunityGalleryAdminPayload,
+  type CommunityGalleryCard,
+  type CommunityGalleryEvent,
+  type CommunityGalleryListing,
+  type CommunityGallerySort,
+  type CommunityGalleryStatus,
+  type CommunityGalleryVote,
+  type CommunityGalleryVoteSummary,
 } from '../shared/community-gallery.js';
 import type {
   AdminUpdatesView,
@@ -3096,6 +3097,15 @@ async function maybeMarkCommunityGallerySeen(): Promise<void> {
       communityGallerySeenPendingMarker = undefined;
     }
   }
+}
+
+function communityGallerySortFrom(
+  value: string | undefined,
+): CommunityGallerySort | undefined {
+  return value !== undefined &&
+    (COMMUNITY_GALLERY_SORTS as readonly string[]).includes(value)
+    ? (value as CommunityGallerySort)
+    : undefined;
 }
 
 function syncCommunityGallerySortUi(sort: CommunityGallerySort | undefined): void {
@@ -14305,10 +14315,8 @@ communityGalleryOwn.addEventListener('click', () => {
 });
 for (const button of communityGallerySortButtons) {
   button.addEventListener('click', () => {
-    const sort = button.dataset.gallerySort;
-    if (sort === 'shuffle' || sort === 'newest' || sort === 'oldest') {
-      void chooseCommunityGallerySort(sort);
-    }
+    const sort = communityGallerySortFrom(button.dataset.gallerySort);
+    if (sort) void chooseCommunityGallerySort(sort);
   });
   button.addEventListener('keydown', (event) => {
     if (
@@ -14326,10 +14334,8 @@ for (const button of communityGallerySortButtons) {
     const next = communityGallerySortButtons[(index + delta + count) % count];
     if (!next) return;
     next.focus();
-    const sort = next.dataset.gallerySort;
-    if (sort === 'shuffle' || sort === 'newest' || sort === 'oldest') {
-      void chooseCommunityGallerySort(sort);
-    }
+    const sort = communityGallerySortFrom(next.dataset.gallerySort);
+    if (sort) void chooseCommunityGallerySort(sort);
   });
 }
 communityGalleryReshuffle.addEventListener('click', () => {

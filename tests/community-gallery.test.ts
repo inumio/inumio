@@ -1388,6 +1388,14 @@ test('UI shell places the gallery icon after the camera and keeps the hint and m
   assert.match(client, /makeImageVoteRow\(card\.votes/);
   assert.match(client, /Thumbs up/);
   assert.match(client, /Thumbs down/);
+  // Every sort advertised by the shell, including Popular, must reach the server.
+  assert.match(client, /COMMUNITY_GALLERY_SORTS/);
+  assert.match(client, /communityGallerySortFrom\(button\.dataset\.gallerySort\)/);
+  assert.match(client, /communityGallerySortFrom\(next\.dataset\.gallerySort\)/);
+  assert.equal(
+    client.includes("sort === 'shuffle' || sort === 'newest' || sort === 'oldest'"),
+    false,
+  );
   // Prompts and profile text are rendered as text, never parsed as HTML.
   assert.equal(client.includes('innerHTML'), false);
   const css = fs.readFileSync(path.join(repoRoot, 'public/styles.css'), 'utf8');
