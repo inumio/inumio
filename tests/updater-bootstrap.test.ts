@@ -7,7 +7,11 @@ import test from 'node:test';
 import { managedMarker, isManagedContent } from '../src/installer/plan.js';
 import { sealReleaseTree } from '../src/updater/seal.js';
 import { keyIdForPublicKey } from '../src/updater/signing.js';
-import { bootstrapUpdater, type UpdaterBootstrapOptions } from '../src/updater/bootstrap.js';
+import {
+  bootstrapUpdater,
+  renderControllerUnit,
+  type UpdaterBootstrapOptions,
+} from '../src/updater/bootstrap.js';
 import type { UpdateTrustedKey } from '../src/shared/updater.js';
 
 interface Fixture {
@@ -158,6 +162,40 @@ function fixture(options: { feed?: boolean; withoutManifest?: boolean; mode?: st
   };
   return { root, sourceRelease, manifestFile, trustSource, options: opts, calls, health, controllerChecks };
 }
+
+test('the controller unit creates its /run socket directory after a reboot', () => {
+  const unit = renderControllerUnit({
+    instance: 'inumio',
+    appService: 'inumio.service',
+    currentLink: '/opt/inumio/current',
+    controllerConfigFile: '/etc/inumio/inumio-updater.json',
+    readWritePaths: [
+      '/opt/inumio',
+      '/var/lib/inumio',
+      '/var/lib/inumio-updater/inumio',
+      '/run/inumio-updater/inumio',
+    ],
+  });
+  // ReadWritePaths is applied in the unit's mount namespace, so the directory must
+  // exist before the controller can start. Without this, a reboot leaves the unit in
+  // 226/NAMESPACE and Admin -> Server loses its update button.
+  assert.match(unit, /^RuntimeDirectory="inumio-updater\/inumio"$/m);
+  assert.match(unit, /^RuntimeDirectoryMode=0750$/m);
+  assert.match(unit, /^RuntimeDirectoryPreserve=yes$/m);
+  assert.match(unit, /^ReadWritePaths=.*"\/run\/inumio-updater\/inumio"/m);
+});
+
+test('the controller unit only claims runtime directories below /run', () => {
+  const unit = renderControllerUnit({
+    instance: 'inumio',
+    appService: 'inumio.service',
+    currentLink: '/srv/inumio/current',
+    controllerConfigFile: '/etc/inumio/inumio-updater.json',
+    readWritePaths: ['/srv/inumio', '/srv/inumio/run'],
+  });
+  assert.doesNotMatch(unit, /^RuntimeDirectory=/m);
+  assert.doesNotMatch(unit, /^RuntimeDirectoryPreserve=/m);
+});
 
 test('bootstrap installs the signed release under its release id and wires the updater', async (t) => {
   const fixtureBuilt = fixture({ feed: true });

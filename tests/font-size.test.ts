@@ -27,6 +27,64 @@ test('the page font-size button steps up by 10 and wraps at the top', () => {
   assert.deepEqual(seen, [100, 110, 120, 130, 140, 150, 100]);
 });
 
+function cssRule(css: string, selector: string): string {
+  const pattern = new RegExp(
+    '(?:^|\\n)\\s*' +
+      selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+') +
+      '\\s*\\{([^}]*)\\}',
+  );
+  const match = css.match(pattern);
+  assert.ok(match, `the ${selector} rule exists`);
+  return match[1] ?? '';
+}
+
+test('gallery and shared text controls can grow instead of pinning their line box', () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const css = fs.readFileSync(path.join(repoRoot, 'public', 'styles.css'), 'utf8');
+  // At 150% the glyph line grows while a fixed pixel height does not. The
+  // action labels then spill outside their own borders, as the gallery showed.
+  for (const selector of [
+    '.admin-action',
+    '.admin-submit',
+    '.admin-input',
+    '.image-playground-card-share-action',
+    '.image-playground-card-remove',
+    '.prompt-copy-button',
+    '.community-gallery-sort',
+    '.image-playground-generate',
+    '.image-playground-save',
+    '.composer-input',
+    '.message-title',
+    '.room-badge',
+    '.pending-badge',
+  ]) {
+    const rule = cssRule(css, selector);
+    assert.match(rule, /min-height:/, `${selector} keeps its baseline height through min-height`);
+    assert.doesNotMatch(
+      rule,
+      /(?:^|[;{\s])height:/,
+      `${selector} must not pin the text to a fixed pixel height`,
+    );
+  }
+});
+
+test('directory metadata columns scale with the font ladder', () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const css = fs.readFileSync(path.join(repoRoot, 'public', 'styles.css'), 'utf8');
+  // Fixed px columns are narrower than the larger text, so the member count and
+  // date run into each other and under the join button at 150%.
+  assert.match(cssRule(css, '.directory-members'), /width:\s*5rem/);
+  assert.match(cssRule(css, '.directory-created'), /width:\s*7\.375rem/);
+});
+
+test('admin rows and emoji size chips wrap their content instead of squeezing it', () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const css = fs.readFileSync(path.join(repoRoot, 'public', 'styles.css'), 'utf8');
+  assert.match(cssRule(css, '.admin-row'), /flex-wrap:\s*wrap/);
+  assert.match(cssRule(css, '.admin-emoji-size-head'), /flex-wrap:\s*wrap/);
+  assert.match(cssRule(css, '.emoji-size-chips'), /flex-wrap:\s*wrap/);
+});
+
 test('sidebar section labels grow with the page font scale instead of clipping', () => {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const css = fs.readFileSync(path.join(repoRoot, 'public', 'styles.css'), 'utf8');

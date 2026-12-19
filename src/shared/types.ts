@@ -452,7 +452,7 @@ export interface SocketEvent {
   /** Set by `emoji_changed`: the created/updated row, or just the removed id. */
   emoji?: CustomEmoji;
   emojiId?: string;
-  /** Set by `emoji_display_changed`: the workspace's new chat-message emoji box. */
+  /** Set by `emoji_display_changed`: the workspace's new emoji boxes. */
   emojiDisplay?: EmojiDisplaySize;
   detail?: string;
   /** Set by `typing`: the full current line for one room. */

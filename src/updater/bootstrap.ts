@@ -390,7 +390,31 @@ function renderMaintenanceUnit(input: {
   ].join('\n');
 }
 
-function renderControllerUnit(input: {
+/**
+ * The controller keeps its control socket and update gate under /run, which is a
+ * tmpfs and therefore empty after every boot. ReadWritePaths= points into that tree,
+ * so systemd must create the directory before it applies the mount namespace or the
+ * unit fails with 226/NAMESPACE and the browser has no update controller. Derive the
+ * RuntimeDirectory= entries from the same paths so they cannot drift apart.
+ */
+function systemdRuntimeDirectories(paths: string[]): string[] {
+  const names = new Set<string>();
+  for (const target of paths) {
+    const relative = path.relative('/run', path.resolve(target));
+    if (
+      relative.length === 0 ||
+      relative === '..' ||
+      relative.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relative)
+    ) {
+      continue;
+    }
+    names.add(relative.split(path.sep).join('/'));
+  }
+  return [...names];
+}
+
+export function renderControllerUnit(input: {
   instance: string;
   appService: string;
   currentLink: string;
@@ -400,6 +424,7 @@ function renderControllerUnit(input: {
   const controller = path.join(input.currentLink, 'dist', 'updater', 'controller-main.js');
   const node = path.join(input.currentLink, 'runtime', 'node');
   const paths = [...new Set(input.readWritePaths)].map(unitValue).join(' ');
+  const runtimeDirectories = systemdRuntimeDirectories(input.readWritePaths);
   return [
     `# Managed by the Inumio updater bootstrap. Instance: ${input.instance}.`,
     '[Unit]',
@@ -418,6 +443,16 @@ function renderControllerUnit(input: {
     'PrivateTmp=yes',
     'ProtectSystem=strict',
     'ProtectHome=yes',
+    ...(runtimeDirectories.length > 0
+      ? [
+          `RuntimeDirectory=${runtimeDirectories.map(unitValue).join(' ')}`,
+          'RuntimeDirectoryMode=0750',
+          // /run is wiped by a reboot, but a controller crash must not erase the update
+          // gate. Keep the directory across restarts; the controller removes its own
+          // stale socket and the next boot lets systemd create the directory again.
+          'RuntimeDirectoryPreserve=yes',
+        ]
+      : []),
     `ReadWritePaths=${paths}`,
     'IPAddressDeny=any',
     'IPAddressAllow=localhost',

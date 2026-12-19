@@ -786,11 +786,12 @@
               <div class="admin-emoji-size-head">
                 <div>
                   <h3 class="admin-emoji-title">Display size</h3>
-                  <p class="admin-emoji-help">How emoji appear in chat messages. Presets apply to the standard set; uploaded custom emoji have their own box below. The picker and typeahead keep their current preview size.</p>
+                  <p class="admin-emoji-help">How emoji appear in chat messages. Presets apply to the standard set; uploaded custom emoji have their own box below. Custom emoji in the picker have a separate size; the typeahead keeps its current preview size.</p>
                 </div>
                 <div class="emoji-size-chips">
                   <span class="emoji-size-current" id="emoji-size-current">Standard Medium · 22 × 22 px</span>
                   <span class="emoji-size-current" id="custom-emoji-size-current">Custom 22 × 22 px</span>
+                  <span class="emoji-size-current" id="picker-custom-emoji-size-current">Picker custom 28 × 28 px</span>
                 </div>
               </div>
               <div class="emoji-size-presets" id="emoji-size-presets" role="radiogroup" aria-label="Emoji display size"></div>
@@ -834,7 +835,27 @@
                 <button class="admin-submit secondary" id="custom-emoji-size-apply" type="button">Apply custom emoji size</button>
                 <p class="admin-emoji-status emoji-size-status" id="custom-emoji-size-status" role="status"></p>
               </div>
-              <p class="admin-emoji-help emoji-size-note">Small follows Inumio's 16 px, Medium is Inumio's 22 px message emoji, Large is Inumio's 44 px jumbo size.</p>
+              <div class="emoji-size-custom emoji-size-custom-row">
+                <p class="emoji-size-row-title">Custom emoji in the picker</p>
+                <label class="emoji-size-field" for="picker-custom-emoji-size-width">
+                  <span class="emoji-size-field-label">Width</span>
+                  <span class="emoji-size-input-wrap">
+                    <input class="admin-input" id="picker-custom-emoji-size-width" type="number" min="8" max="128" step="1" inputmode="numeric">
+                    <span class="emoji-size-unit">px</span>
+                  </span>
+                </label>
+                <span class="emoji-size-times" aria-hidden="true">×</span>
+                <label class="emoji-size-field" for="picker-custom-emoji-size-height">
+                  <span class="emoji-size-field-label">Height</span>
+                  <span class="emoji-size-input-wrap">
+                    <input class="admin-input" id="picker-custom-emoji-size-height" type="number" min="8" max="128" step="1" inputmode="numeric">
+                    <span class="emoji-size-unit">px</span>
+                  </span>
+                </label>
+                <button class="admin-submit secondary" id="picker-custom-emoji-size-apply" type="button">Apply picker custom size</button>
+                <p class="admin-emoji-status emoji-size-status" id="picker-custom-emoji-size-status" role="status"></p>
+              </div>
+              <p class="admin-emoji-help emoji-size-note">Small follows Inumio's 16 px, Medium is Inumio's 22 px message emoji, Large is Inumio's 44 px jumbo size. The picker custom size changes uploaded emoji in the emoji picker for everyone.</p>
             </div>
             <div class="admin-emoji-divider"></div>
             <div class="admin-emoji-head">

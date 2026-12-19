@@ -59,6 +59,7 @@ import {
 import {
   buildEmojiIndex,
   DEFAULT_EMOJI_DISPLAY,
+  DEFAULT_PICKER_CUSTOM_EMOJI_SIZE,
   EMOJI_SIZE_PRESETS,
   emojiAliasLabel,
   emojiChoices,
@@ -368,7 +369,7 @@ interface State {
   adminEmojis: CustomEmoji[];
   adminEmojiFilter: string;
   adminEditingEmoji?: CustomEmoji;
-  /** Workspace chat-message emoji box; loaded at start and pushed by `emoji_display_changed`. */
+  /** Workspace emoji boxes; loaded at start and pushed by `emoji_display_changed`. */
   emojiDisplay: EmojiDisplaySize;
   emojiDisplayPresets: readonly EmojiSizePresetDefinition[];
   emojiDisplayLimits: { min: number; max: number };
@@ -868,6 +869,11 @@ const customEmojiSizeWidth = $<HTMLInputElement>('#custom-emoji-size-width');
 const customEmojiSizeHeight = $<HTMLInputElement>('#custom-emoji-size-height');
 const customEmojiSizeApply = $<HTMLButtonElement>('#custom-emoji-size-apply');
 const customEmojiSizeStatus = $<HTMLParagraphElement>('#custom-emoji-size-status');
+const pickerCustomEmojiSizeCurrent = $<HTMLSpanElement>('#picker-custom-emoji-size-current');
+const pickerCustomEmojiSizeWidth = $<HTMLInputElement>('#picker-custom-emoji-size-width');
+const pickerCustomEmojiSizeHeight = $<HTMLInputElement>('#picker-custom-emoji-size-height');
+const pickerCustomEmojiSizeApply = $<HTMLButtonElement>('#picker-custom-emoji-size-apply');
+const pickerCustomEmojiSizeStatus = $<HTMLParagraphElement>('#picker-custom-emoji-size-status');
 const adminEmojiAdd = $<HTMLButtonElement>('#admin-emoji-add');
 const adminEmojiEditor = $<HTMLDivElement>('#admin-emoji-editor');
 const adminEmojiPreview = $<HTMLDivElement>('#admin-emoji-preview');
@@ -6272,18 +6278,40 @@ function addEmojiRecent(entry: EmojiEntry): void {
 
 function applyEmojiDisplay(display: EmojiDisplaySize): void {
   // A server from before the custom lever has no customWidth/Height; fall back to the
-  // standard box exactly like the server's own old-row fallback.
+  // standard box exactly like the server's own old-row fallback. The picker's custom
+  // emoji size came later, so an older server falls back to its fixed 28 px preview.
   const customWidth = Number.isFinite(display.customWidth) ? display.customWidth : display.width;
   const customHeight = Number.isFinite(display.customHeight)
     ? display.customHeight
     : display.height;
-  state.emojiDisplay = { ...display, customWidth, customHeight };
+  const pickerCustomWidth = Number.isFinite(display.pickerCustomWidth)
+    ? display.pickerCustomWidth
+    : DEFAULT_PICKER_CUSTOM_EMOJI_SIZE;
+  const pickerCustomHeight = Number.isFinite(display.pickerCustomHeight)
+    ? display.pickerCustomHeight
+    : DEFAULT_PICKER_CUSTOM_EMOJI_SIZE;
+  state.emojiDisplay = {
+    ...display,
+    customWidth,
+    customHeight,
+    pickerCustomWidth,
+    pickerCustomHeight,
+  };
   document.documentElement.style.setProperty('--emoji-width', `${display.width}px`);
   document.documentElement.style.setProperty('--emoji-height', `${display.height}px`);
   document.documentElement.style.setProperty('--custom-emoji-width', `${customWidth}px`);
   document.documentElement.style.setProperty('--custom-emoji-height', `${customHeight}px`);
+  document.documentElement.style.setProperty(
+    '--picker-custom-emoji-width',
+    `${pickerCustomWidth}px`,
+  );
+  document.documentElement.style.setProperty(
+    '--picker-custom-emoji-height',
+    `${pickerCustomHeight}px`,
+  );
   document.body.dataset.emojiSize = display.preset;
   document.body.dataset.customEmojiSize = `${customWidth}x${customHeight}`;
+  document.body.dataset.pickerCustomEmojiSize = `${pickerCustomWidth}x${pickerCustomHeight}`;
   if (!adminEmojiSection.hidden) renderEmojiSizeSection();
 }
 
@@ -6308,12 +6336,23 @@ function renderEmojiSizeSection(): void {
     : `Standard Custom · ${display.width} × ${display.height} px`;
   customEmojiSizeCurrent.textContent =
     `Custom ${display.customWidth} × ${display.customHeight} px`;
+  pickerCustomEmojiSizeCurrent.textContent =
+    `Picker custom ${display.pickerCustomWidth} × ${display.pickerCustomHeight} px`;
   emojiSizeWidth.value = String(display.width);
   emojiSizeHeight.value = String(display.height);
   customEmojiSizeWidth.value = String(display.customWidth);
   customEmojiSizeHeight.value = String(display.customHeight);
+  pickerCustomEmojiSizeWidth.value = String(display.pickerCustomWidth);
+  pickerCustomEmojiSizeHeight.value = String(display.pickerCustomHeight);
   const { min, max } = state.emojiDisplayLimits;
-  for (const input of [emojiSizeWidth, emojiSizeHeight, customEmojiSizeWidth, customEmojiSizeHeight]) {
+  for (const input of [
+    emojiSizeWidth,
+    emojiSizeHeight,
+    customEmojiSizeWidth,
+    customEmojiSizeHeight,
+    pickerCustomEmojiSizeWidth,
+    pickerCustomEmojiSizeHeight,
+  ]) {
     input.min = String(min);
     input.max = String(max);
   }
@@ -6354,16 +6393,25 @@ function setCustomEmojiSizeStatus(message: string, error = false): void {
   customEmojiSizeStatus.classList.toggle('error', error);
 }
 
+function setPickerCustomEmojiSizeStatus(message: string, error = false): void {
+  pickerCustomEmojiSizeStatus.textContent = message;
+  pickerCustomEmojiSizeStatus.classList.toggle('error', error);
+}
+
+type EmojiDisplayErrorTarget = 'standard' | 'custom' | 'pickerCustom';
+
 type EmojiDisplayPatch = {
   width?: number;
   height?: number;
   customWidth?: number;
   customHeight?: number;
+  pickerCustomWidth?: number;
+  pickerCustomHeight?: number;
 };
 
 async function saveEmojiDisplay(
   patch: EmojiDisplayPatch,
-  target: 'standard' | 'custom',
+  target: EmojiDisplayErrorTarget,
 ): Promise<void> {
   const previous = state.emojiDisplay;
   const merged = {
@@ -6379,12 +6427,19 @@ async function saveEmojiDisplay(
     merged.height,
     merged.customWidth,
     merged.customHeight,
+    merged.pickerCustomWidth,
+    merged.pickerCustomHeight,
   );
   applyEmojiDisplay(optimistic);
-  const setStatus = target === 'custom' ? setCustomEmojiSizeStatus : setEmojiSizeStatus;
+  const setStatus = target === 'pickerCustom'
+    ? setPickerCustomEmojiSizeStatus
+    : target === 'custom'
+      ? setCustomEmojiSizeStatus
+      : setEmojiSizeStatus;
   setStatus('Saving…');
   emojiSizeApply.disabled = true;
   customEmojiSizeApply.disabled = true;
+  pickerCustomEmojiSizeApply.disabled = true;
   try {
     const payload = await api<{
       display: EmojiDisplaySize;
@@ -6398,9 +6453,11 @@ async function saveEmojiDisplay(
     state.emojiDisplayLimits = payload.limits;
     applyEmojiDisplay(payload.display);
     setStatus(
-      target === 'custom'
-        ? `Custom emoji are now ${payload.display.customWidth} × ${payload.display.customHeight} px.`
-        : `Standard emoji are now ${payload.display.width} × ${payload.display.height} px.`,
+      target === 'pickerCustom'
+        ? `Picker custom emoji are now ${payload.display.pickerCustomWidth} × ${payload.display.pickerCustomHeight} px.`
+        : target === 'custom'
+          ? `Custom emoji are now ${payload.display.customWidth} × ${payload.display.customHeight} px.`
+          : `Standard emoji are now ${payload.display.width} × ${payload.display.height} px.`,
     );
     showToast('Emoji display size saved.');
   } catch (error) {
@@ -6412,6 +6469,7 @@ async function saveEmojiDisplay(
   } finally {
     emojiSizeApply.disabled = false;
     customEmojiSizeApply.disabled = false;
+    pickerCustomEmojiSizeApply.disabled = false;
   }
 }
 
@@ -6455,6 +6513,27 @@ function applyCustomCustomEmojiSize(): void {
     return;
   }
   void saveEmojiDisplay({ customWidth: width, customHeight: height }, 'custom');
+}
+
+function applyPickerCustomEmojiSize(): void {
+  const width = Number(pickerCustomEmojiSizeWidth.value);
+  const height = Number(pickerCustomEmojiSizeHeight.value);
+  const { min, max } = state.emojiDisplayLimits;
+  if (
+    !Number.isInteger(width) ||
+    !Number.isInteger(height) ||
+    width < min ||
+    width > max ||
+    height < min ||
+    height > max
+  ) {
+    setPickerCustomEmojiSizeStatus(
+      `Width and height must be whole numbers between ${min} and ${max} pixels.`,
+      true,
+    );
+    return;
+  }
+  void saveEmojiDisplay({ pickerCustomWidth: width, pickerCustomHeight: height }, 'pickerCustom');
 }
 
 function rebuildEmojiIndex(): void {
@@ -12365,6 +12444,7 @@ async function loadAdminEmoji(): Promise<void> {
     applyEmojiDisplay(display.display);
     setEmojiSizeStatus('');
     setCustomEmojiSizeStatus('');
+    setPickerCustomEmojiSizeStatus('');
     rebuildEmojiIndex();
     renderAdminEmoji();
     renderEmojiSizeSection();
@@ -14452,6 +14532,7 @@ chatTimezoneSave.addEventListener('click', () => void saveAdminTimezone());
 chatReadReceiptsSave.addEventListener('click', () => void saveAdminReadReceipts());
 emojiSizeApply.addEventListener('click', () => applyCustomEmojiSize());
 customEmojiSizeApply.addEventListener('click', () => applyCustomCustomEmojiSize());
+pickerCustomEmojiSizeApply.addEventListener('click', () => applyPickerCustomEmojiSize());
 adminEmojiAdd.addEventListener('click', () => openAdminEmojiEditor());
 adminEmojiSave.addEventListener('click', () => void saveAdminEmoji());
 adminEmojiCancel.addEventListener('click', () => resetAdminEmojiEditor());

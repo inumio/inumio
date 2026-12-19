@@ -760,7 +760,7 @@ button {
 
 .directory-search-input {
   width: 100%;
-  height: 36px;
+  min-height: 36px;
   padding: 0 12px 0 34px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -885,17 +885,17 @@ button {
 }
 
 .directory-members {
-  width: 80px;
+  width: 5rem;
 }
 
 .directory-created {
-  width: 118px;
+  width: 7.375rem;
 }
 
 .directory-join {
   flex: none;
   min-width: 72px;
-  height: 30px;
+  min-height: 30px;
   padding: 0 14px;
   border: 0;
   border-radius: var(--radius-sm);
@@ -979,7 +979,7 @@ button {
   display: flex;
   align-items: center;
   gap: 4px;
-  height: 20px;
+  min-height: 20px;
   color: var(--text-info);
   font-size: 0.75rem;
   line-height: 1.25rem;
@@ -1264,7 +1264,7 @@ button {
 .composer-input {
   flex: 1;
   min-width: 0;
-  height: 24px;
+  min-height: 24px;
   padding: 0;
   overflow: hidden;
   border: 0;
@@ -1305,14 +1305,14 @@ button {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 24px;
+  min-width: 20px;
+  min-height: 24px;
   padding: 0;
   border: 0;
   background: transparent;
   color: var(--text-muted);
   font-size: 0.75rem;
-  line-height: 1.5rem;
+  line-height: 1;
 }
 
 .toolbar-item svg {
@@ -1501,7 +1501,7 @@ button {
 }
 
 .login-input {
-  height: 40px;
+  min-height: 40px;
   margin-bottom: 16px;
   padding: 0 12px;
   border: 2px solid var(--border);
@@ -1524,7 +1524,7 @@ button {
 }
 
 .login-submit {
-  height: 40px;
+  min-height: 40px;
   border: 0;
   border-radius: var(--radius-sm);
   background: var(--accent);
@@ -1648,7 +1648,7 @@ button {
   align-items: center;
   justify-content: center;
   min-width: 18px;
-  height: 18px;
+  min-height: 18px;
   margin-left: 6px;
   padding: 0 5px;
   border-radius: var(--radius-pill);
@@ -1656,7 +1656,7 @@ button {
   color: #ffffff;
   font-size: 0.75rem;
   font-weight: 700;
-  line-height: 1.125rem;
+  line-height: 1;
 }
 
 .unread-bar {
@@ -1788,7 +1788,8 @@ button {
 
 .modal-close {
   width: 28px;
-  height: 28px;
+  height: auto;
+  min-height: 28px;
   color: var(--text-muted);
   font-size: 1.375rem;
   line-height: 1;
@@ -1981,7 +1982,7 @@ button {
 
 .members-search {
   width: 100%;
-  height: 38px;
+  min-height: 38px;
   padding: 0 12px 0 35px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -2005,7 +2006,7 @@ button {
 .members-filter {
   flex: none;
   width: 112px;
-  height: 38px;
+  min-height: 38px;
   padding: 0 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -2176,7 +2177,7 @@ button {
 .members-invite-url {
   flex: 1;
   min-width: 0;
-  height: 34px;
+  min-height: 34px;
   padding: 0 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -2194,7 +2195,7 @@ button {
 
 .admin-submit.members-invite-copy {
   flex: none;
-  height: 34px;
+  min-height: 34px;
   padding: 0 12px;
   font-size: 0.75rem;
 }
@@ -2906,7 +2907,7 @@ button {
 
 .admin-input {
   min-width: 0;
-  height: 34px;
+  min-height: 34px;
   padding: 0 8px;
   border: 2px solid var(--border);
   border-radius: var(--radius-sm);
@@ -2916,7 +2917,7 @@ button {
 }
 
 .admin-submit {
-  height: 34px;
+  min-height: 34px;
   padding: 0 12px;
   border: 0;
   border-radius: var(--radius-sm);
@@ -3125,6 +3126,7 @@ button {
 
 .admin-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 8px;
@@ -3133,7 +3135,7 @@ button {
 }
 
 .admin-row-main {
-  flex: 1;
+  flex: 1 1 180px;
   min-width: 0;
 }
 
@@ -3158,19 +3160,20 @@ button {
 
 .admin-row-actions {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
 .admin-action {
-  height: 28px;
+  min-height: 28px;
   padding: 0 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: #ffffff;
   color: var(--text-strong);
   font-size: 0.75rem;
-  line-height: 1.5rem;
+  line-height: 1.25;
 }
 
 .admin-action.danger {
@@ -3306,7 +3309,7 @@ button {
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 24px;
+  min-height: 24px;
   padding: 0 6px;
   border: 0;
   border-radius: var(--radius-sm);
@@ -3362,7 +3365,7 @@ button {
 }
 
 .message-edit-actions button {
-  height: 26px;
+  min-height: 26px;
   padding: 0 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -3656,7 +3659,7 @@ button {
 .ai-field input[type="number"],
 .ai-field select {
   width: 100%;
-  height: 32px;
+  min-height: 32px;
   padding: 0 8px;
   border: 2px solid var(--border);
   border-radius: var(--radius-sm);
@@ -4077,7 +4080,7 @@ button {
 }
 
 .admin-submit.admin-update-open {
-  height: 32px;
+  min-height: 32px;
   padding: 0 12px;
   font-size: 0.75rem;
 }
@@ -4304,7 +4307,7 @@ button {
 }
 
 .update-wizard-button {
-  height: 38px;
+  min-height: 38px;
   padding: 0 16px;
   font-size: 0.8125rem;
 }
@@ -4732,7 +4735,7 @@ button {
 
 .update-confirm .admin-input {
   width: 100%;
-  height: 38px;
+  min-height: 38px;
   font-size: 0.8125rem;
 }
 
@@ -4893,7 +4896,7 @@ button {
 
 .files-search {
   width: 100%;
-  height: 38px;
+  min-height: 38px;
   padding: 0 12px 0 35px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -4917,7 +4920,7 @@ button {
 .files-filter {
   flex: none;
   width: 104px;
-  height: 38px;
+  min-height: 38px;
   padding: 0 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -5088,7 +5091,7 @@ button {
 
 .files-delete {
   flex: none;
-  height: 30px;
+  min-height: 30px;
   padding: 0 12px;
   font-size: 0.75rem;
 }
@@ -5342,7 +5345,7 @@ button {
 .prune-input {
   width: 100%;
   min-width: 0;
-  height: 38px;
+  min-height: 38px;
   padding: 0 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -5396,7 +5399,7 @@ button {
   align-items: center;
   gap: 2px;
   max-width: 100%;
-  height: 28px;
+  min-height: 28px;
   padding: 0 4px 0 8px;
   border-radius: var(--radius-pill);
   background: var(--surface);
@@ -5416,8 +5419,8 @@ button {
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  min-width: 20px;
+  min-height: 20px;
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -5435,7 +5438,7 @@ button {
 .prune-user-input {
   flex: 1;
   min-width: 120px;
-  height: 28px;
+  min-height: 28px;
   padding: 0 2px;
   border: 0;
   outline: none;
@@ -5609,7 +5612,7 @@ button {
 .prune-clear-memory {
   flex: none;
   width: 100%;
-  height: 40px;
+  min-height: 40px;
   font-size: 0.875rem;
 }
 
@@ -5919,7 +5922,7 @@ button {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 34px;
+  min-height: 34px;
   padding: 0 10px;
   border: 2px solid var(--border);
   border-radius: var(--radius-sm);
@@ -6228,7 +6231,7 @@ button {
 
 .room-info-danger-button {
   flex: none;
-  height: 32px;
+  min-height: 32px;
   padding: 0 12px;
   border: 2px solid #c92a2a;
   border-radius: var(--radius-sm);
@@ -6703,7 +6706,7 @@ button {
 }
 
 .room-ai-reset {
-  height: 30px;
+  min-height: 30px;
   padding: 0 10px;
   border: 2px solid var(--border);
   border-radius: var(--radius-sm);
@@ -7194,7 +7197,7 @@ button {
 
 .notification-room-select {
   flex: none;
-  height: 28px;
+  min-height: 28px;
   padding: 0 6px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -7308,7 +7311,7 @@ img.emoji {
 .emoji-picker-search {
   flex: 1;
   min-width: 0;
-  height: 30px;
+  min-height: 30px;
   padding: 0 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -7357,7 +7360,11 @@ img.emoji {
 .emoji-picker-grid {
   display: grid;
   flex: 1;
-  grid-template-columns: repeat(auto-fill, minmax(32px, 1fr));
+  /* The custom preview is globally sized in Admin -> Emoji; grow the cells with it so a
+     larger custom emoji does not overlap its neighbours. Standard previews keep 28 px. */
+  grid-template-columns:
+    repeat(auto-fill,
+      minmax(max(32px, var(--picker-custom-emoji-width, 28px), var(--picker-custom-emoji-height, 28px)), 1fr));
   gap: 2px;
   align-content: start;
   padding: 8px;
@@ -7386,6 +7393,11 @@ img.emoji {
   width: 28px;
   height: 28px;
   vertical-align: middle;
+}
+
+.emoji-picker-item img.emoji-custom {
+  width: var(--picker-custom-emoji-width, 28px);
+  height: var(--picker-custom-emoji-height, 28px);
 }
 
 .emoji-picker-hint {
@@ -7570,7 +7582,8 @@ img.emoji {
 }
 
 /* Chat-message emoji size. The workspace setting writes --emoji-width/--emoji-height on
-   :root; the picker, typeahead and admin previews keep their own fixed sizes below. */
+   :root; custom emoji in the picker use their own root variables and the typeahead and
+   admin previews keep their own fixed sizes below. */
 .message-body .emoji {
   vertical-align: middle;
 }
@@ -7598,17 +7611,26 @@ img.emoji {
 
 .admin-emoji-size-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
 }
 
+.admin-emoji-size-head > div:first-child {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
 .emoji-size-chips {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  margin-left: auto;
 }
 
 .emoji-size-current {
@@ -7779,8 +7801,14 @@ img.emoji {
     gap: 6px;
   }
 
+  .admin-emoji-size-head > div:first-child,
+  .emoji-size-chips {
+    flex: 0 1 auto;
+  }
+
   .emoji-size-chips {
     justify-content: flex-start;
+    margin-left: 0;
   }
 
   .emoji-size-presets {
@@ -7788,15 +7816,38 @@ img.emoji {
   }
 
   .emoji-size-preset {
-    flex-direction: row;
+    display: grid;
+    grid-template-areas:
+      "badge label"
+      "badge value"
+      "badge source";
+    grid-template-columns: 56px minmax(0, 1fr);
+    align-items: center;
     justify-content: flex-start;
-    gap: 10px;
+    column-gap: 10px;
+    row-gap: 2px;
   }
 
   .emoji-size-badge {
+    grid-area: badge;
     width: 56px;
     height: 56px;
     margin: 0;
+  }
+
+  .emoji-size-label {
+    grid-area: label;
+    text-align: left;
+  }
+
+  .emoji-size-value {
+    grid-area: value;
+    text-align: left;
+  }
+
+  .emoji-size-source {
+    grid-area: source;
+    text-align: left;
   }
 }
 
@@ -8100,7 +8151,7 @@ a.setup-brand:hover .setup-brand-name {
 
 .setup-link-form input {
   width: 100%;
-  height: 44px;
+  min-height: 44px;
   padding: 0 12px;
   border: 1px solid #8490a1;
   border-radius: 8px;
@@ -8233,7 +8284,7 @@ a.setup-brand:hover .setup-brand-name {
 
 .setup-field input,
 .setup-field select {
-  height: 44px;
+  min-height: 44px;
   padding: 0 12px;
 }
 
@@ -8290,7 +8341,7 @@ a.setup-brand:hover .setup-brand-name {
   position: absolute;
   top: 50%;
   right: 6px;
-  height: 30px;
+  min-height: 30px;
   padding: 0 8px;
   transform: translateY(-50%);
   border: 0;
@@ -9045,14 +9096,14 @@ a.setup-brand:hover .setup-brand-name {
   align-items: center;
   justify-content: center;
   min-width: 18px;
-  height: 18px;
+  min-height: 18px;
   padding: 0 5px;
   border-radius: 999px;
   background: #f5455c;
   color: #ffffff;
   font-size: 0.625rem;
   font-weight: 800;
-  line-height: 1.125rem;
+  line-height: 1;
   vertical-align: 1px;
 }
 
@@ -9259,7 +9310,7 @@ a.setup-brand:hover .setup-brand-name {
 }
 
 .login-input {
-  height: 44px;
+  min-height: 44px;
   margin: 0 0 18px;
   padding: 0 12px;
   border: 1px solid #8490a1;
@@ -9282,7 +9333,7 @@ a.setup-brand:hover .setup-brand-name {
 }
 
 .login-submit {
-  height: 44px;
+  min-height: 44px;
   border: 1px solid #1265dd;
   border-radius: 8px;
   background: #1265dd;
@@ -9571,7 +9622,7 @@ a.setup-brand:hover .setup-brand-name {
 .ai-wizard-select {
   display: block;
   width: 100%;
-  height: 44px;
+  min-height: 44px;
   padding: 0 36px 0 12px;
   border: 1px solid #8490a1;
   border-radius: 8px;
@@ -10486,7 +10537,7 @@ body.update-wizard-open {
 .image-playground-seed {
   display: block;
   width: 100%;
-  height: 38px;
+  min-height: 38px;
   padding: 0 10px;
   border: 2px solid var(--border);
   border-radius: 8px;
@@ -10504,7 +10555,7 @@ body.update-wizard-open {
 
 .image-playground-generate {
   flex: none;
-  height: 38px;
+  min-height: 38px;
   padding: 0 18px;
   border-radius: 8px;
 }
@@ -10619,7 +10670,7 @@ body.update-wizard-open {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 24px;
+  min-height: 24px;
   padding: 0 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -10656,7 +10707,7 @@ body.update-wizard-open {
 }
 
 .image-playground-save {
-  height: 32px;
+  min-height: 32px;
   max-width: 100%;
 }
 
@@ -10751,7 +10802,7 @@ body.update-wizard-open {
 
 .image-playground-card-remove {
   flex: none;
-  height: 26px;
+  min-height: 26px;
   padding: 0 6px;
   font-size: 0.65rem;
 }
@@ -11061,7 +11112,7 @@ body.update-wizard-open {
 }
 
 .community-gallery-sort {
-  height: 32px;
+  min-height: 32px;
   padding: 0 10px;
   border: 0;
   background: transparent;
@@ -11098,7 +11149,7 @@ body.update-wizard-open {
 }
 
 .community-gallery-reshuffle {
-  height: 32px;
+  min-height: 32px;
 }
 
 .community-gallery-status {
@@ -11134,7 +11185,7 @@ body.update-wizard-open {
 
 .community-gallery-state .admin-submit {
   margin: 12px 4px 0;
-  height: 32px;
+  min-height: 32px;
 }
 
 .community-gallery-grid {
@@ -11278,7 +11329,7 @@ body.update-wizard-open {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  height: 28px;
+  min-height: 28px;
   padding: 0 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -11350,7 +11401,7 @@ body.update-wizard-open {
 }
 
 .image-playground-card-share-action {
-  height: 24px;
+  min-height: 24px;
   padding: 0 6px;
   font-size: 0.6rem;
 }
@@ -11660,7 +11711,7 @@ body.update-wizard-open {
 
   .community-gallery-card-download,
   .community-gallery-card-remove {
-    height: 30px;
+    min-height: 30px;
   }
 
   .community-admin-blocked-row {

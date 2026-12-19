@@ -10,9 +10,11 @@ import type { CustomEmoji } from './types.js';
 
 export const MAX_CUSTOM_EMOJI_ALIASES = 12;
 export const EMOJI_NAME_LENGTH = 64;
-/** The chat-message emoji box. The picker and typeahead keep their own sizes. */
+/** The chat-message emoji boxes and the picker's custom emoji box. */
 export const EMOJI_DISPLAY_MIN = 8;
 export const EMOJI_DISPLAY_MAX = 128;
+/** The picker's custom emoji keep their historical 28 px preview unless an admin changes it. */
+export const DEFAULT_PICKER_CUSTOM_EMOJI_SIZE = 28;
 export type EmojiSizePreset = 'small' | 'medium' | 'large' | 'custom';
 export interface EmojiDisplaySize {
   /** Standard (sprite) emoji in chat messages. */
@@ -22,6 +24,9 @@ export interface EmojiDisplaySize {
   /** Uploaded custom emoji; independent of the standard preset. */
   customWidth: number;
   customHeight: number;
+  /** Uploaded custom emoji in the picker; independent of every message box. */
+  pickerCustomWidth: number;
+  pickerCustomHeight: number;
 }
 export interface EmojiSizePresetDefinition {
   key: Exclude<EmojiSizePreset, 'custom'>;
@@ -46,6 +51,8 @@ export const DEFAULT_EMOJI_DISPLAY: EmojiDisplaySize = {
   preset: 'medium',
   customWidth: 22,
   customHeight: 22,
+  pickerCustomWidth: DEFAULT_PICKER_CUSTOM_EMOJI_SIZE,
+  pickerCustomHeight: DEFAULT_PICKER_CUSTOM_EMOJI_SIZE,
 };
 export function emojiSizePresetFor(
   width: number,
@@ -61,6 +68,8 @@ export function emojiDisplaySize(
   height: number,
   customWidth = width,
   customHeight = height,
+  pickerCustomWidth = DEFAULT_PICKER_CUSTOM_EMOJI_SIZE,
+  pickerCustomHeight = DEFAULT_PICKER_CUSTOM_EMOJI_SIZE,
 ): EmojiDisplaySize {
   return {
     width,
@@ -68,6 +77,8 @@ export function emojiDisplaySize(
     preset: emojiSizePresetFor(width, height),
     customWidth,
     customHeight,
+    pickerCustomWidth,
+    pickerCustomHeight,
   };
 }
 

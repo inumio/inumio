@@ -26,8 +26,18 @@ function display(
   preset: EmojiDisplaySize['preset'],
   customWidth = 22,
   customHeight = 22,
+  pickerCustomWidth = 28,
+  pickerCustomHeight = 28,
 ): EmojiDisplaySize {
-  return { width, height, preset, customWidth, customHeight };
+  return {
+    width,
+    height,
+    preset,
+    customWidth,
+    customHeight,
+    pickerCustomWidth,
+    pickerCustomHeight,
+  };
 }
 
 test('emoji display size defaults to the default 22 px medium preset', async (t) => {
@@ -134,11 +144,50 @@ test('standard presets and the custom row are independent, and every socket hear
   assert.equal((adminRead.body as DisplayPayload).display.customWidth, 52);
   assert.equal(admin.id.length > 0, true);
 
-  // An old row has one box for both sets; the missing custom fields fall back to it.
+  // The picker's custom emoji are a third independent box.
+  const pickerEvent = waitForEvent(
+    bobSocket,
+    (socketEvent) =>
+      socketEvent.type === 'emoji_display_changed' &&
+      socketEvent.emojiDisplay?.pickerCustomWidth === 40 &&
+      socketEvent.emojiDisplay?.pickerCustomHeight === 32,
+  );
+  const picker = await request(context, '/api/admin/chat/emoji', {
+    method: 'PATCH',
+    cookie: adminSession.cookie,
+    body: { pickerCustomWidth: 40, pickerCustomHeight: 32 },
+  });
+  assert.equal(picker.status, 200);
+  assert.deepEqual(
+    (picker.body as DisplayPayload).display,
+    display(30, 24, 'custom', 52, 40, 40, 32),
+  );
+  assert.deepEqual(
+    (await pickerEvent).emojiDisplay,
+    display(30, 24, 'custom', 52, 40, 40, 32),
+  );
+
+  // Changing a message box leaves the picker custom size alone.
+  const messageOnly = await request(context, '/api/admin/chat/emoji', {
+    method: 'PATCH',
+    cookie: adminSession.cookie,
+    body: { customWidth: 26, customHeight: 26 },
+  });
+  assert.equal(messageOnly.status, 200);
+  assert.deepEqual(
+    (messageOnly.body as DisplayPayload).display,
+    display(30, 24, 'custom', 26, 26, 40, 32),
+  );
+
+  // An old row has one box for both message sets; the missing custom fields fall back to
+  // it. A still older row predates this lever, so the picker keeps its fixed 28 px preview.
   context.app.db
     .prepare('UPDATE app_settings SET value = ? WHERE key = ?')
     .run(JSON.stringify({ width: 36, height: 28 }), 'emoji_display');
-  assert.deepEqual(getEmojiDisplaySize(context.app.db), display(36, 28, 'custom', 36, 28));
+  assert.deepEqual(
+    getEmojiDisplaySize(context.app.db),
+    display(36, 28, 'custom', 36, 28),
+  );
 });
 
 test('invalid emoji display dimensions are refused', async (t) => {
@@ -156,6 +205,9 @@ test('invalid emoji display dimensions are refused', async (t) => {
     { customWidth: 0, customHeight: 22 },
     { customWidth: 22, customHeight: 129 },
     { customWidth: 3.5, customHeight: 22 },
+    { pickerCustomWidth: 0, pickerCustomHeight: 28 },
+    { pickerCustomWidth: 28, pickerCustomHeight: 129 },
+    { pickerCustomWidth: 4.5, pickerCustomHeight: 28 },
   ]) {
     const response = await request(context, '/api/admin/chat/emoji', {
       method: 'PATCH',
@@ -169,9 +221,16 @@ test('invalid emoji display dimensions are refused', async (t) => {
   // The store clamps nothing: it refuses a bad row into the defaults rather than saving it.
   const saved = saveEmojiDisplaySize(
     context.app.db,
-    { width: 40, height: 40, customWidth: 48, customHeight: 32 },
+    {
+      width: 40,
+      height: 40,
+      customWidth: 48,
+      customHeight: 32,
+      pickerCustomWidth: 36,
+      pickerCustomHeight: 30,
+    },
     admin.id,
   );
   assert.equal(saved.errors.length, 0);
-  assert.deepEqual(saved.display, display(40, 40, 'custom', 48, 32));
+  assert.deepEqual(saved.display, display(40, 40, 'custom', 48, 32, 36, 30));
 });
