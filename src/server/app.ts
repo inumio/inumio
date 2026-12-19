@@ -169,7 +169,8 @@ import {
 } from '../ai/room-state.js';
 import { maybeAnswer } from '../ai/respond.js';
 import { searchContext, searchAvailable, searchWeb, sourceList, runSearchLoop } from '../ai/search.js';
-import { generateImage } from '../ai/image.js';
+import { imagePromptFromProse } from '../ai/image-prose.js';
+import { createImageReply } from '../ai/image-reply.js';
 import { validateAiField } from '../ai/validate.js';
 import { adminModelState } from '../ai/models.js';
 import {
@@ -2685,6 +2686,7 @@ export async function createApp(
           },
           typing,
           options.visionFetch,
+          config.uploadsDir,
         ).catch((error: unknown) => {
           console.error('AI mention reply failed', error instanceof Error ? error.message : error);
         });
@@ -3005,6 +3007,35 @@ export async function createApp(
       const replyNames = assistantReplyNames(bot, identityAliases);
       const userMessage = insertMessage(db, { roomId: room.id, userId: user.id, body: prompt });
       postMessage(room, userMessage);
+      // A prose picture request in this lane goes straight to the image pipeline, like
+      // the mention lane. A failed pipeline falls through to the text answer.
+      if (ai.imageEnabled && (await reader.getBoolean('AI_Image_Prose_Enabled'))) {
+        const imagePrompt = imagePromptFromProse(prompt, replyNames);
+        if (imagePrompt) {
+          const imageTyping = typing.begin(room.id, bot, 'image');
+          try {
+            const generated = await createImageReply(db, ai, room, bot, imagePrompt, {
+              uploadsDir: config.uploadsDir,
+              alias: botAlias || null,
+              avatarUrl: botAvatar || null,
+            });
+            postMessage(room, generated.message);
+            json(res, 200, {
+              seed: generated.generated.seed,
+              attachment: generated.upload,
+              messages: [userMessage, generated.message],
+            });
+            return true;
+          } catch (error) {
+            console.error(
+              'AI image reply failed',
+              error instanceof Error ? error.message : error,
+            );
+          } finally {
+            imageTyping.end();
+          }
+        }
+      }
       // Accepted: the room reads "the assistant is typing…" until the answer or the failure.
       // The lease renews every 5 s, so the 15 s indicator lapse cannot outrun an engine.
       const typingHandle = typing.begin(room.id, bot, 'agent');
@@ -3201,42 +3232,29 @@ export async function createApp(
       }
       const bot = await ensureAiBot(db);
       const botAlias = (await settingsReader(getAiSettingOverrides(db)).getString('AI_Bot_Alias')).trim();
+      const botAvatar = (await settingsReader(getAiSettingOverrides(db)).getString('AI_Bot_Avatar_Url')).trim();
       const userMessage = insertMessage(db, { roomId: room.id, userId: user.id, body: prompt });
       postMessage(room, userMessage);
       // The image lane has no answer until the PNG lands, often >15 s on the GPU. The
       // same lease the text lane uses is what keeps "the assistant is typing…" alive.
       const typingHandle = typing.begin(room.id, bot, 'image');
       try {
-        let generated;
+        let reply;
         try {
-          generated = await generateImage(ai, prompt);
+          reply = await createImageReply(db, ai, room, bot, prompt, {
+            uploadsDir: config.uploadsDir,
+            alias: botAlias || null,
+            avatarUrl: botAvatar || null,
+          });
         } catch (error) {
           const detail = error instanceof Error ? error.message : 'image generation failed';
           throw new HttpError(502, detail.slice(0, 300));
         }
-        const storedName = `${crypto.randomUUID()}.png`;
-        fs.writeFileSync(path.join(config.uploadsDir, storedName), generated.bytes, { mode: 0o600 });
-        const upload = createUpload(db, {
-          roomId: room.id,
-          userId: bot.id,
-          filename: `inumio-${generated.seed}.png`,
-          mime: 'image/png',
-          size: generated.bytes.length,
-          storedName,
-        });
-        const reply = insertMessage(db, {
-          roomId: room.id,
-          userId: bot.id,
-          body: prompt,
-          uploadIds: [upload.id],
-          alias: botAlias || null,
-          avatarUrl: (await settingsReader(getAiSettingOverrides(db)).getString('AI_Bot_Avatar_Url')).trim() || null,
-        });
-        postMessage(room, reply);
+        postMessage(room, reply.message);
         json(res, 200, {
-          seed: generated.seed,
-          attachment: upload,
-          messages: [userMessage, reply],
+          seed: reply.generated.seed,
+          attachment: reply.upload,
+          messages: [userMessage, reply.message],
         });
       } finally {
         typingHandle.end();

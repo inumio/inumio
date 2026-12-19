@@ -6,7 +6,14 @@ import { ensureAiBot } from './bot.js';
 import { defaultAiBotIdentity, findAiBotRow } from '../server/bot-identity.js';
 import { agentHandleFromName } from '../shared/ai-agent.js';
 import { insertMessage, listAiContextMessages } from '../server/store.js';
-import { gateMessage, isBotMentioned, quietHoursAt, type GateReason } from './gate.js';
+import {
+  botMentionNames,
+  gateMessage,
+  isBotMentioned,
+  messageAddressee,
+  quietHoursAt,
+  type GateReason,
+} from './gate.js';
 import { getRoomAiState, roomAiDefaults } from './room-state.js';
 import { aiMasterEnabled, getAiSettingOverrides, getModelOverride } from './store.js';
 import { runSearchLoop, searchAvailable } from './search.js';
@@ -20,6 +27,8 @@ import {
   stripSpeakerPrefix,
 } from './prompt.js';
 import { allowRate } from './rate.js';
+import { imagePromptFromProse } from './image-prose.js';
+import { createImageReply } from './image-reply.js';
 
 export interface MentionReply {
   bot: PublicUser;
@@ -41,6 +50,7 @@ export async function maybeAnswer(
   broadcast: (message: Message) => void,
   typing?: TypingController,
   visionFetch?: ImageTransport,
+  uploadsDir?: string,
 ): Promise<MentionReply | undefined> {
   if (!aiMasterEnabled(db, config)) return undefined;
   const overrides = getAiSettingOverrides(db);
@@ -67,7 +77,16 @@ export async function maybeAnswer(
     role: 'member' as const,
     avatarColor: '#1D74F5',
   };
-  if (!existingBot && !isBotMentioned(message.body, provisional, names) && room.kind !== 'dm') {
+  const gatelessRoom =
+    state.enabled &&
+    state.gating === 'gateless' &&
+    messageAddressee(message.body, provisional, names) !== 'other';
+  if (
+    !existingBot &&
+    !isBotMentioned(message.body, provisional, names) &&
+    room.kind !== 'dm' &&
+    !gatelessRoom
+  ) {
     return undefined;
   }
   const bot = existingBot
@@ -95,6 +114,35 @@ export async function maybeAnswer(
   const userLimit = await reader.getInt('AI_Rate_Limit_Per_Min');
   const roomLimit = await reader.getInt('AI_Rate_Limit_Per_Room_Per_Min');
   if (!allowRate(message.author.id, room.id, userLimit, roomLimit)) return undefined;
+
+  // A picture asked for in prose takes the existing image lane directly: no engine
+  // completion, no tool declaration and no extra round trip. If the pipeline fails,
+  // fall through to the text lane rather than leaving the room without an answer.
+  if (config.imageEnabled && uploadsDir) {
+    const proseEnabled = await reader.getBoolean('AI_Image_Prose_Enabled');
+    const imagePrompt = proseEnabled
+      ? imagePromptFromProse(message.body, botMentionNames(bot, names))
+      : undefined;
+    if (imagePrompt) {
+      const imageTyping = typing?.begin(room.id, bot, 'image');
+      try {
+        const reply = await createImageReply(db, config, room, bot, imagePrompt, {
+          uploadsDir,
+          alias: alias || null,
+          avatarUrl: avatarUrl || null,
+        });
+        broadcast(reply.message);
+        return { bot, messages: [reply.message], reason: decision.reason };
+      } catch (error) {
+        console.error(
+          'AI image reply failed',
+          error instanceof Error ? error.message : error,
+        );
+      } finally {
+        imageTyping?.end();
+      }
+    }
+  }
 
   // The prompt is accepted; from here the room sees the bot in its typing line until
   // the reply (or the failure) lands. The controller owns the 5 s keep-alive, so a
