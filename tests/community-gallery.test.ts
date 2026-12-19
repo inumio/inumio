@@ -1370,6 +1370,14 @@ test('UI shell places the gallery icon after the camera and keeps the hint and m
   assert.match(markup, /id="image-playground-prune-confirm"[^>]*>Remove oldest and save</);
   assert.match(markup, /id="image-playground-prompt-toggle"/);
   assert.match(markup, /id="image-playground-prompt-copy"[^>]*>Copy prompt</);
+  assert.match(
+    markup,
+    /id="community-gallery-private-link"[^>]*href="\/image-playground"[^>]*>Switch to My Private Gallery</,
+  );
+  assert.match(
+    markup,
+    /id="image-playground-community-link"[^>]*href="\/community-gallery"[^>]*hidden>Switch to Community Gallery</,
+  );
 
   const client = fs.readFileSync(path.join(repoRoot, 'src/client/app.ts'), 'utf8');
   assert.match(client, /'Community Gallery, new images'/);
@@ -1388,6 +1396,9 @@ test('UI shell places the gallery icon after the camera and keeps the hint and m
   assert.match(client, /makeImageVoteRow\(card\.votes/);
   assert.match(client, /Thumbs up/);
   assert.match(client, /Thumbs down/);
+  assert.match(client, /handleGallerySwitchLink\(communityGalleryPrivateLink/);
+  assert.match(client, /handleGallerySwitchLink\(imagePlaygroundCommunityLink/);
+  assert.match(client, /imagePlaygroundCommunityLink\.hidden = !available/);
   // Every sort advertised by the shell, including Popular, must reach the server.
   assert.match(client, /COMMUNITY_GALLERY_SORTS/);
   assert.match(client, /communityGallerySortFrom\(button\.dataset\.gallerySort\)/);
@@ -1400,6 +1411,7 @@ test('UI shell places the gallery icon after the camera and keeps the hint and m
   assert.equal(client.includes('innerHTML'), false);
   const css = fs.readFileSync(path.join(repoRoot, 'public/styles.css'), 'utf8');
   assert.match(css, /\.prompt-copy-button/);
+  assert.match(css, /\.gallery-switch-link/);
   assert.match(css, /\.image-playground-prune-copy/);
   assert.match(css, /\.image-vote-row/);
   assert.match(css, /\.image-vote-button/);

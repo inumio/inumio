@@ -535,6 +535,8 @@ const imagePlaygroundPruneConfirm = $<HTMLButtonElement>('#image-playground-prun
 const communityGalleryButton = $<HTMLButtonElement>('#community-gallery-button');
 const communityGalleryPane = $<HTMLElement>('#community-gallery-pane');
 const communityGalleryCount = $<HTMLParagraphElement>('#community-gallery-count');
+const communityGalleryPrivateLink = $<HTMLAnchorElement>('#community-gallery-private-link');
+const imagePlaygroundCommunityLink = $<HTMLAnchorElement>('#image-playground-community-link');
 const communityGalleryGrid = $<HTMLDivElement>('#community-gallery-grid');
 const communityGalleryState = $<HTMLDivElement>('#community-gallery-state');
 const communityGalleryStateText = $<HTMLParagraphElement>('#community-gallery-state-text');
@@ -2995,6 +2997,12 @@ async function openImagePlaygroundFull(): Promise<void> {
   refreshPromptDisclosures();
 }
 
+/** The Community Gallery links to the same private gallery the playground renders. */
+async function openPrivateGalleryFromCommunity(): Promise<void> {
+  await openImagePlayground(true);
+  await openImagePlaygroundFull();
+}
+
 function shuffleImagePlaygroundHome(): void {
   void loadImagePlaygroundHome();
 }
@@ -3034,6 +3042,7 @@ function updateCommunityGalleryHint(): void {
   communityGalleryButton.title = hasNew
     ? 'Community Gallery — new images'
     : 'Community Gallery';
+  imagePlaygroundCommunityLink.hidden = !available;
 }
 
 /** Private gallery cards show the current share state, so a status change re-renders them. */
@@ -14335,6 +14344,28 @@ window.addEventListener('focus', () => {
 });
 sessionsButton.addEventListener('click', () => void openSessions());
 newDmButton.addEventListener('click', () => void openDmModal());
+/** Leave modified clicks to the browser so the gallery links still open in a new tab. */
+function handleGallerySwitchLink(link: HTMLAnchorElement, navigate: () => void): void {
+  link.addEventListener('click', (event) => {
+    if (
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    event.preventDefault();
+    navigate();
+  });
+}
+handleGallerySwitchLink(communityGalleryPrivateLink, () => {
+  void openPrivateGalleryFromCommunity();
+});
+handleGallerySwitchLink(imagePlaygroundCommunityLink, () => {
+  void openCommunityGallery(true);
+});
 imagePlaygroundButton.addEventListener('click', () => {
   if (state.imagePlaygroundOpen) {
     setImagePlaygroundView(false);
@@ -14350,10 +14381,7 @@ communityGalleryButton.addEventListener('click', () =>
 );
 communityGalleryRetry.addEventListener('click', () => void retryCommunityGallery());
 communityGalleryOwn.addEventListener('click', () => {
-  void (async () => {
-    await openImagePlayground(true);
-    await openImagePlaygroundFull();
-  })();
+  void openPrivateGalleryFromCommunity();
 });
 for (const button of communityGallerySortButtons) {
   button.addEventListener('click', () => {

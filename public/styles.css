@@ -10779,6 +10779,27 @@ body.update-wizard-open {
   line-height: 1.05rem;
 }
 
+.gallery-switch-link {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 6px;
+  color: var(--accent);
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.05rem;
+  text-decoration: none;
+}
+
+.gallery-switch-link:hover {
+  text-decoration: underline;
+}
+
+.gallery-switch-link:focus-visible {
+  border-radius: 2px;
+  outline: 2px solid var(--accent-soft);
+  outline-offset: 2px;
+}
+
 .image-playground-gallery-actions {
   display: flex;
   flex-wrap: wrap;
