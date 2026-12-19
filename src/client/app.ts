@@ -788,6 +788,7 @@ const rollbackReload = $<HTMLButtonElement>('#rollback-reload');
 const imageViewer = $<HTMLDivElement>('#image-viewer');
 const imageViewerTitle = $<HTMLHeadingElement>('#image-viewer-title');
 const imageViewerOriginal = $<HTMLAnchorElement>('#image-viewer-original');
+const imageViewerDownload = $<HTMLAnchorElement>('#image-viewer-download');
 const imageViewerClose = $<HTMLButtonElement>('#image-viewer-close');
 const imageViewerStage = $<HTMLDivElement>('#image-viewer-stage');
 const imageViewerImage = $<HTMLImageElement>('#image-viewer-image');
@@ -3153,7 +3154,11 @@ function makeCommunityGalleryCard(card: CommunityGalleryCard): HTMLElement {
   open.addEventListener('click', () => {
     if (img.hidden) return;
     openImageViewer(
-      { url: card.imageUrl, filename: `Community Gallery image by ${card.contributor.displayName}` },
+      {
+        url: card.imageUrl,
+        filename: `Community Gallery image by ${card.contributor.displayName}`,
+        downloadUrl: card.downloadUrl,
+      },
       open,
     );
   });
@@ -4236,6 +4241,11 @@ function formatBytes(size: number): string {
 
 function makeAttachmentElement(attachment: MessageAttachment): HTMLElement {
   const wrapper = h('div', 'message-attachment-wrap');
+  const media = state.media;
+  const embeddable = attachment.size <= media.maxEmbedBytes;
+  const embeddedImage = isPreviewableImage(attachment.mime) && media.allowImages && embeddable;
+  const embeddedVideo = isPreviewableVideo(attachment.mime) && media.allowVideo && embeddable;
+  const headerRow = h('div', 'attachment-head-row');
   const header = document.createElement('a');
   header.className = 'attachment-head';
   header.href = attachment.url;
@@ -4247,11 +4257,26 @@ function makeAttachmentElement(attachment: MessageAttachment): HTMLElement {
     h('span', 'attachment-size', formatBytes(attachment.size)),
     h('span', 'attachment-open', '↗'),
   );
-  wrapper.append(header);
+  headerRow.append(header);
+  if (embeddedImage || embeddedVideo) {
+    const download = document.createElement('a');
+    download.className = 'attachment-download';
+    download.href = `${attachment.url}?download=1`;
+    download.download = attachment.filename;
+    download.title = `Download ${attachment.filename}`;
+    download.setAttribute('aria-label', `Download ${attachment.filename}`);
+    download.append(
+      aiCapabilityIcon([
+        'M12 3v12',
+        'm7 10 5 5 5-5',
+        'M5 21h14',
+      ]),
+    );
+    headerRow.append(download);
+  }
+  wrapper.append(headerRow);
 
-  const media = state.media;
-  const embeddable = attachment.size <= media.maxEmbedBytes;
-  if (isPreviewableImage(attachment.mime) && media.allowImages && embeddable) {
+  if (embeddedImage) {
     const trigger = document.createElement('button');
     trigger.type = 'button';
     trigger.className = 'message-attachment image';
@@ -4266,7 +4291,7 @@ function makeAttachmentElement(attachment: MessageAttachment): HTMLElement {
     trigger.append(image);
     trigger.addEventListener('click', () => openImageViewer(attachment, trigger));
     wrapper.append(trigger);
-  } else if (isPreviewableVideo(attachment.mime) && media.allowVideo && embeddable) {
+  } else if (embeddedVideo) {
     const video = document.createElement('video');
     video.className = 'message-attachment video';
     video.src = attachment.url;
@@ -8526,7 +8551,7 @@ function imageViewerHandleError(token: number): void {
 }
 
 function openImageViewer(
-  attachment: Pick<MessageAttachment, 'url' | 'filename'>,
+  attachment: Pick<MessageAttachment, 'url' | 'filename'> & { downloadUrl?: string },
   opener: HTMLElement,
 ): void {
   if (!imageViewer.hidden) closeImageViewer({ restoreFocus: false });
@@ -8545,6 +8570,10 @@ function openImageViewer(
   imageViewerTitle.textContent = attachment.filename;
   imageViewerOriginal.href = attachment.url;
   imageViewerOriginal.title = `Open ${attachment.filename} in a new tab`;
+  imageViewerDownload.href = attachment.downloadUrl ?? `${attachment.url}?download=1`;
+  imageViewerDownload.download = attachment.filename;
+  imageViewerDownload.title = `Download ${attachment.filename}`;
+  imageViewerDownload.setAttribute('aria-label', `Download ${attachment.filename}`);
   imageViewerImage.alt = attachment.filename;
   imageViewerImage.hidden = true;
   imageViewerImage.onload = null;
@@ -8588,6 +8617,10 @@ function closeImageViewer(options: { restoreFocus?: boolean } = {}): void {
   imageViewerLevel.textContent = '—';
   imageViewerOriginal.removeAttribute('href');
   imageViewerOriginal.removeAttribute('title');
+  imageViewerDownload.removeAttribute('href');
+  imageViewerDownload.removeAttribute('download');
+  imageViewerDownload.removeAttribute('title');
+  imageViewerDownload.setAttribute('aria-label', 'Download image');
   imageViewerTitle.textContent = '';
   imageViewerImage.alt = '';
   imageViewer.hidden = true;

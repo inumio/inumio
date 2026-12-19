@@ -5602,7 +5602,8 @@ export async function createApp(
             json(res, 404, { error: 'file not found' });
             return;
           }
-          const inline = /^image\/(png|jpe?g|gif|webp)$/i.test(upload.mime);
+          const download = url.searchParams.get('download') === '1';
+          const inline = !download && /^image\/(png|jpe?g|gif|webp)$/i.test(upload.mime);
           const disposition = inline ? 'inline' : 'attachment';
           res.writeHead(200, {
             ...SECURITY_HEADERS,

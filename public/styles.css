@@ -6799,10 +6799,18 @@ button {
   margin-top: 6px;
 }
 
+.attachment-head-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
 .attachment-head {
   display: inline-flex;
   align-items: baseline;
   gap: 8px;
+  min-width: 0;
   max-width: 100%;
   color: var(--text-strong);
   font-size: 0.75rem;
@@ -6832,6 +6840,38 @@ button {
   flex: none;
   color: var(--text-info);
   font-size: 0.8125rem;
+}
+
+.attachment-download {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  color: var(--text-info);
+  text-decoration: none;
+}
+
+.attachment-download:hover {
+  background: var(--surface);
+  color: var(--accent);
+}
+
+.attachment-download:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.attachment-download svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
 }
 
 .message-attachment.image {
