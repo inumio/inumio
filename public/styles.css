@@ -7284,7 +7284,7 @@ img.emoji {
   left: 24px;
   z-index: 30;
   display: flex;
-  width: 365px;
+  width: 550px;
   height: 360px;
   max-width: calc(100% - 48px);
   flex-direction: column;
