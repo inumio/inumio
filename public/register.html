@@ -18,10 +18,10 @@
   <body class="setup-body register-body">
     <div class="setup-shell">
       <aside class="setup-rail">
-        <div class="setup-brand">
+        <a class="setup-brand" href="/login" aria-label="Inumio, back to sign in">
           <img class="setup-brand-mark" src="/brand/inumio-mark-512.png" alt="" width="34" height="34">
           <span class="setup-brand-name">Inumio</span>
-        </div>
+        </a>
 
         <div class="setup-rail-copy">
           <p class="setup-rail-kicker">Create an account</p>
@@ -146,6 +146,7 @@
             </section>
 
             <div class="setup-actions" id="register-actions">
+              <a class="setup-button setup-button-quiet register-cancel" id="register-cancel" href="/login">Cancel</a>
               <button class="setup-button setup-button-quiet" id="register-back" type="button" hidden>Back</button>
               <button class="setup-button setup-button-primary" id="register-next" type="submit">
                 <span id="register-next-label">Continue</span>

@@ -7831,6 +7831,15 @@ img.emoji {
   gap: 11px;
 }
 
+a.setup-brand {
+  color: inherit;
+  text-decoration: none;
+}
+
+a.setup-brand:hover .setup-brand-name {
+  text-decoration: underline;
+}
+
 .setup-brand-mark {
   display: block;
   flex: none;

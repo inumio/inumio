@@ -3,6 +3,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createApp, type App } from './app.js';
 import { loadConfig } from './config.js';
+import { listenHttpServer } from './listen.js';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -54,14 +55,7 @@ async function main(): Promise<void> {
     : undefined;
 
   app = await createApp(config, onRestart ? { onRestart } : {});
-  await new Promise<void>((resolve, reject) => {
-    const onError = (error: Error): void => reject(error);
-    app!.server.once('error', onError);
-    app!.server.listen(config.port, config.host, () => {
-      app!.server.off('error', onError);
-      resolve();
-    });
-  });
+  await listenHttpServer(app.server, config.host, config.port);
   const port = app.port();
   console.log(`Inumio ${config.version} listening on http://${config.host}:${port}`);
   console.log(`database: ${config.dbPath}`);

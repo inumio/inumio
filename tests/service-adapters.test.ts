@@ -7,7 +7,10 @@ import test from 'node:test';
 import type { InstalledRelease } from '../src/updater/transaction.js';
 import type { ReleaseManifest } from '../src/updater/release.js';
 import { SpawnMigrationCommands } from '../src/updater/migration-adapter.js';
-import { SystemdServiceControl } from '../src/updater/service-control.js';
+import {
+  SystemdServiceControl,
+  type SystemctlResult,
+} from '../src/updater/service-control.js';
 
 interface AppServer {
   url: string;
@@ -47,6 +50,128 @@ async function startFakeApp(
   };
 }
 
+function listenOnPort(server: http.Server, port: number, reusePort: boolean): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const onError = (error: Error): void => reject(error);
+    server.once('error', onError);
+    server.listen({ host: '127.0.0.1', port, reusePort }, () => {
+      server.off('error', onError);
+      resolve();
+    });
+  });
+}
+
+/**
+ * Two real listeners on one port, standing in for the application and maintenance front.
+ * When both support SO_REUSEPORT a start command adds a listener without dropping the
+ * existing one, which is exactly the handoff invariant the adapter has to verify.
+ */
+class HandoverFixture {
+  readonly commands: string[][] = [];
+  port = 0;
+  private appServer: http.Server | undefined;
+  private maintenanceServer: http.Server | undefined;
+
+  constructor(
+    private readonly gatePath: string,
+    private readonly options: { reusePort: boolean; requireListener: boolean },
+  ) {}
+
+  get appUp(): boolean {
+    return this.appServer !== undefined;
+  }
+
+  get maintenanceUp(): boolean {
+    return this.maintenanceServer !== undefined;
+  }
+
+  async init(): Promise<void> {
+    await this.listenApp(0);
+    if (this.port === 0) throw new Error('the fixture could not bind an initial port');
+  }
+
+  async close(): Promise<void> {
+    await this.closeServer('app');
+    await this.closeServer('maintenance');
+  }
+
+  async run(args: string[]): Promise<SystemctlResult> {
+    this.commands.push(args);
+    const [verb, unit] = args;
+    if (verb === 'start' && unit === 'inumio.service') await this.listenApp(this.port);
+    else if (verb === 'stop' && unit === 'inumio.service') await this.closeServer('app');
+    else if (verb === 'start' && unit === 'inumio-maintenance.service') await this.listenMaintenance();
+    else if (verb === 'stop' && unit === 'inumio-maintenance.service') {
+      await this.closeServer('maintenance');
+    }
+    if (this.options.requireListener && !this.appUp && !this.maintenanceUp) {
+      throw new Error(`the public port was unbound after systemctl ${args.join(' ')}`);
+    }
+    return { status: 0, stdout: '', stderr: '' };
+  }
+
+  private async listenApp(port: number): Promise<void> {
+    if (this.appServer) return;
+    const server = http.createServer((req, res) => {
+      if (req.url === '/api/health') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, version: '0.3.0' }));
+        return;
+      }
+      if (req.url === '/api/rooms') {
+        const gated = fs.existsSync(this.gatePath);
+        res.writeHead(gated ? 503 : 401, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(gated ? { code: 'updating' } : { error: 'authentication required' }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    try {
+      await listenOnPort(server, port, this.options.reusePort);
+    } catch {
+      // A Type=simple unit can be reported as started before it exits on EADDRINUSE.
+      return;
+    }
+    this.appServer = server;
+    if (port === 0) {
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('the fixture has no port');
+      this.port = address.port;
+    }
+  }
+
+  private async listenMaintenance(): Promise<void> {
+    if (this.maintenanceServer) return;
+    const server = http.createServer((_req, res) => {
+      res.writeHead(503, {
+        'content-type': 'application/json',
+        'retry-after': '5',
+        refresh: '5',
+      });
+      res.end(JSON.stringify({ error: 'Inumio is updating. Try again shortly.', code: 'updating' }));
+    });
+    try {
+      await listenOnPort(server, this.port, this.options.reusePort);
+    } catch {
+      // Simulate the unit starting and then exiting because the port is still held.
+      return;
+    }
+    this.maintenanceServer = server;
+  }
+
+  private async closeServer(which: 'app' | 'maintenance'): Promise<void> {
+    const server = which === 'app' ? this.appServer : this.maintenanceServer;
+    if (!server) return;
+    if (which === 'app') this.appServer = undefined;
+    else this.maintenanceServer = undefined;
+    await new Promise<void>((resolve) => {
+      server.closeAllConnections();
+      server.close(() => resolve());
+    });
+  }
+}
+
 test('the systemd adapter proves both health and gate acknowledgment before holding traffic', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inumio-service-'));
   const gatePath = path.join(dir, 'run', 'gate');
@@ -77,35 +202,105 @@ test('the systemd adapter proves both health and gate acknowledgment before hold
   assert.deepEqual(commands, [['stop', 'inumio.service'], ['start', 'inumio.service']]);
 });
 
-test('the adapter hands the public port to the maintenance front around an application stop', async (t) => {
+test('the adapter overlaps the maintenance front and application so the public port stays bound', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inumio-service-maintenance-'));
   const gatePath = path.join(dir, 'gate');
-  const app = await startFakeApp(gatePath, { value: true });
+  const fixture = new HandoverFixture(gatePath, { reusePort: true, requireListener: true });
   t.after(async () => {
-    await app.close();
+    await fixture.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  const commands: string[][] = [];
+  await fixture.init();
   const control = new SystemdServiceControl({
     unit: 'inumio.service',
     maintenanceUnit: 'inumio-maintenance.service',
     gatePath,
-    healthBaseUrl: app.url,
+    healthBaseUrl: `http://127.0.0.1:${fixture.port}`,
     gateTimeoutMs: 300,
+    handoverTimeoutMs: 300,
     pollMs: 10,
-    runSystemctl: async (args) => {
-      commands.push(args);
-      return { status: 0, stdout: '', stderr: '' };
-    },
+    runSystemctl: async (args) => await fixture.run(args),
   });
   await control.stop();
+  assert.equal(fixture.appUp, false);
+  assert.equal(fixture.maintenanceUp, true);
+  // Rollback calls stop again after the application has already been released.
+  await control.stop();
+  assert.equal(fixture.maintenanceUp, true);
   await control.start();
-  assert.deepEqual(commands, [
+  assert.equal(fixture.appUp, true);
+  assert.equal(fixture.maintenanceUp, false);
+  assert.deepEqual(fixture.commands, [
+    ['start', 'inumio-maintenance.service'],
+    ['stop', 'inumio.service'],
+    ['stop', 'inumio.service'],
+    ['start', 'inumio.service'],
+    ['stop', 'inumio-maintenance.service'],
+  ]);
+});
+
+test('the adapter falls back to an exclusive handoff when a front cannot share the port', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inumio-service-legacy-'));
+  const gatePath = path.join(dir, 'gate');
+  const fixture = new HandoverFixture(gatePath, { reusePort: false, requireListener: false });
+  t.after(async () => {
+    await fixture.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  await fixture.init();
+  const control = new SystemdServiceControl({
+    unit: 'inumio.service',
+    maintenanceUnit: 'inumio-maintenance.service',
+    gatePath,
+    healthBaseUrl: `http://127.0.0.1:${fixture.port}`,
+    gateTimeoutMs: 300,
+    handoverTimeoutMs: 60,
+    pollMs: 10,
+    runSystemctl: async (args) => await fixture.run(args),
+  });
+  await control.stop();
+  assert.equal(fixture.appUp, false);
+  assert.equal(fixture.maintenanceUp, true);
+  await control.start();
+  assert.equal(fixture.appUp, true);
+  assert.equal(fixture.maintenanceUp, false);
+  assert.deepEqual(fixture.commands, [
+    ['start', 'inumio-maintenance.service'],
+    ['stop', 'inumio-maintenance.service'],
+    ['reset-failed', 'inumio-maintenance.service'],
     ['stop', 'inumio.service'],
     ['start', 'inumio-maintenance.service'],
+    ['start', 'inumio.service'],
+    ['stop', 'inumio.service'],
+    ['reset-failed', 'inumio.service'],
     ['stop', 'inumio-maintenance.service'],
     ['start', 'inumio.service'],
   ]);
+});
+
+test('the adapter does not restart an application that is already serving', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inumio-service-running-'));
+  const gatePath = path.join(dir, 'gate');
+  const fixture = new HandoverFixture(gatePath, { reusePort: true, requireListener: true });
+  t.after(async () => {
+    await fixture.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  await fixture.init();
+  const control = new SystemdServiceControl({
+    unit: 'inumio.service',
+    maintenanceUnit: 'inumio-maintenance.service',
+    gatePath,
+    healthBaseUrl: `http://127.0.0.1:${fixture.port}`,
+    gateTimeoutMs: 300,
+    handoverTimeoutMs: 300,
+    pollMs: 10,
+    runSystemctl: async (args) => await fixture.run(args),
+  });
+  await control.start();
+  assert.equal(fixture.appUp, true);
+  assert.equal(fixture.maintenanceUp, false);
+  assert.deepEqual(fixture.commands, [['stop', 'inumio-maintenance.service']]);
 });
 
 test('the adapter requires the maintenance front files in managed releases', async (t) => {

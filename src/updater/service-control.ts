@@ -23,6 +23,8 @@ export interface SystemdServiceOptions {
   fetchImpl?: typeof fetch;
   gateTimeoutMs?: number;
   healthTimeoutMs?: number;
+  /** How long a handoff waits for the next listener to bind the public port. */
+  handoverTimeoutMs?: number;
   pollMs?: number;
 }
 
@@ -41,6 +43,36 @@ function fsyncDirectory(directory: string): void {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Count the TCP listeners bound to one port. The updater needs to prove the next
+ * front owns the port before it releases the previous one; both bind with
+ * SO_REUSEPORT, so an additional LISTEN socket means both are holding the address.
+ */
+function listeningSocketCount(port: number): number | undefined {
+  let readable = false;
+  let count = 0;
+  for (const source of ['/proc/net/tcp', '/proc/net/tcp6']) {
+    let text: string;
+    try {
+      text = fs.readFileSync(source, 'utf8');
+      readable = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      return undefined;
+    }
+    for (const line of text.split('\n')) {
+      const fields = line.trim().split(/\s+/);
+      if (fields.length < 4 || fields[3] !== '0A') continue;
+      const local = fields[1];
+      if (!local) continue;
+      const separator = local.lastIndexOf(':');
+      if (separator < 0) continue;
+      if (Number.parseInt(local.slice(separator + 1), 16) === port) count += 1;
+    }
+  }
+  return readable ? count : undefined;
 }
 
 function defaultSystemctl(systemctlPath: string): SystemctlRunner {
@@ -72,17 +104,22 @@ function defaultSystemctl(systemctlPath: string): SystemctlRunner {
  * stable current link. User traffic is held through the application's root-controlled
  * gate marker and the adapter proves the application acknowledged the gate before the
  * transaction may stop it. Health and the gate probe go directly to the loopback origin,
- * never through the public reverse proxy.
+ * never through the public reverse proxy. When a maintenance front is configured, the
+ * adapter lets it share the public port with the application and observes that a second
+ * listener exists before releasing the first, so the stop/start handoffs do not leave
+ * the address unbound.
  */
 export class SystemdServiceControl implements UpdateServiceControl {
   private readonly unit: string;
   private readonly maintenanceUnit: string | undefined;
   private readonly gatePath: string;
   private readonly healthBaseUrl: string;
+  private readonly port: number;
   private readonly run: SystemctlRunner;
   private readonly fetchImpl: typeof fetch;
   private readonly gateTimeoutMs: number;
   private readonly healthTimeoutMs: number;
+  private readonly handoverTimeoutMs: number;
   private readonly pollMs: number;
 
   constructor(options: SystemdServiceOptions) {
@@ -98,10 +135,15 @@ export class SystemdServiceControl implements UpdateServiceControl {
       throw new Error('the local health origin must use HTTP or HTTPS');
     }
     this.healthBaseUrl = parsed.origin;
+    this.port = parsed.port ? Number(parsed.port) : parsed.protocol === 'https:' ? 443 : 80;
+    if (!Number.isInteger(this.port) || this.port < 1 || this.port > 65535) {
+      throw new Error('the local health origin must include a valid port');
+    }
     this.run = options.runSystemctl ?? defaultSystemctl(options.systemctlPath ?? 'systemctl');
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.gateTimeoutMs = options.gateTimeoutMs ?? 5_000;
     this.healthTimeoutMs = options.healthTimeoutMs ?? 60_000;
+    this.handoverTimeoutMs = options.handoverTimeoutMs ?? 10_000;
     this.pollMs = options.pollMs ?? 100;
   }
 
@@ -119,7 +161,11 @@ export class SystemdServiceControl implements UpdateServiceControl {
         method: 'GET',
         redirect: 'error',
         signal: AbortSignal.timeout(2_000),
-        headers: { accept: 'application/json', 'cache-control': 'no-store' },
+        headers: {
+          accept: 'application/json',
+          'cache-control': 'no-store',
+          connection: 'close',
+        },
       });
     } catch {
       return undefined;
@@ -132,6 +178,16 @@ export class SystemdServiceControl implements UpdateServiceControl {
     try {
       const payload = (await response.json()) as { ok?: unknown };
       return payload.ok === true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async maintenanceServing(): Promise<boolean> {
+    const response = await this.request('/api/health');
+    if (!response || response.status !== 503) return false;
+    try {
+      return ((await response.json()) as { code?: unknown }).code === 'updating';
     } catch {
       return false;
     }
@@ -155,6 +211,30 @@ export class SystemdServiceControl implements UpdateServiceControl {
     const deadline = Date.now() + timeoutMs;
     for (;;) {
       if (await predicate()) return;
+      if (Date.now() >= deadline) throw new Error(label);
+      await sleep(this.pollMs);
+    }
+  }
+
+  private listenerCount(): number | undefined {
+    return listeningSocketCount(this.port);
+  }
+
+  private async waitForMoreListeners(baseline: number): Promise<boolean> {
+    const deadline = Date.now() + this.handoverTimeoutMs;
+    for (;;) {
+      const count = this.listenerCount();
+      if (count !== undefined && count > baseline) return true;
+      if (Date.now() >= deadline) return false;
+      await sleep(this.pollMs);
+    }
+  }
+
+  private async waitForAnyListener(label: string): Promise<void> {
+    const deadline = Date.now() + this.handoverTimeoutMs;
+    for (;;) {
+      const count = this.listenerCount();
+      if (count !== undefined && count > 0) return;
       if (Date.now() >= deadline) throw new Error(label);
       await sleep(this.pollMs);
     }
@@ -222,20 +302,93 @@ export class SystemdServiceControl implements UpdateServiceControl {
   }
 
   async stop(): Promise<void> {
-    await this.command(['stop', this.unit]);
-    if (this.maintenanceUnit) {
-      // The application has released the public port; a small unprivileged front now
-      // owns that address with the maintenance page until the next start.
-      await this.command(['start', this.maintenanceUnit]);
+    if (!this.maintenanceUnit) {
+      await this.command(['stop', this.unit]);
+      return;
     }
+    const maintenance = this.maintenanceUnit;
+    const before = this.listenerCount();
+    if (before === undefined || before === 0) {
+      // The address is already free or its owner cannot be observed. There is nothing
+      // to overlap with, so use the exclusive handoff.
+      await this.command(['stop', this.unit]);
+      await this.command(['start', maintenance]);
+      if (before !== undefined) {
+        await this.waitForAnyListener('the maintenance front did not take the public port');
+      }
+      return;
+    }
+    if (await this.maintenanceServing()) {
+      // A previous stop already put the maintenance front on the address (rollback
+      // calls stop again). Only release the application; the front stays in place.
+      await this.command(['stop', this.unit]);
+      await this.waitForAnyListener('the maintenance front lost the public port');
+      return;
+    }
+    // Keep the application bound while the maintenance front joins the address through
+    // SO_REUSEPORT. Only release the application once the second listener is present.
+    await this.command(['start', maintenance]);
+    if (await this.waitForMoreListeners(before)) {
+      await this.command(['stop', this.unit]);
+      await this.waitForAnyListener('the maintenance front lost the public port');
+      return;
+    }
+    // An older application or maintenance front may not support a shared bind. Repeated
+    // EADDRINUSE exits can exhaust the unit's start limit, so clear it before retrying
+    // the exclusive handoff instead of leaving the update stuck.
+    await this.command(['stop', maintenance]);
+    await this.command(['reset-failed', maintenance]);
+    await this.command(['stop', this.unit]);
+    await this.command(['start', maintenance]);
+    await this.waitForAnyListener('the maintenance front did not take the public port');
   }
 
   async start(): Promise<void> {
-    if (this.maintenanceUnit) {
-      // Release the public port before the application tries to bind it.
-      await this.command(['stop', this.maintenanceUnit]);
+    if (!this.maintenanceUnit) {
+      await this.command(['start', this.unit]);
+      return;
     }
+    const maintenance = this.maintenanceUnit;
+    if (await this.healthReady()) {
+      // The application is already serving. This happens when a stop failed before the
+      // application was released, and during operator recovery.
+      await this.command(['stop', maintenance]);
+      return;
+    }
+    const before = this.listenerCount();
+    if (before === undefined) {
+      // The platform does not expose the listener state; keep the exclusive handoff.
+      await this.command(['stop', maintenance]);
+      await this.command(['start', this.unit]);
+      return;
+    }
+    if (before === 0) {
+      await this.command(['start', this.unit]);
+      await this.waitForAnyListener('the application did not take the public port');
+      return;
+    }
+    // Start the application next to the maintenance front and release the front only
+    // after the application owns a listener of its own.
     await this.command(['start', this.unit]);
+    if (await this.waitForMoreListeners(before)) {
+      await this.command(['stop', maintenance]);
+      await this.waitForAnyListener('the application lost the public port');
+      return;
+    }
+    if (await this.healthReady()) {
+      // Starting was a no-op because the application was already healthy; the extra
+      // listener we were waiting for does not exist.
+      await this.command(['stop', maintenance]);
+      return;
+    }
+    // The application could not share the address, typically because an older
+    // maintenance front still holds it exclusively. Repeated EADDRINUSE exits can
+    // exhaust the unit's start limit, so clear it before the exclusive handoff.
+    await this.command(['stop', this.unit]);
+    await this.command(['reset-failed', this.unit]);
+    await this.command(['stop', maintenance]);
+    await this.command(['start', this.unit]);
+    await this.waitForAnyListener('the application did not take the public port');
   }
 
   async validateRelease(release: InstalledRelease): Promise<void> {

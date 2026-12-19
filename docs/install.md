@@ -316,10 +316,14 @@ interval). When a newer release appears, Inumio notifies administrators in the a
 checking never downloads or installs anything. The update and restore jobs are visible
 from the same panel.
 
-During an update the same address serves the maintenance page while the app is stopped;
-the page reloads until the new release is healthy. If the controller or app must be
-repaired while the maintenance front is holding the port, the recovery command stops that
-front before starting the application.
+During an update the maintenance front starts alongside the application and shares the
+public address through `SO_REUSEPORT`. The updater releases the application only after the
+front owns a listener and releases the front only after the new release owns one, so the
+address stays bound across the handoff; the page reloads until the new release is healthy.
+An installation updating from a release that cannot share the port still performs a brief
+exclusive handoff for that step. If the controller or app must be repaired while the
+maintenance front is holding the port, the recovery command stops that front before
+starting the application.
 
 Abandoned prepared trees are removed by the controller after seven days, and abandoned
 upload/download temporaries by the application after 24 hours. The controller's

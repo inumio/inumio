@@ -2,10 +2,12 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { reusePort } from '../server/listen.js';
 
 /**
- * A tiny unprivileged front that owns the public address only while the application is
- * stopped for an update. It serves the self-contained maintenance page and refuses API
+ * A tiny unprivileged front that serves the public address while the application is
+ * stopped for an update. It shares the port with the application through SO_REUSEPORT
+ * during each handoff, serves the self-contained maintenance page and refuses API
  * traffic; the page reloads itself with the Retry-After/Refresh timing until the real
  * application owns the address again. It has no release, state or data access.
  */
@@ -120,7 +122,7 @@ server.on('error', (error) => {
   console.error(`maintenance: ${error instanceof Error ? error.message : String(error)}`);
   process.exitCode = 1;
 });
-server.listen(port, host, () => {
+server.listen({ port, host, reusePort }, () => {
   console.log(`Inumio maintenance front listening on http://${host}:${port}`);
 });
 const shutdown = (): void => {

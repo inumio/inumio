@@ -115,6 +115,8 @@ test('registration is off by default, admin-only to switch on, and absent from u
   const html = await page.text();
   assert.match(html, /id="register-form"/);
   assert.match(html, /We check only that this looks like a single email address/);
+  assert.match(html, /<a class="setup-brand" href="\/login"/);
+  assert.match(html, /id="register-cancel" href="\/login">Cancel<\/a>/);
   assert.equal((await request(context, '/api/registration/status')).status, 200);
 
   const users = await request(context, '/api/users', { cookie: member.cookie });
