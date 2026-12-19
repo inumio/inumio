@@ -1473,6 +1473,20 @@ function presenceLabel(status: PresenceStatus): string {
   return PRESENCE_LABELS[status];
 }
 
+/**
+ * A presence dot for an avatar tile, drawn in the user's current status immediately so
+ * it never sits on the default grey until the next presence event arrives.
+ */
+function makePresenceDot(userId: string, status?: PresenceStatus): HTMLElement {
+  const userState = state.userStates.get(userId);
+  const presence = status ?? userState?.status ?? 'offline';
+  const dot = h('span', 'presence-dot presence-dot-avatar');
+  dot.dataset.presenceUser = userId;
+  dot.dataset.presence = presence;
+  dot.title = presenceLabel(presence);
+  return dot;
+}
+
 function ownUserState(): UserState | undefined {
   return state.user ? state.userStates.get(state.user.id) : undefined;
 }
@@ -4467,6 +4481,7 @@ interface OpenMiniProfile {
   card: HTMLElement;
   trigger: HTMLElement;
   user: PublicUser;
+  dot: HTMLElement;
   statusLabel: HTMLElement;
   statusText: HTMLElement;
 }
@@ -4479,6 +4494,8 @@ function refreshMiniProfilePresence(): void {
   if (!open) return;
   const userState = state.userStates.get(open.user.id);
   const status = userState?.status ?? 'offline';
+  open.dot.dataset.presence = status;
+  open.dot.title = presenceLabel(status);
   open.statusLabel.textContent = presenceLabel(status);
   open.statusLabel.dataset.presence = status;
   const statusText = userState?.statusText?.trim() ?? '';
@@ -4537,8 +4554,8 @@ function openMiniProfile(trigger: HTMLElement, user: PublicUser): void {
   const header = h('div', 'mini-profile-header');
   const avatar = h('div', 'mini-profile-avatar');
   renderUserAvatar(avatar, user);
-  const dot = h('span', 'presence-dot presence-dot-avatar mini-profile-presence');
-  dot.dataset.presenceUser = user.id;
+  const dot = makePresenceDot(user.id);
+  dot.classList.add('mini-profile-presence');
   avatar.append(dot);
   const identity = h('div', 'mini-profile-identity');
   const nameRow = h('div', 'mini-profile-name-row');
@@ -4569,7 +4586,7 @@ function openMiniProfile(trigger: HTMLElement, user: PublicUser): void {
 
   card.style.visibility = 'hidden';
   document.body.append(card);
-  openMiniProfileState = { card, trigger, user, statusLabel, statusText };
+  openMiniProfileState = { card, trigger, user, dot, statusLabel, statusText };
   refreshMiniProfilePresence();
   positionMiniProfile(card, trigger);
   card.style.visibility = '';
@@ -4633,6 +4650,7 @@ function makeMessageElement(message: Message): HTMLDivElement {
   } else {
     renderUserAvatar(avatar, message.author, displayName);
   }
+  avatar.append(makePresenceDot(message.author.id));
   avatar.setAttribute('aria-hidden', 'true');
 
   const title = h('div', 'message-title');
