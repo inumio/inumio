@@ -1470,6 +1470,29 @@
       </div>
     </div>
 
+    <div class="image-viewer" id="image-viewer" role="dialog" aria-modal="true" aria-labelledby="image-viewer-title" hidden>
+      <header class="image-viewer-bar">
+        <h2 class="image-viewer-title" id="image-viewer-title"></h2>
+        <div class="image-viewer-actions">
+          <a class="image-viewer-link" id="image-viewer-original" target="_blank" rel="noopener noreferrer">Open original</a>
+          <button class="image-viewer-close" id="image-viewer-close" type="button" aria-label="Close image viewer">×</button>
+        </div>
+      </header>
+      <div class="image-viewer-stage" id="image-viewer-stage">
+        <img class="image-viewer-image" id="image-viewer-image" alt="" draggable="false" hidden>
+        <p class="image-viewer-status" id="image-viewer-status" role="status">Loading image…</p>
+      </div>
+      <footer class="image-viewer-bar image-viewer-controls">
+        <div class="image-viewer-zoom" role="group" aria-label="Image zoom">
+          <button class="image-viewer-button" id="image-viewer-zoom-out" type="button" aria-label="Zoom out" disabled>−</button>
+          <output class="image-viewer-level" id="image-viewer-level" aria-label="Zoom level">100%</output>
+          <button class="image-viewer-button" id="image-viewer-zoom-in" type="button" aria-label="Zoom in" disabled>+</button>
+          <button class="image-viewer-button image-viewer-fit" id="image-viewer-fit" type="button" disabled>Fit</button>
+          <button class="image-viewer-button image-viewer-actual" id="image-viewer-actual" type="button" disabled>100%</button>
+        </div>
+      </footer>
+    </div>
+
     <div class="mobile-backdrop" id="mobile-backdrop" hidden></div>
     <div class="toast" id="toast" role="status" hidden></div>
     <script type="module" src="/assets/app.js"></script>
