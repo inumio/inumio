@@ -44,6 +44,20 @@ export interface ImagePlaygroundImage {
   community?: ImagePlaygroundCommunityState | null;
 }
 
+/** The server's confirmation plan when a save would meet the per-user cap. */
+export interface ImagePlaygroundSavePlan {
+  galleryMax: number;
+  galleryCount: number;
+  pruneCount: number;
+  oldest: ImagePlaygroundImage | null;
+}
+
+export interface ImagePlaygroundSaveResponse {
+  image: ImagePlaygroundImage;
+  alreadySaved: boolean;
+  prunedCount: number;
+}
+
 export interface ImagePlaygroundBootstrap {
   generationAvailable: boolean;
   unavailableReason: ImageGenerationUnavailableReason | null;

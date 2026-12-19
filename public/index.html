@@ -209,6 +209,10 @@
                       </button>
                       <div class="image-playground-result-copy">
                         <p class="image-playground-result-prompt" id="image-playground-result-prompt"></p>
+                        <div class="image-playground-result-prompt-tools">
+                          <button class="prompt-toggle" id="image-playground-prompt-toggle" type="button" aria-expanded="false" hidden>Show more</button>
+                          <button class="prompt-copy-button" id="image-playground-prompt-copy" type="button">Copy prompt</button>
+                        </div>
                         <p class="image-playground-result-meta" id="image-playground-result-meta"></p>
                         <button class="admin-submit secondary image-playground-save" id="image-playground-save" type="button">Save to gallery</button>
                       </div>
@@ -678,6 +682,8 @@
               <input class="admin-input" id="admin-image-url" type="url" placeholder="http://127.0.0.1:8188" autocomplete="off" spellcheck="false">
             </div>
 
+            <p class="admin-note image-admin-status" id="admin-image-status" role="status" aria-live="polite"></p>
+
             <div class="ai-field">
               <label for="admin-image-gallery-max">Gallery limit (images per user)</label>
               <p class="ai-help">Each person’s saved gallery is private. Zero disables new saves but still allows generation and viewing saved images. Lowering the limit keeps existing images.</p>
@@ -693,8 +699,6 @@
               </div>
               <dl class="image-admin-workflow-grid" id="admin-image-workflow"></dl>
             </section>
-
-            <p class="admin-note image-admin-status" id="admin-image-status" role="status" aria-live="polite"></p>
 
             <section class="image-admin-workflow community-admin-group" aria-labelledby="admin-community-heading">
               <div class="image-admin-workflow-head">
@@ -1731,6 +1735,27 @@
       </div>
     </div>
 
+    <div class="modal" id="image-playground-prune-modal" hidden>
+      <div class="modal-card image-playground-prune-card" role="alertdialog" aria-modal="true" aria-labelledby="image-playground-prune-title" aria-describedby="image-playground-prune-copy">
+        <header class="modal-header">
+          <h2 class="modal-title" id="image-playground-prune-title">Save and remove oldest image?</h2>
+          <button class="icon-button modal-close" type="button" data-close="image-playground-prune-modal" aria-label="Close">×</button>
+        </header>
+        <div class="modal-body">
+          <div class="image-playground-prune-preview" id="image-playground-prune-preview">
+            <img id="image-playground-prune-image" alt="" draggable="false" hidden>
+          </div>
+          <p class="image-playground-prune-copy" id="image-playground-prune-copy"></p>
+          <p class="image-playground-prune-warning" id="image-playground-prune-warning" hidden></p>
+          <p class="image-playground-prune-oldest" id="image-playground-prune-oldest"></p>
+          <p class="community-modal-error" id="image-playground-prune-error" role="alert" hidden></p>
+        </div>
+        <div class="modal-actions">
+          <button class="admin-submit secondary" id="image-playground-prune-cancel" type="button">Cancel</button>
+          <button class="admin-submit danger" id="image-playground-prune-confirm" type="button">Remove oldest and save</button>
+        </div>
+      </div>
+    </div>
     <div class="image-viewer" id="image-viewer" role="dialog" aria-modal="true" aria-labelledby="image-viewer-title" hidden>
       <header class="image-viewer-bar">
         <h2 class="image-viewer-title" id="image-viewer-title"></h2>

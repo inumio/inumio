@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -11,8 +12,18 @@ import {
   makeUser,
   request,
 } from './helpers.js';
-import { getPlaygroundImageForUser } from '../src/image-playground/store.js';
-import { getImagePlaygroundSettings } from '../src/image-playground/settings.js';
+import {
+  createPlaygroundImage,
+  getPlaygroundImageForUser,
+} from '../src/image-playground/store.js';
+import {
+  checkImageService,
+  getImagePlaygroundSettings,
+} from '../src/image-playground/settings.js';
+import {
+  generateImage,
+  ImageGenerationError,
+} from '../src/image-playground/generate.js';
 import { imageWorkflowSettings } from '../src/image-playground/workflows.js';
 import { sampleRecentImages } from '../src/image-playground/sampling.js';
 import type {
@@ -369,7 +380,20 @@ test('saving is idempotent, the gallery quota is enforced, and lowering it keeps
     cookie: alice.cookie,
   });
   assert.equal(full.status, 409);
-  assert.match((full.body as { error: string }).error, /gallery is full/i);
+  const fullBody = full.body as {
+    error: string;
+    code?: string;
+    galleryCount?: number;
+    galleryMax?: number;
+    pruneCount?: number;
+    oldest?: ImagePlaygroundImage;
+  };
+  assert.equal(fullBody.code, 'gallery_full');
+  assert.match(fullBody.error, /over the limit/i);
+  assert.equal(fullBody.galleryCount, 2);
+  assert.equal(fullBody.galleryMax, 1);
+  assert.equal(fullBody.pruneCount, 2);
+  assert.equal(fullBody.oldest?.id, first.id);
 
   const removed = await request(context, `/api/image-playground/images/${first.id}`, {
     method: 'DELETE',
@@ -382,6 +406,14 @@ test('saving is idempotent, the gallery quota is enforced, and lowering it keeps
     cookie: alice.cookie,
   });
   assert.equal(stillFull.status, 409);
+  const stillFullBody = stillFull.body as {
+    code?: string;
+    pruneCount?: number;
+    oldest?: ImagePlaygroundImage;
+  };
+  assert.equal(stillFullBody.code, 'gallery_full');
+  assert.equal(stillFullBody.pruneCount, 1);
+  assert.equal(stillFullBody.oldest?.id, second.id);
 
   const removedSecond = await request(context, `/api/image-playground/images/${second.id}`, {
     method: 'DELETE',
@@ -399,6 +431,383 @@ test('saving is idempotent, the gallery quota is enforced, and lowering it keeps
   const finalBody = finalGallery.body as ImagePlaygroundGallery;
   assert.equal(finalBody.galleryCount, 1);
   assert.deepEqual(finalBody.images.map((image) => image.id), [third.id]);
+});
+
+test('saving at the cap offers the oldest image and prunes only after confirmation', async (t) => {
+  const comfy = await mockComfy();
+  const context = await createTestApp({ image: { enabled: false, comfyUrl: '' } });
+  await makeUser(context, 'root', { role: 'admin' });
+  const alice = await makeUser(context, 'alice');
+  t.after(async () => {
+    await destroyTestApp(context);
+    await comfy.close();
+  });
+  const admin = await login(context, 'root');
+  const aliceSession = await login(context, 'alice');
+  await configureImage(context, admin.cookie, comfy.baseUrl, 2);
+
+  const first = await generate(context, aliceSession.cookie, 'one');
+  await save(context, aliceSession.cookie, first.id);
+  const second = await generate(context, aliceSession.cookie, 'two');
+  await save(context, aliceSession.cookie, second.id);
+  const third = await generate(context, aliceSession.cookie, 'three');
+
+  const offer = await request(context, `/api/image-playground/images/${third.id}/save`, {
+    method: 'POST',
+    cookie: aliceSession.cookie,
+  });
+  assert.equal(offer.status, 409, JSON.stringify(offer.body));
+  const offerBody = offer.body as {
+    code?: string;
+    galleryCount?: number;
+    galleryMax?: number;
+    pruneCount?: number;
+    oldest?: ImagePlaygroundImage;
+  };
+  assert.equal(offerBody.code, 'gallery_full');
+  assert.equal(offerBody.galleryCount, 2);
+  assert.equal(offerBody.galleryMax, 2);
+  assert.equal(offerBody.pruneCount, 1);
+  assert.equal(offerBody.oldest?.id, first.id);
+  assert.equal(offerBody.oldest?.prompt, 'one');
+  assert.equal(offerBody.oldest?.community, null);
+  assert.equal(fs.existsSync(fileFor(context, first.id)), true, 'the offer must not prune');
+
+  const confirmed = await request(
+    context,
+    `/api/image-playground/images/${third.id}/save?pruneOldest=1`,
+    { method: 'POST', cookie: aliceSession.cookie },
+  );
+  assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+  const confirmedBody = confirmed.body as {
+    alreadySaved: boolean;
+    prunedCount: number;
+    image: ImagePlaygroundImage;
+  };
+  assert.equal(confirmedBody.image.id, third.id);
+  assert.equal(confirmedBody.alreadySaved, false);
+  assert.equal(confirmedBody.prunedCount, 1);
+  assert.equal(fs.existsSync(fileFor(context, first.id)), false);
+  assert.equal(fs.existsSync(fileFor(context, second.id)), true);
+  assert.equal(fs.existsSync(fileFor(context, third.id)), true);
+
+  const kept = await request(context, '/api/image-playground/gallery', {
+    cookie: aliceSession.cookie,
+  });
+  const keptBody = kept.body as ImagePlaygroundGallery;
+  assert.equal(keptBody.galleryCount, 2);
+  assert.deepEqual(keptBody.images.map((image) => image.id), [third.id, second.id]);
+
+  // An administrator who raises the limit makes a save succeed without a prune.
+  const raised = await request(context, '/api/admin/image-playground', {
+    method: 'PATCH',
+    cookie: admin.cookie,
+    body: { enabled: true, comfyUrl: comfy.baseUrl, galleryMax: 3 },
+  });
+  assert.equal(raised.status, 200);
+  const fourth = await generate(context, aliceSession.cookie, 'four');
+  const noPrune = await request(
+    context,
+    `/api/image-playground/images/${fourth.id}/save?pruneOldest=1`,
+    { method: 'POST', cookie: aliceSession.cookie },
+  );
+  assert.equal(noPrune.status, 200, JSON.stringify(noPrune.body));
+  assert.equal((noPrune.body as { prunedCount: number }).prunedCount, 0);
+  assert.equal(fs.existsSync(fileFor(context, second.id)), true);
+
+  // Lowering the limit below the saved count requires pruning enough rows to make room.
+  const lowered = await request(context, '/api/admin/image-playground', {
+    method: 'PATCH',
+    cookie: admin.cookie,
+    body: { enabled: true, comfyUrl: comfy.baseUrl, galleryMax: 1 },
+  });
+  assert.equal(lowered.status, 200);
+  const fifth = await generate(context, aliceSession.cookie, 'five');
+  const overLimit = await request(context, `/api/image-playground/images/${fifth.id}/save`, {
+    method: 'POST',
+    cookie: aliceSession.cookie,
+  });
+  assert.equal(overLimit.status, 409);
+  const overLimitBody = overLimit.body as {
+    code?: string;
+    pruneCount?: number;
+    oldest?: ImagePlaygroundImage;
+  };
+  assert.equal(overLimitBody.code, 'gallery_full');
+  assert.equal(overLimitBody.pruneCount, 3);
+  assert.equal(overLimitBody.oldest?.id, second.id);
+
+  const pruned = await request(
+    context,
+    `/api/image-playground/images/${fifth.id}/save?pruneOldest=1`,
+    { method: 'POST', cookie: aliceSession.cookie },
+  );
+  assert.equal(pruned.status, 200, JSON.stringify(pruned.body));
+  assert.equal((pruned.body as { prunedCount: number }).prunedCount, 3);
+  assert.equal(fs.existsSync(fileFor(context, second.id)), false);
+  assert.equal(fs.existsSync(fileFor(context, third.id)), false);
+  assert.equal(fs.existsSync(fileFor(context, fourth.id)), false);
+  assert.equal(fs.existsSync(fileFor(context, fifth.id)), true);
+  const finalGallery = await request(context, '/api/image-playground/gallery', {
+    cookie: aliceSession.cookie,
+  });
+  const finalBody = finalGallery.body as ImagePlaygroundGallery;
+  assert.equal(finalBody.galleryCount, 1);
+  assert.deepEqual(finalBody.images.map((image) => image.id), [fifth.id]);
+});
+
+test('pruning the oldest image also removes its Community Gallery contribution', async (t) => {
+  const comfy = await mockComfy();
+  const context = await createTestApp({ image: { enabled: false, comfyUrl: '' } });
+  await makeUser(context, 'root', { role: 'admin' });
+  await makeUser(context, 'alice');
+  t.after(async () => {
+    await destroyTestApp(context);
+    await comfy.close();
+  });
+  const admin = await login(context, 'root');
+  const alice = await login(context, 'alice');
+  await configureImage(context, admin.cookie, comfy.baseUrl, 1);
+
+  const first = await generate(context, alice.cookie, 'oldest shared');
+  await save(context, alice.cookie, first.id);
+  const shared = await request(context, '/api/community-gallery/share', {
+    method: 'POST',
+    cookie: alice.cookie,
+    body: { imageId: first.id },
+  });
+  assert.equal(shared.status, 200, JSON.stringify(shared.body));
+  const contributionId = (shared.body as { contributionId: string }).contributionId;
+
+  const second = await generate(context, alice.cookie, 'replacement');
+  const offer = await request(context, `/api/image-playground/images/${second.id}/save`, {
+    method: 'POST',
+    cookie: alice.cookie,
+  });
+  assert.equal(offer.status, 409);
+  const offerBody = offer.body as { oldest?: ImagePlaygroundImage };
+  assert.equal(offerBody.oldest?.id, first.id);
+  assert.equal(offerBody.oldest?.community?.state, 'published');
+
+  const confirmed = await request(
+    context,
+    `/api/image-playground/images/${second.id}/save?pruneOldest=1`,
+    { method: 'POST', cookie: alice.cookie },
+  );
+  assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+  assert.equal((confirmed.body as { prunedCount: number }).prunedCount, 1);
+  assert.equal(count(context, 'community_gallery_items'), 0);
+  assert.equal(fs.existsSync(fileFor(context, first.id)), false);
+  assert.equal((await content(context, alice.cookie, first)).status, 404);
+  const listing = await request(context, '/api/community-gallery', { cookie: alice.cookie });
+  assert.equal((listing.body as { items: unknown[] }).items.length, 0);
+  const publicContent = await fetch(
+    `${context.baseUrl}/api/community-gallery/items/${contributionId}/content`,
+    { headers: { Cookie: alice.cookie } },
+  );
+  assert.equal(publicContent.status, 404);
+  const gallery = await request(context, '/api/image-playground/gallery', {
+    cookie: alice.cookie,
+  });
+  assert.deepEqual(
+    (gallery.body as ImagePlaygroundGallery).images.map((image) => image.id),
+    [second.id],
+  );
+});
+
+test('a cap change between the offer and confirmation re-prompts instead of pruning', async (t) => {
+  const comfy = await mockComfy();
+  const context = await createTestApp({ image: { enabled: false, comfyUrl: '' } });
+  await makeUser(context, 'root', { role: 'admin' });
+  await makeUser(context, 'alice');
+  t.after(async () => {
+    await destroyTestApp(context);
+    await comfy.close();
+  });
+  const admin = await login(context, 'root');
+  const alice = await login(context, 'alice');
+  await configureImage(context, admin.cookie, comfy.baseUrl, 2);
+  const first = await generate(context, alice.cookie, 'first');
+  await save(context, alice.cookie, first.id);
+  const second = await generate(context, alice.cookie, 'second');
+  await save(context, alice.cookie, second.id);
+  const third = await generate(context, alice.cookie, 'third');
+
+  const offer = await request(context, `/api/image-playground/images/${third.id}/save`, {
+    method: 'POST',
+    cookie: alice.cookie,
+  });
+  assert.equal(offer.status, 409);
+  const offerBody = offer.body as { pruneCount?: number; oldest?: ImagePlaygroundImage };
+  assert.equal(offerBody.pruneCount, 1);
+  assert.equal(offerBody.oldest?.id, first.id);
+
+  const lowered = await request(context, '/api/admin/image-playground', {
+    method: 'PATCH',
+    cookie: admin.cookie,
+    body: { enabled: true, comfyUrl: comfy.baseUrl, galleryMax: 1 },
+  });
+  assert.equal(lowered.status, 200);
+
+  const stale = await request(
+    context,
+    `/api/image-playground/images/${third.id}/save?pruneOldest=1&pruneCount=1&oldestId=${first.id}`,
+    { method: 'POST', cookie: alice.cookie },
+  );
+  assert.equal(stale.status, 409, JSON.stringify(stale.body));
+  const staleBody = stale.body as { code?: string; pruneCount?: number; oldest?: ImagePlaygroundImage };
+  assert.equal(staleBody.code, 'gallery_full');
+  assert.equal(staleBody.pruneCount, 2);
+  assert.equal(staleBody.oldest?.id, first.id);
+  assert.equal(fs.existsSync(fileFor(context, first.id)), true);
+  assert.equal(fs.existsSync(fileFor(context, second.id)), true);
+
+  const fresh = await request(
+    context,
+    `/api/image-playground/images/${third.id}/save?pruneOldest=1&pruneCount=2&oldestId=${first.id}`,
+    { method: 'POST', cookie: alice.cookie },
+  );
+  assert.equal(fresh.status, 200, JSON.stringify(fresh.body));
+  assert.equal((fresh.body as { prunedCount: number }).prunedCount, 2);
+  assert.equal(fs.existsSync(fileFor(context, first.id)), false);
+  assert.equal(fs.existsSync(fileFor(context, second.id)), false);
+  const gallery = await request(context, '/api/image-playground/gallery', {
+    cookie: alice.cookie,
+  });
+  const galleryBody = gallery.body as ImagePlaygroundGallery;
+  assert.equal(galleryBody.galleryCount, 1);
+  assert.deepEqual(galleryBody.images.map((image) => image.id), [third.id]);
+});
+
+test('a zero gallery limit disables saving without pruning', async (t) => {
+  const comfy = await mockComfy();
+  const context = await createTestApp({ image: { enabled: false, comfyUrl: '' } });
+  await makeUser(context, 'root', { role: 'admin' });
+  await makeUser(context, 'alice');
+  t.after(async () => {
+    await destroyTestApp(context);
+    await comfy.close();
+  });
+  const admin = await login(context, 'root');
+  const alice = await login(context, 'alice');
+  await configureImage(context, admin.cookie, comfy.baseUrl, 1);
+  const first = await generate(context, alice.cookie, 'kept');
+  await save(context, alice.cookie, first.id);
+
+  const zero = await request(context, '/api/admin/image-playground', {
+    method: 'PATCH',
+    cookie: admin.cookie,
+    body: { enabled: true, comfyUrl: comfy.baseUrl, galleryMax: 0 },
+  });
+  assert.equal(zero.status, 200);
+  const second = await generate(context, alice.cookie, 'blocked');
+  for (const suffix of ['', '?pruneOldest=1']) {
+    const attempt = await request(
+      context,
+      `/api/image-playground/images/${second.id}/save${suffix}`,
+      { method: 'POST', cookie: alice.cookie },
+    );
+    assert.equal(attempt.status, 409, JSON.stringify(attempt.body));
+    const body = attempt.body as { code?: string; error?: string };
+    assert.equal(body.code, 'gallery_save_disabled');
+    assert.match(body.error ?? '', /saving is disabled/i);
+  }
+  assert.equal(fs.existsSync(fileFor(context, first.id)), true);
+  assert.equal(fs.existsSync(fileFor(context, second.id)), true);
+  const gallery = await request(context, '/api/image-playground/gallery', {
+    cookie: alice.cookie,
+  });
+  assert.equal((gallery.body as ImagePlaygroundGallery).galleryCount, 1);
+});
+
+test('connection checks use a short reason instead of a JavaScript error name', async () => {
+  const refused = await checkImageService(
+    'http://image-service.test',
+    (async () => {
+      throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
+    }) as unknown as typeof fetch,
+  );
+  assert.equal(refused.verdict, 'invalid');
+  assert.match(refused.detail, /connection was refused/i);
+  assert.doesNotMatch(refused.detail, /TypeError|fetch failed/);
+
+  const timedOut = await checkImageService(
+    'http://image-service.test',
+    (async () => {
+      const error = new Error('timed out');
+      error.name = 'TimeoutError';
+      throw error;
+    }) as unknown as typeof fetch,
+  );
+  assert.equal(timedOut.verdict, 'invalid');
+  assert.match(timedOut.detail, /connection timed out/i);
+  assert.doesNotMatch(timedOut.detail, /TimeoutError/);
+
+  const badPort = await checkImageService(
+    'http://image-service.test',
+    (async () => {
+      throw Object.assign(new TypeError('fetch failed'), { cause: new Error('bad port') });
+    }) as unknown as typeof fetch,
+  );
+  assert.equal(badPort.verdict, 'invalid');
+  assert.match(badPort.detail, /port is not allowed/i);
+  assert.doesNotMatch(badPort.detail, /TypeError|bad port/i);
+});
+
+test('a generation network failure is reported as a short image-service message', async () => {
+  await assert.rejects(
+    generateImage({
+      baseUrl: 'http://image-service.test',
+      prompt: 'a quiet harbour',
+      seed: 1,
+      fetchImpl: (async () => {
+        throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
+      }) as unknown as typeof fetch,
+    }),
+    (error: unknown) => {
+      assert.ok(error instanceof ImageGenerationError);
+      assert.match(error.message, /could not be reached/i);
+      assert.match(error.message, /connection was refused/i);
+      assert.doesNotMatch(error.message, /TypeError|fetch failed/);
+      return true;
+    },
+  );
+});
+
+test('expired previews are swept without waiting for an image request', async (t) => {
+  const context = await createTestApp({}, { imagePreviewSweepMs: 20 });
+  const alice = await makeUser(context, 'alice');
+  t.after(() => destroyTestApp(context));
+  const id = crypto.randomUUID();
+  const storedName = `${id}.png`;
+  const bytes = Buffer.from(PNG_BASE64, 'base64');
+  const file = path.join(context.dir, 'uploads', 'image-playground', storedName);
+  fs.writeFileSync(file, bytes);
+  const expired = new Date(Date.now() - 60_000).toISOString();
+  createPlaygroundImage(context.app.db, {
+    id,
+    userId: alice.id,
+    prompt: 'expired preview',
+    seed: 7,
+    storedName,
+    filename: 'image-7.png',
+    mime: 'image/png',
+    fileSize: bytes.length,
+    width: 1,
+    height: 1,
+    workflowName: 'workflow',
+    workflowLabel: 'Workflow',
+    modelName: 'model',
+    generationSettings: '{}',
+    createdAt: expired,
+    expiresAt: expired,
+  });
+  const deadline = Date.now() + 2000;
+  while (fs.existsSync(file) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.equal(fs.existsSync(file), false);
+  assert.equal(getPlaygroundImageForUser(context.app.db, alice.id, id), undefined);
 });
 
 test('admin settings own the workflow view, migrate legacy AI image values, and validate input', async (t) => {
@@ -610,6 +1019,10 @@ test('the Image Playground page route serves the app shell', async (t) => {
   const html = await page.text();
   assert.match(html, /id="image-playground-pane"/);
   assert.match(html, /id="image-playground-button"/);
+  assert.match(html, /id="image-playground-prune-modal"/);
+  assert.match(html, /id="image-playground-prune-confirm"[^>]*>Remove oldest and save</);
+  assert.match(html, /id="image-playground-prompt-toggle"/);
+  assert.match(html, /id="image-playground-prompt-copy"[^>]*>Copy prompt</);
 });
 
 test('the randomized recent selection always includes the newest and stays inside the recent window', () => {

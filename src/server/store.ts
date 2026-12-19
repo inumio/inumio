@@ -442,7 +442,16 @@ export function countAdmins(db: DB): number {
   return row.n;
 }
 
-export interface DeletedUserHousekeeping {
+export interface DeletedUserEphemeralRows {
+  notificationsRemoved: number;
+  notificationSettingsRemoved: number;
+  readReceiptsRemoved: number;
+  directoryViewsRemoved: number;
+  communityPreferencesRemoved: number;
+  communityViewsRemoved: number;
+}
+
+export interface DeletedUserHousekeeping extends DeletedUserEphemeralRows {
   userId: string;
   username: string;
   /** Stored avatar file to unlink after the transaction commits. */
@@ -452,6 +461,49 @@ export interface DeletedUserHousekeeping {
   channelMembershipsRemoved: number;
   /** Direct-message rows kept so the other participant retains the conversation. */
   dmMembershipsKept: number;
+}
+
+function emptyEphemeralRows(): DeletedUserEphemeralRows {
+  return {
+    notificationsRemoved: 0,
+    notificationSettingsRemoved: 0,
+    readReceiptsRemoved: 0,
+    directoryViewsRemoved: 0,
+    communityPreferencesRemoved: 0,
+    communityViewsRemoved: 0,
+  };
+}
+
+function addEphemeralRows(
+  target: DeletedUserEphemeralRows,
+  source: DeletedUserEphemeralRows,
+): void {
+  target.notificationsRemoved += source.notificationsRemoved;
+  target.notificationSettingsRemoved += source.notificationSettingsRemoved;
+  target.readReceiptsRemoved += source.readReceiptsRemoved;
+  target.directoryViewsRemoved += source.directoryViewsRemoved;
+  target.communityPreferencesRemoved += source.communityPreferencesRemoved;
+  target.communityViewsRemoved += source.communityViewsRemoved;
+}
+
+/**
+ * Rows that belong only to one account's experience. These tables declare ON DELETE
+ * CASCADE, but account deletion is a tombstone (the users row is kept for message
+ * authorship), so the cascade never fires. Clear them explicitly inside the deletion
+ * transaction. Message history, uploads, mentions and kept direct-message memberships
+ * are deliberately not touched.
+ */
+function deleteEphemeralUserRows(db: DB, userId: string): DeletedUserEphemeralRows {
+  const remove = (table: string): number =>
+    Number(db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(userId).changes);
+  return {
+    notificationsRemoved: remove('notifications'),
+    notificationSettingsRemoved: remove('user_notification_settings'),
+    readReceiptsRemoved: remove('message_reads'),
+    directoryViewsRemoved: remove('directory_views'),
+    communityPreferencesRemoved: remove('community_gallery_preferences'),
+    communityViewsRemoved: remove('community_gallery_views'),
+  };
 }
 
 /**
@@ -506,6 +558,7 @@ export function deleteUserAccount(
           .get(userId) as { n: number }
       ).n,
     );
+    const ephemeral = deleteEphemeralUserRows(db, userId);
     db.prepare(
       `UPDATE users
           SET deleted_at = ?,
@@ -531,9 +584,40 @@ export function deleteUserAccount(
       recoveryCodesRemoved,
       channelMembershipsRemoved,
       dmMembershipsKept,
+      ...ephemeral,
     };
   } catch (error) {
     db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+/**
+ * Clean up rows left behind by accounts deleted before the explicit housekeeping above
+ * existed. The tombstone stays; only per-account preferences and ephemeral records go.
+ */
+export function purgeDeletedUserHousekeeping(db: DB): DeletedUserEphemeralRows {
+  const tombstones = db
+    .prepare('SELECT id FROM users WHERE deleted_at IS NOT NULL')
+    .all() as unknown as Array<{ id: string }>;
+  const total = emptyEphemeralRows();
+  if (tombstones.length === 0) return total;
+  const ownTransaction = !(db as unknown as { isTransaction?: boolean }).isTransaction;
+  if (ownTransaction) db.exec('BEGIN');
+  try {
+    for (const row of tombstones) {
+      addEphemeralRows(total, deleteEphemeralUserRows(db, row.id));
+    }
+    if (ownTransaction) db.exec('COMMIT');
+    return total;
+  } catch (error) {
+    if (ownTransaction) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // The original error is the useful one.
+      }
+    }
     throw error;
   }
 }

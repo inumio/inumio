@@ -50,10 +50,11 @@ export interface SavedPlaygroundImage {
 }
 
 export type SavePlaygroundResult =
-  | { kind: 'saved'; image: SavedPlaygroundImage }
+  | { kind: 'saved'; image: SavedPlaygroundImage; pruned: ImageRow[] }
+  | { kind: 'full'; pruneCount: number; oldest: ImageRow | undefined }
   | { kind: 'missing' }
   | { kind: 'expired' }
-  | { kind: 'full' };
+  | { kind: 'disabled' };
 
 function rowById(db: DB, id: string): ImageRow | undefined {
   return db
@@ -127,9 +128,25 @@ export function listRecentSavedPlaygroundImages(db: DB, userId: string, limit: n
     .all(userId, limit) as unknown as ImageRow[];
 }
 
+function oldestSavedPlaygroundImages(db: DB, userId: string, limit: number): ImageRow[] {
+  if (limit <= 0) return [];
+  return db
+    .prepare(
+      `SELECT * FROM image_playground_images
+        WHERE user_id = ? AND saved_at IS NOT NULL
+        ORDER BY saved_at ASC, created_at ASC, rowid ASC
+        LIMIT ?`,
+    )
+    .all(userId, limit) as unknown as ImageRow[];
+}
+
 /**
  * Save a preview to the gallery. The quota check and transition are one statement pair
  * in a transaction, and the result is idempotent for a preview that is already saved.
+ *
+ * When the gallery is full, the default result is `full` with the oldest image and how
+ * many images would have to be pruned. Only a caller that passes `pruneOldest` deletes
+ * those rows, so no save can silently destroy a private image.
  */
 export function savePlaygroundImage(
   db: DB,
@@ -137,6 +154,11 @@ export function savePlaygroundImage(
   id: string,
   maxImages: number,
   at = new Date().toISOString(),
+  options: {
+    pruneOldest?: boolean;
+    expectedPruneCount?: number;
+    expectedOldestId?: string;
+  } = {},
 ): SavePlaygroundResult {
   const ownTransaction = !(db as unknown as { isTransaction?: boolean }).isTransaction;
   if (ownTransaction) db.exec('BEGIN');
@@ -148,15 +170,37 @@ export function savePlaygroundImage(
     }
     if (row.saved_at) {
       if (ownTransaction) db.exec('COMMIT');
-      return { kind: 'saved', image: { row, alreadySaved: true } };
+      return { kind: 'saved', image: { row, alreadySaved: true }, pruned: [] };
     }
     if (!row.expires_at || row.expires_at <= at) {
       if (ownTransaction) db.exec('COMMIT');
       return { kind: 'expired' };
     }
-    if (countSavedPlaygroundImages(db, userId) >= maxImages) {
+    const savedCount = countSavedPlaygroundImages(db, userId);
+    if (maxImages <= 0) {
       if (ownTransaction) db.exec('COMMIT');
-      return { kind: 'full' };
+      return { kind: 'disabled' };
+    }
+    let pruned: ImageRow[] = [];
+    if (savedCount >= maxImages) {
+      const pruneCount = savedCount - maxImages + 1;
+      const oldest = oldestSavedPlaygroundImages(db, userId, 1)[0];
+      const planChanged =
+        (options.expectedPruneCount !== undefined &&
+          options.expectedPruneCount !== pruneCount) ||
+        (options.expectedOldestId !== undefined && oldest?.id !== options.expectedOldestId);
+      if (!options.pruneOldest || planChanged) {
+        if (ownTransaction) db.exec('COMMIT');
+        return { kind: 'full', pruneCount, oldest };
+      }
+      pruned = oldestSavedPlaygroundImages(db, userId, pruneCount);
+      if (pruned.length !== pruneCount) {
+        throw new Error('could not make room in the gallery');
+      }
+      const placeholders = pruned.map(() => '?').join(', ');
+      db.prepare(
+        `DELETE FROM image_playground_images WHERE user_id = ? AND id IN (${placeholders})`,
+      ).run(userId, ...pruned.map((item) => item.id));
     }
     db.prepare(
       'UPDATE image_playground_images SET saved_at = ?, expires_at = NULL WHERE id = ? AND user_id = ? AND saved_at IS NULL',
@@ -164,7 +208,7 @@ export function savePlaygroundImage(
     const saved = rowById(db, id);
     if (ownTransaction) db.exec('COMMIT');
     if (!saved?.saved_at) throw new Error('the image could not be saved');
-    return { kind: 'saved', image: { row: saved, alreadySaved: false } };
+    return { kind: 'saved', image: { row: saved, alreadySaved: false }, pruned };
   } catch (error) {
     if (ownTransaction) {
       try {

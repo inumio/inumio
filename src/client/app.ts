@@ -101,6 +101,8 @@ import type {
   ImagePlaygroundBootstrap,
   ImagePlaygroundGallery,
   ImagePlaygroundImage,
+  ImagePlaygroundSavePlan,
+  ImagePlaygroundSaveResponse,
   ImageServiceCheck,
   ImageWorkflowSettings,
 } from '../shared/image-playground.js';
@@ -129,10 +131,17 @@ import { isSafeHref, parseRichText, type RichToken } from '../shared/richtext.js
 class ApiError extends Error {
   readonly status: number;
   readonly code: string | undefined;
-  constructor(status: number, message: string, code?: string) {
+  readonly payload: Record<string, unknown> | undefined;
+  constructor(
+    status: number,
+    message: string,
+    code?: string,
+    payload?: Record<string, unknown>,
+  ) {
     super(message);
     this.status = status;
     this.code = code;
+    this.payload = payload;
   }
 }
 
@@ -272,6 +281,8 @@ interface State {
   imagePlaygroundGallery?: ImagePlaygroundGallery;
   /** The current preview, saved or still waiting for the explicit Save action. */
   imagePlaygroundResult?: ImagePlaygroundImage;
+  /** Whether a long generated-result prompt is currently expanded. */
+  imagePlaygroundPromptExpanded: boolean;
   imagePlaygroundGenerating: boolean;
   imagePlaygroundSaving: boolean;
   imagePlaygroundFullOpen: boolean;
@@ -375,6 +386,7 @@ const state: State = {
   directoryOpen: false,
   directoryQuery: '',
   imagePlaygroundOpen: false,
+  imagePlaygroundPromptExpanded: false,
   imagePlaygroundGenerating: false,
   imagePlaygroundSaving: false,
   imagePlaygroundFullOpen: false,
@@ -493,6 +505,8 @@ const imagePlaygroundResult = $<HTMLElement>('#image-playground-result');
 const imagePlaygroundResultImage = $<HTMLImageElement>('#image-playground-result-image');
 const imagePlaygroundResultOpen = $<HTMLButtonElement>('#image-playground-result-open');
 const imagePlaygroundResultPrompt = $<HTMLParagraphElement>('#image-playground-result-prompt');
+const imagePlaygroundPromptToggle = $<HTMLButtonElement>('#image-playground-prompt-toggle');
+const imagePlaygroundPromptCopy = $<HTMLButtonElement>('#image-playground-prompt-copy');
 const imagePlaygroundResultMeta = $<HTMLParagraphElement>('#image-playground-result-meta');
 const imagePlaygroundSave = $<HTMLButtonElement>('#image-playground-save');
 const imagePlaygroundRecentCount = $<HTMLParagraphElement>('#image-playground-recent-count');
@@ -504,6 +518,16 @@ const imagePlaygroundBack = $<HTMLButtonElement>('#image-playground-back');
 const imagePlaygroundFullCount = $<HTMLParagraphElement>('#image-playground-full-count');
 const imagePlaygroundFullGrid = $<HTMLDivElement>('#image-playground-full-grid');
 const imagePlaygroundFullEmpty = $<HTMLParagraphElement>('#image-playground-full-empty');
+const imagePlaygroundPruneModal = $<HTMLDivElement>('#image-playground-prune-modal');
+const imagePlaygroundPruneTitle = $<HTMLHeadingElement>('#image-playground-prune-title');
+const imagePlaygroundPrunePreview = $<HTMLDivElement>('#image-playground-prune-preview');
+const imagePlaygroundPruneImage = $<HTMLImageElement>('#image-playground-prune-image');
+const imagePlaygroundPruneCopy = $<HTMLParagraphElement>('#image-playground-prune-copy');
+const imagePlaygroundPruneOldest = $<HTMLParagraphElement>('#image-playground-prune-oldest');
+const imagePlaygroundPruneWarning = $<HTMLParagraphElement>('#image-playground-prune-warning');
+const imagePlaygroundPruneError = $<HTMLParagraphElement>('#image-playground-prune-error');
+const imagePlaygroundPruneCancel = $<HTMLButtonElement>('#image-playground-prune-cancel');
+const imagePlaygroundPruneConfirm = $<HTMLButtonElement>('#image-playground-prune-confirm');
 const communityGalleryButton = $<HTMLButtonElement>('#community-gallery-button');
 const communityGalleryPane = $<HTMLElement>('#community-gallery-pane');
 const communityGalleryCount = $<HTMLParagraphElement>('#community-gallery-count');
@@ -1352,7 +1376,7 @@ async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     const code = payloadRecord && typeof payloadRecord.code === 'string'
       ? payloadRecord.code
       : undefined;
-    throw new ApiError(response.status, message, code);
+    throw new ApiError(response.status, message, code, payloadRecord);
   }
   return payload as T;
 }
@@ -2114,6 +2138,11 @@ async function openDirectory(push: boolean): Promise<void> {
 
 const IMAGE_PLAYGROUND_PROMPT_MAX = 2000;
 
+let imagePlaygroundPrunePlan: ImagePlaygroundSavePlan | undefined;
+let imagePlaygroundPruneTargetId: string | undefined;
+let imagePlaygroundPruneBusy = false;
+let imagePlaygroundPruneFinished = false;
+
 function updateImagePlaygroundCounter(): void {
   imagePlaygroundCounter.textContent =
     `${imagePlaygroundPrompt.value.length.toLocaleString()} / ${IMAGE_PLAYGROUND_PROMPT_MAX.toLocaleString()}`;
@@ -2156,6 +2185,91 @@ function updateImagePlaygroundControls(): void {
   imagePlaygroundOpenGallery.disabled = count === 0;
 }
 
+const PROMPT_COPY_ICON = [
+  'M9 9h10v11H9z',
+  'M5 15V5h10',
+];
+
+async function copyPromptText(text: string): Promise<void> {
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast('Prompt copied.');
+  } catch {
+    showToast('Copy failed. Select the prompt text and copy it manually.');
+  }
+}
+
+function makePromptToggle(prompt: HTMLElement): HTMLButtonElement {
+  const toggle = h('button', 'prompt-toggle', 'Show more');
+  toggle.type = 'button';
+  toggle.hidden = true;
+  toggle.setAttribute('aria-expanded', 'false');
+  toggle.addEventListener('click', () => {
+    const expanded = prompt.classList.toggle('is-expanded');
+    toggle.textContent = expanded ? 'Show less' : 'Show more';
+    toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    if (!expanded) refreshPromptDisclosures();
+  });
+  return toggle;
+}
+
+function refreshPromptDisclosures(): void {
+  for (const prompt of document.querySelectorAll<HTMLElement>('.prompt-disclosure-text')) {
+    const toggle = prompt.nextElementSibling;
+    if (!(toggle instanceof HTMLButtonElement) || !toggle.classList.contains('prompt-toggle')) {
+      continue;
+    }
+    if (prompt.classList.contains('is-expanded')) {
+      toggle.hidden = false;
+      toggle.textContent = 'Show less';
+      toggle.setAttribute('aria-expanded', 'true');
+      continue;
+    }
+    const overflows = prompt.scrollHeight > prompt.clientHeight + 1;
+    toggle.hidden = !overflows;
+    toggle.textContent = 'Show more';
+    toggle.setAttribute('aria-expanded', 'false');
+  }
+}
+
+function updateImagePlaygroundResultPromptDisclosure(): void {
+  const image = state.imagePlaygroundResult;
+  if (!image) {
+    imagePlaygroundPromptToggle.hidden = true;
+    imagePlaygroundPromptToggle.setAttribute('aria-expanded', 'false');
+    imagePlaygroundResultPrompt.classList.remove('is-clamped', 'is-expanded');
+    return;
+  }
+  const expanded = state.imagePlaygroundPromptExpanded;
+  imagePlaygroundResultPrompt.classList.toggle('is-clamped', !expanded);
+  imagePlaygroundResultPrompt.classList.toggle('is-expanded', expanded);
+  imagePlaygroundPromptToggle.textContent = expanded ? 'Show less' : 'Show more';
+  imagePlaygroundPromptToggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+  if (expanded) {
+    imagePlaygroundPromptToggle.hidden = false;
+    return;
+  }
+  imagePlaygroundPromptToggle.hidden =
+    imagePlaygroundResultPrompt.scrollHeight <= imagePlaygroundResultPrompt.clientHeight + 1;
+}
+
+function makePromptCopyButton(
+  className: string,
+  label: string,
+  text: string,
+  withText = false,
+): HTMLButtonElement {
+  const button = h('button', className);
+  button.type = 'button';
+  button.title = 'Copy prompt';
+  button.setAttribute('aria-label', label);
+  button.append(aiCapabilityIcon(PROMPT_COPY_ICON));
+  if (withText) button.append(document.createTextNode('Copy prompt'));
+  button.addEventListener('click', () => void copyPromptText(text));
+  return button;
+}
+
 function imagePlaygroundAvailabilityText(
   reason: 'disabled' | 'not-configured' | null | undefined,
 ): string {
@@ -2186,11 +2300,13 @@ function renderImagePlaygroundResult(): void {
     imagePlaygroundResultImage.alt = '';
     imagePlaygroundResultPrompt.textContent = '';
     imagePlaygroundResultMeta.textContent = '';
+    updateImagePlaygroundResultPromptDisclosure();
     return;
   }
   imagePlaygroundResult.hidden = false;
   if (imagePlaygroundResult.dataset.imageId !== image.id) {
     imagePlaygroundResult.dataset.imageId = image.id;
+    state.imagePlaygroundPromptExpanded = false;
     imagePlaygroundResultImage.onerror = () => {
       setImagePlaygroundStatus('The generated image could not be loaded.', true);
     };
@@ -2201,6 +2317,8 @@ function renderImagePlaygroundResult(): void {
     imagePlaygroundResultImage.alt = `Generated image: ${image.prompt.slice(0, 180)}`;
   }
   imagePlaygroundResultPrompt.textContent = image.prompt;
+  imagePlaygroundResultPrompt.title = image.prompt;
+  updateImagePlaygroundResultPromptDisclosure();
   imagePlaygroundResultMeta.textContent =
     `Seed ${image.seed} · ${image.workflowLabel} · ${image.width} × ${image.height}`;
   const saved = Boolean(image.savedAt);
@@ -2236,8 +2354,10 @@ function makeImagePlaygroundCard(
 
   const footer = h('div', 'image-playground-card-footer');
   const copy = h('div', 'image-playground-card-copy');
-  const prompt = h('p', 'image-playground-card-prompt', image.prompt);
+  const prompt = h('p', 'image-playground-card-prompt prompt-disclosure-text', image.prompt);
   prompt.title = image.prompt;
+  const promptToggle = makePromptToggle(prompt);
+  promptToggle.classList.add('image-playground-card-prompt-toggle');
   const meta = h(
     'p',
     'image-playground-card-meta',
@@ -2245,8 +2365,15 @@ function makeImagePlaygroundCard(
       ? `Seed ${image.seed} · ${formatDate(image.savedAt)}`
       : `Seed ${image.seed} · Not saved`,
   );
-  copy.append(prompt, meta);
+  copy.append(prompt, promptToggle, meta);
   footer.append(copy);
+  footer.append(
+    makePromptCopyButton(
+      'image-playground-card-copy-prompt',
+      `Copy prompt for image with seed ${image.seed}`,
+      image.prompt,
+    ),
+  );
   const download = document.createElement('a');
   download.className = 'image-playground-card-download';
   download.href = `${image.imageUrl}?download=1`;
@@ -2284,6 +2411,7 @@ function renderImagePlaygroundRecent(): void {
     ...payload.recent.map((image) => makeImagePlaygroundCard(image)),
   );
   imagePlaygroundRecentEmpty.hidden = payload.recent.length > 0;
+  refreshPromptDisclosures();
 }
 
 function renderImagePlaygroundBootstrap(): void {
@@ -2306,6 +2434,7 @@ function renderImagePlaygroundFull(): void {
     ...gallery.images.map((image) => makeImagePlaygroundCard(image, { remove: true })),
   );
   imagePlaygroundFullEmpty.hidden = gallery.images.length > 0;
+  refreshPromptDisclosures();
 }
 
 async function loadImagePlaygroundHome(): Promise<void> {
@@ -2392,6 +2521,8 @@ async function openImagePlayground(push: boolean): Promise<void> {
   updateImagePlaygroundControls();
   imagePlaygroundPrompt.focus();
   await loadImagePlaygroundHome();
+  updateImagePlaygroundResultPromptDisclosure();
+  refreshPromptDisclosures();
 }
 
 function resetImagePlaygroundClient(): void {
@@ -2404,8 +2535,14 @@ function resetImagePlaygroundClient(): void {
   state.imagePlayground = undefined;
   state.imagePlaygroundGallery = undefined;
   state.imagePlaygroundResult = undefined;
+  state.imagePlaygroundPromptExpanded = false;
   state.adminImagePlayground = undefined;
   state.adminImageCheck = undefined;
+  if (!imagePlaygroundPruneModal.hidden) closeModal(imagePlaygroundPruneModal);
+  imagePlaygroundPrunePlan = undefined;
+  imagePlaygroundPruneTargetId = undefined;
+  imagePlaygroundPruneBusy = false;
+  imagePlaygroundPruneFinished = false;
   imagePlaygroundForm.reset();
   imagePlaygroundPrompt.disabled = false;
   imagePlaygroundSeed.disabled = false;
@@ -2502,6 +2639,181 @@ async function submitImagePlaygroundPrompt(): Promise<void> {
   }
 }
 
+function imagePlaygroundSavePlan(
+  payload: Record<string, unknown> | undefined,
+): ImagePlaygroundSavePlan | undefined {
+  if (!payload) return undefined;
+  const { galleryMax, galleryCount, pruneCount, oldest } = payload;
+  if (
+    typeof galleryMax !== 'number' ||
+    !Number.isInteger(galleryMax) ||
+    galleryMax < 1 ||
+    typeof galleryCount !== 'number' ||
+    !Number.isInteger(galleryCount) ||
+    galleryCount < 1 ||
+    typeof pruneCount !== 'number' ||
+    !Number.isInteger(pruneCount) ||
+    pruneCount < 1
+  ) {
+    return undefined;
+  }
+  if (
+    oldest !== null &&
+    oldest !== undefined &&
+    (typeof oldest !== 'object' || Array.isArray(oldest))
+  ) {
+    return undefined;
+  }
+  return {
+    galleryMax,
+    galleryCount,
+    pruneCount,
+    oldest: (oldest as ImagePlaygroundImage | null | undefined) ?? null,
+  };
+}
+
+function openImagePlaygroundPruneDialog(
+  plan: ImagePlaygroundSavePlan,
+  targetId: string,
+): void {
+  imagePlaygroundPrunePlan = plan;
+  imagePlaygroundPruneTargetId = targetId;
+  imagePlaygroundPruneBusy = false;
+  imagePlaygroundPruneFinished = false;
+  setCommunityModalError(imagePlaygroundPruneError, '');
+  imagePlaygroundPruneConfirm.disabled = false;
+  imagePlaygroundPruneCancel.disabled = false;
+  const plural = plan.pruneCount !== 1;
+  imagePlaygroundPruneTitle.textContent = plural
+    ? 'Save and remove oldest images?'
+    : 'Save and remove oldest image?';
+  imagePlaygroundPruneConfirm.textContent = plural
+    ? `Remove ${plan.pruneCount} oldest and save`
+    : 'Remove oldest and save';
+  const countLine =
+    plan.galleryCount > plan.galleryMax
+      ? `Your gallery is over its limit (${plan.galleryCount} saved, limit ${plan.galleryMax}).`
+      : `Your gallery is full (${plan.galleryCount} of ${plan.galleryMax}).`;
+  imagePlaygroundPruneCopy.textContent = plural
+    ? `${countLine} To save this image, your ${plan.pruneCount} oldest saved images will be removed permanently.`
+    : `${countLine} To save this image, your oldest saved image will be removed permanently.`;
+  const oldest = plan.oldest;
+  if (oldest) {
+    imagePlaygroundPrunePreview.hidden = false;
+    imagePlaygroundPruneImage.hidden = true;
+    imagePlaygroundPruneImage.onerror = () => {
+      imagePlaygroundPruneImage.hidden = true;
+      imagePlaygroundPrunePreview.hidden = true;
+    };
+    imagePlaygroundPruneImage.onload = () => {
+      imagePlaygroundPruneImage.hidden = false;
+    };
+    imagePlaygroundPruneImage.src = oldest.imageUrl;
+    imagePlaygroundPruneImage.alt = `Oldest saved image: ${oldest.prompt.slice(0, 160)}`;
+    const prefix = plural ? `Oldest of the ${plan.pruneCount}` : 'Oldest saved image';
+    imagePlaygroundPruneOldest.textContent = `${prefix}: ${oldest.prompt} · saved ${formatDate(oldest.savedAt ?? oldest.createdAt)}`;
+    imagePlaygroundPruneOldest.title = oldest.prompt;
+    imagePlaygroundPruneOldest.hidden = false;
+    if (!plural) {
+      if (oldest.community?.state === 'published') {
+        imagePlaygroundPruneWarning.textContent =
+          'This image is in the Community Gallery and will be removed from there too.';
+        imagePlaygroundPruneWarning.hidden = false;
+      } else if (oldest.community) {
+        imagePlaygroundPruneWarning.textContent =
+          'Its Community Gallery entry will be removed too.';
+        imagePlaygroundPruneWarning.hidden = false;
+      } else {
+        imagePlaygroundPruneWarning.textContent = '';
+        imagePlaygroundPruneWarning.hidden = true;
+      }
+    } else {
+      imagePlaygroundPruneWarning.textContent =
+        'Any of these images that are in the Community Gallery will be removed from there too.';
+      imagePlaygroundPruneWarning.hidden = false;
+    }
+  } else {
+    imagePlaygroundPrunePreview.hidden = true;
+    imagePlaygroundPruneImage.onerror = null;
+    imagePlaygroundPruneImage.onload = null;
+    imagePlaygroundPruneImage.removeAttribute('src');
+    imagePlaygroundPruneImage.hidden = true;
+    imagePlaygroundPruneOldest.textContent = '';
+    imagePlaygroundPruneOldest.title = '';
+    imagePlaygroundPruneOldest.hidden = true;
+    imagePlaygroundPruneWarning.textContent = '';
+    imagePlaygroundPruneWarning.hidden = true;
+  }
+  openModal(imagePlaygroundPruneModal);
+  imagePlaygroundPruneCancel.focus();
+}
+
+function cancelImagePlaygroundPrune(): void {
+  closeModal(imagePlaygroundPruneModal);
+  imagePlaygroundSave.focus();
+}
+
+async function confirmImagePlaygroundPrune(): Promise<void> {
+  const plan = imagePlaygroundPrunePlan;
+  const targetId = imagePlaygroundPruneTargetId;
+  if (!plan || !targetId || imagePlaygroundPruneBusy) return;
+  imagePlaygroundPruneBusy = true;
+  imagePlaygroundPruneConfirm.disabled = true;
+  imagePlaygroundPruneCancel.disabled = true;
+  imagePlaygroundPruneConfirm.textContent = 'Removing…';
+  const epoch = state.imagePlaygroundEpoch;
+  try {
+    const query = new URLSearchParams({
+      pruneOldest: '1',
+      pruneCount: String(plan.pruneCount),
+    });
+    if (plan.oldest) query.set('oldestId', plan.oldest.id);
+    const response = await api<ImagePlaygroundSaveResponse>(
+      `/api/image-playground/images/${encodeURIComponent(targetId)}/save?${query}`,
+      { method: 'POST' },
+    );
+    if (epoch !== state.imagePlaygroundEpoch) return;
+    imagePlaygroundPruneFinished = true;
+    state.imagePlaygroundResult = response.image;
+    closeModal(imagePlaygroundPruneModal);
+    renderImagePlaygroundResult();
+    setImagePlaygroundStatus(
+      response.prunedCount === 0
+        ? 'Saved to your private gallery.'
+        : response.prunedCount === 1
+          ? 'Saved. Your oldest image was removed to make room.'
+          : `Saved. ${response.prunedCount} old images were removed to make room.`,
+    );
+    if (response.prunedCount > 0) void refreshCommunityGalleryStatus();
+    await loadImagePlaygroundHome();
+    if (state.imagePlaygroundFullOpen) await loadImagePlaygroundGallery();
+    else refreshPromptDisclosures();
+  } catch (error) {
+    if (epoch !== state.imagePlaygroundEpoch) return;
+    if (error instanceof ApiError && error.code === 'gallery_full') {
+      const nextPlan = imagePlaygroundSavePlan(error.payload);
+      if (nextPlan) {
+        openImagePlaygroundPruneDialog(nextPlan, targetId);
+        return;
+      }
+    }
+    imagePlaygroundPruneFinished = true;
+    closeModal(imagePlaygroundPruneModal);
+    if (error instanceof ApiError && (error.status === 404 || error.status === 410)) {
+      state.imagePlaygroundResult = undefined;
+      renderImagePlaygroundResult();
+    }
+    const message = error instanceof Error ? error.message : 'the image could not be saved';
+    setImagePlaygroundStatus(message, true);
+    handleApiError(error, 'could not save the image');
+    if (error instanceof ApiError && error.status === 409) void loadImagePlaygroundHome();
+  } finally {
+    if (epoch === state.imagePlaygroundEpoch) {
+      imagePlaygroundPruneBusy = false;
+    }
+  }
+}
+
 async function saveImagePlaygroundPreview(): Promise<void> {
   const image = state.imagePlaygroundResult;
   if (!image || image.savedAt || state.imagePlaygroundSaving || state.imagePlaygroundGenerating) return;
@@ -2510,7 +2822,7 @@ async function saveImagePlaygroundPreview(): Promise<void> {
   renderImagePlaygroundResult();
   setImagePlaygroundStatus('Saving to your private gallery…');
   try {
-    const response = await api<{ image: ImagePlaygroundImage }>(
+    const response = await api<ImagePlaygroundSaveResponse>(
       `/api/image-playground/images/${encodeURIComponent(image.id)}/save`,
       { method: 'POST' },
     );
@@ -2521,6 +2833,14 @@ async function saveImagePlaygroundPreview(): Promise<void> {
     await loadImagePlaygroundHome();
   } catch (error) {
     if (epoch !== state.imagePlaygroundEpoch) return;
+    if (error instanceof ApiError && error.code === 'gallery_full') {
+      const plan = imagePlaygroundSavePlan(error.payload);
+      if (plan) {
+        setImagePlaygroundStatus('');
+        openImagePlaygroundPruneDialog(plan, image.id);
+        return;
+      }
+    }
     const message = error instanceof Error ? error.message : 'the image could not be saved';
     if (error instanceof ApiError && (error.status === 404 || error.status === 410)) {
       state.imagePlaygroundResult = undefined;
@@ -2579,6 +2899,7 @@ async function openImagePlaygroundFull(): Promise<void> {
   imagePlaygroundFullGrid.replaceChildren();
   imagePlaygroundFullCount.textContent = '';
   await loadImagePlaygroundGallery();
+  refreshPromptDisclosures();
 }
 
 function shuffleImagePlaygroundHome(): void {
@@ -2747,9 +3068,11 @@ function makeCommunityGalleryCard(card: CommunityGalleryCard): HTMLElement {
   byline.append(avatar, name);
   body.append(byline);
 
-  const prompt = h('p', 'community-gallery-card-prompt', card.prompt);
+  const prompt = h('p', 'community-gallery-card-prompt prompt-disclosure-text', card.prompt);
   prompt.title = card.prompt;
-  body.append(prompt);
+  const promptToggle = makePromptToggle(prompt);
+  promptToggle.classList.add('community-gallery-card-prompt-toggle');
+  body.append(prompt, promptToggle);
 
   const meta = h('p', 'community-gallery-card-meta');
   meta.append(`Seed ${card.seed} · Added `);
@@ -2760,6 +3083,12 @@ function makeCommunityGalleryCard(card: CommunityGalleryCard): HTMLElement {
   body.append(meta);
 
   const actions = h('div', 'community-gallery-card-actions');
+  const copyPrompt = makePromptCopyButton(
+    'community-gallery-card-copy',
+    `Copy prompt for image by ${card.contributor.displayName}`,
+    card.prompt,
+    true,
+  );
   const download = document.createElement('a');
   download.className = 'community-gallery-card-download';
   download.href = card.downloadUrl;
@@ -2773,7 +3102,7 @@ function makeCommunityGalleryCard(card: CommunityGalleryCard): HTMLElement {
     aiCapabilityIcon(['M12 3v12', 'm7 10 5 5 5-5', 'M5 21h14']),
     document.createTextNode('Download'),
   );
-  actions.append(download);
+  actions.append(copyPrompt, download);
   if (card.viewer.canRemove) {
     const remove = h('button', 'admin-action danger community-gallery-card-remove', 'Remove');
     remove.type = 'button';
@@ -2806,6 +3135,7 @@ function renderCommunityGallery(): void {
       : `${items.length} ${items.length === 1 ? 'image' : 'images'}`;
   communityGalleryGrid.replaceChildren(...items.map(makeCommunityGalleryCard));
   communityGalleryGrid.setAttribute('aria-busy', state.communityGalleryLoading ? 'true' : 'false');
+  refreshPromptDisclosures();
 
   communityGalleryState.hidden = true;
   communityGalleryStateText.textContent = '';
@@ -3022,6 +3352,7 @@ async function openCommunityGallery(push: boolean): Promise<void> {
     return;
   }
   await loadCommunityGalleryListing({ silent: true });
+  refreshPromptDisclosures();
 }
 
 async function leaveUnavailableCommunityGallery(): Promise<void> {
@@ -8444,6 +8775,38 @@ function closeModal(modal: HTMLElement): void {
     communityRemoveCopy.textContent = '';
     communityRemoveConsequences.textContent = '';
   }
+  if (modal === imagePlaygroundPruneModal) {
+    const plan = imagePlaygroundPrunePlan;
+    const finished = imagePlaygroundPruneFinished;
+    imagePlaygroundPrunePlan = undefined;
+    imagePlaygroundPruneTargetId = undefined;
+    imagePlaygroundPruneBusy = false;
+    imagePlaygroundPruneFinished = false;
+    imagePlaygroundPruneConfirm.disabled = false;
+    imagePlaygroundPruneCancel.disabled = false;
+    imagePlaygroundPruneConfirm.textContent = 'Remove oldest and save';
+    setCommunityModalError(imagePlaygroundPruneError, '');
+    imagePlaygroundPruneImage.onerror = null;
+    imagePlaygroundPruneImage.onload = null;
+    imagePlaygroundPruneImage.removeAttribute('src');
+    imagePlaygroundPruneImage.alt = '';
+    imagePlaygroundPruneImage.hidden = true;
+    imagePlaygroundPrunePreview.hidden = true;
+    imagePlaygroundPruneTitle.textContent = 'Save and remove oldest image?';
+    imagePlaygroundPruneCopy.textContent = '';
+    imagePlaygroundPruneOldest.textContent = '';
+    imagePlaygroundPruneOldest.title = '';
+    imagePlaygroundPruneOldest.hidden = false;
+    imagePlaygroundPruneWarning.textContent = '';
+    imagePlaygroundPruneWarning.hidden = true;
+    if (plan && !finished) {
+      setImagePlaygroundStatus(
+        plan.galleryCount > plan.galleryMax
+          ? 'Not saved. Your gallery is over its limit.'
+          : 'Not saved. Your gallery is full.',
+      );
+    }
+  }
   if (modal === membersModal) {
     membersSeq += 1;
     membersData = undefined;
@@ -8662,6 +9025,7 @@ function closeAllModals(): void {
   closeModal(updateHistoryModal);
   closeModal(communityShareModal);
   closeModal(communityRemoveModal);
+  closeModal(imagePlaygroundPruneModal);
   if (!state.forcedPassword) closeModal(forcePasswordModal);
 }
 
@@ -13742,6 +14106,16 @@ imagePlaygroundForm.addEventListener('submit', (event) => {
 });
 imagePlaygroundPrompt.addEventListener('input', updateImagePlaygroundCounter);
 imagePlaygroundSave.addEventListener('click', () => void saveImagePlaygroundPreview());
+imagePlaygroundPromptToggle.addEventListener('click', () => {
+  state.imagePlaygroundPromptExpanded = !state.imagePlaygroundPromptExpanded;
+  updateImagePlaygroundResultPromptDisclosure();
+});
+imagePlaygroundPromptCopy.addEventListener('click', () => {
+  const image = state.imagePlaygroundResult;
+  if (image) void copyPromptText(image.prompt);
+});
+imagePlaygroundPruneCancel.addEventListener('click', cancelImagePlaygroundPrune);
+imagePlaygroundPruneConfirm.addEventListener('click', () => void confirmImagePlaygroundPrune());
 imagePlaygroundResultOpen.addEventListener('click', () => {
   const image = state.imagePlaygroundResult;
   if (!image) return;
@@ -13963,6 +14337,8 @@ composerFile.addEventListener('change', () => {
 window.addEventListener('resize', () => {
   if (window.innerWidth > 640) closeMobileNav();
   imageViewerResize();
+  refreshPromptDisclosures();
+  updateImagePlaygroundResultPromptDisclosure();
 });
 
 for (const button of document.querySelectorAll<HTMLButtonElement>('[data-close]')) {
@@ -13971,7 +14347,7 @@ for (const button of document.querySelectorAll<HTMLButtonElement>('[data-close]'
     if (modal) closeModal($<HTMLDivElement>(`#${modal}`));
   });
 }
-for (const modal of [newDmModal, accountModal, userEditModal, adminModal, uploadModal, roomInfoModal, notificationsModal, readByModal, filesModal, filesConfirmModal, pruneModal, pruneConfirmModal, pruneClearConfirmModal, membersModal, addMembersModal, inviteModal, rollbackModal, updateHistoryModal, communityShareModal, communityRemoveModal]) {
+for (const modal of [newDmModal, accountModal, userEditModal, adminModal, uploadModal, roomInfoModal, notificationsModal, readByModal, filesModal, filesConfirmModal, pruneModal, pruneConfirmModal, pruneClearConfirmModal, membersModal, addMembersModal, inviteModal, rollbackModal, updateHistoryModal, communityShareModal, communityRemoveModal, imagePlaygroundPruneModal]) {
   modal.addEventListener('click', (event) => {
     if (event.target === modal) closeModal(modal);
   });

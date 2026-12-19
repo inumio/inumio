@@ -86,6 +86,7 @@ import {
   deleteRoomUploads,
   deleteUserAccount,
   directoryHasNew,
+  purgeDeletedUserHousekeeping,
   findOrCreateDm,
   findRoomByName,
   findRoomInviteByHash,
@@ -380,6 +381,7 @@ export class HttpError extends Error {
   readonly code: string | undefined;
   readonly retryAfterSeconds: number | undefined;
   readonly fields: Record<string, string> | undefined;
+  readonly details: Record<string, unknown> | undefined;
   constructor(
     status: number,
     message: string,
@@ -387,6 +389,7 @@ export class HttpError extends Error {
       code?: string;
       retryAfterSeconds?: number;
       fields?: Record<string, string>;
+      details?: Record<string, unknown>;
     } = {},
   ) {
     super(message);
@@ -394,6 +397,7 @@ export class HttpError extends Error {
     this.code = options.code;
     this.retryAfterSeconds = options.retryAfterSeconds;
     this.fields = options.fields;
+    this.details = options.details;
   }
 }
 
@@ -432,6 +436,8 @@ export interface CreateAppOptions {
   visionFetch?: ImageTransport;
   /** Test override for how often a running app notices the update gate. */
   gatePollMs?: number;
+  /** Test override for how often expired unsaved image previews are swept. */
+  imagePreviewSweepMs?: number;
   /** Test override for how often the automatic update check examines its schedule. */
   updateAutoCheckPollMs?: number;
 }
@@ -948,6 +954,13 @@ export async function createApp(
   );
   updateAutoCheckTimer.unref();
   void runUpdateAutoCheck();
+  // Unsaved previews expire after 24 hours. Sweep them deterministically instead of
+  // waiting for the next member to open the Image Playground or its gallery.
+  const imagePreviewSweepTimer = setInterval(
+    () => cleanupImagePlaygroundPreviews(),
+    options.imagePreviewSweepMs ?? 10 * 60_000,
+  );
+  imagePreviewSweepTimer.unref();
   const releaseKeyConfigured = config.update.trustedKeys.some((key) => key.role === 'release');
   const installConfigured = (): boolean =>
     Boolean(updateControl && config.update.stagingDir && releaseKeyConfigured);
@@ -1218,6 +1231,11 @@ export async function createApp(
   }
 
   cleanupImagePlaygroundPreviews();
+  const purgedDeletedUsers = purgeDeletedUserHousekeeping(db);
+  const purgedDeletedRows = Object.values(purgedDeletedUsers).reduce((sum, n) => sum + n, 0);
+  if (purgedDeletedRows > 0) {
+    console.log(`removed ${purgedDeletedRows} residual row(s) for deleted accounts`);
+  }
 
   /** Private image payloads carry each saved image's current Community Gallery state. */
   function playgroundImagePayload(row: ImageRow): ImagePlaygroundImage {
@@ -3495,22 +3513,59 @@ export async function createApp(
       const user = currentUser(req);
       const id = decodePart(playgroundImageMatch[1]);
       const settings = getImagePlaygroundSettings(db, config.image);
-      const result = savePlaygroundImage(db, user.id, id, settings.galleryMax);
+      const pruneOldest = url.searchParams.get('pruneOldest') === '1';
+      const expectedPruneCountRaw = url.searchParams.get('pruneCount');
+      const expectedPruneCount =
+        expectedPruneCountRaw && /^\d+$/.test(expectedPruneCountRaw)
+          ? Number(expectedPruneCountRaw)
+          : undefined;
+      const expectedOldestId = url.searchParams.get('oldestId') || undefined;
+      const contributionsBefore = countContributionsForUser(db, user.id);
+      const result = savePlaygroundImage(db, user.id, id, settings.galleryMax, undefined, {
+        pruneOldest,
+        expectedPruneCount,
+        expectedOldestId,
+      });
       if (result.kind === 'missing') throw new HttpError(404, 'image not found');
       if (result.kind === 'expired') {
         const removed = deletePlaygroundImageForUser(db, user.id, id);
         if (removed) unlinkImagePlaygroundFiles([removed.stored_name]);
         throw new HttpError(410, 'this image preview has expired; generate it again to save it');
       }
-      if (result.kind === 'full') {
+      if (result.kind === 'disabled') {
         throw new HttpError(
           409,
-          `your gallery is full (${settings.galleryMax} images). Delete an image to save another.`,
+          'saving is disabled by the administrator (gallery limit 0)',
+          { code: 'gallery_save_disabled' },
         );
+      }
+      if (result.kind === 'full') {
+        const galleryCount = countSavedPlaygroundImages(db, user.id);
+        const pruneCount = result.pruneCount;
+        const message =
+          pruneCount === 1
+            ? `your gallery is full (${settings.galleryMax} images); confirm to remove your oldest saved image and save this one`
+            : `your gallery is over the limit (${galleryCount} saved, limit ${settings.galleryMax}); confirm to remove the ${pruneCount} oldest saved images and save this one`;
+        throw new HttpError(409, message, {
+          code: 'gallery_full',
+          details: {
+            galleryMax: settings.galleryMax,
+            galleryCount,
+            pruneCount,
+            oldest: result.oldest ? playgroundImagePayload(result.oldest) : null,
+          },
+        });
+      }
+      if (result.pruned.length > 0) {
+        unlinkImagePlaygroundFiles(result.pruned.map((item) => item.stored_name));
+        if (countContributionsForUser(db, user.id) < contributionsBefore) {
+          broadcastCommunityGallery('items');
+        }
       }
       json(res, 200, {
         image: playgroundImagePayload(result.image.row),
         alreadySaved: result.image.alreadySaved,
+        prunedCount: result.pruned.length,
       });
       return true;
     }
@@ -4746,6 +4801,12 @@ export async function createApp(
           recoveryCodesRemoved: deleted.recoveryCodesRemoved,
           channelMembershipsRemoved: deleted.channelMembershipsRemoved,
           dmMembershipsKept: deleted.dmMembershipsKept,
+          notificationsRemoved: deleted.notificationsRemoved,
+          notificationSettingsRemoved: deleted.notificationSettingsRemoved,
+          readReceiptsRemoved: deleted.readReceiptsRemoved,
+          directoryViewsRemoved: deleted.directoryViewsRemoved,
+          communityPreferencesRemoved: deleted.communityPreferencesRemoved,
+          communityViewsRemoved: deleted.communityViewsRemoved,
           avatarRemoved: Boolean(deleted.avatarFile),
         });
         return true;
@@ -5616,7 +5677,12 @@ export async function createApp(
         json(
           res,
           error.status,
-          { error: error.message, ...(error.code ? { code: error.code } : {}), ...(error.fields ? { fields: error.fields } : {}) },
+          {
+            ...(error.details ?? {}),
+            error: error.message,
+            ...(error.code ? { code: error.code } : {}),
+            ...(error.fields ? { fields: error.fields } : {}),
+          },
           headers,
         );
       } else if (error instanceof UploadError) {
@@ -5672,6 +5738,7 @@ export async function createApp(
     },
     async close(): Promise<void> {
       clearInterval(updateAutoCheckTimer);
+      clearInterval(imagePreviewSweepTimer);
       if (gateTimer) clearInterval(gateTimer);
       typing.close();
       presence.close();

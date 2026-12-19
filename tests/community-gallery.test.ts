@@ -15,6 +15,7 @@ import {
   type TestContext,
 } from './helpers.js';
 import { repoRoot } from '../src/server/config.js';
+import { purgeDeletedUserHousekeeping } from '../src/server/store.js';
 import {
   createPlaygroundImage,
   savePlaygroundImage,
@@ -836,19 +837,106 @@ test('account deletion removes own cards and files from the public gallery', asy
     assert.equal((await share(f.context, f.aliceCookie, imageId)).status, 200);
     const file = path.join(f.context.dir, 'uploads', 'image-playground', `${imageId}.png`);
     assert.equal((await listing(f.context, f.bobCookie)).items.length, 1);
+    await request(f.context, '/api/community-gallery/preference', {
+      method: 'POST',
+      cookie: f.aliceCookie,
+      body: { sort: 'oldest' },
+    });
+    await request(f.context, '/api/community-gallery/seen', {
+      method: 'POST',
+      cookie: f.aliceCookie,
+      body: { marker: 0 },
+    });
+    await request(f.context, '/api/directory/seen', {
+      method: 'POST',
+      cookie: f.aliceCookie,
+    });
 
     const deleted = await request(f.context, `/api/admin/users/${f.alice.id}`, {
       method: 'DELETE',
       cookie: f.adminCookie,
     });
     assert.equal(deleted.status, 200);
+    const deletedBody = deleted.body as {
+      communityPreferencesRemoved?: number;
+      communityViewsRemoved?: number;
+      directoryViewsRemoved?: number;
+    };
+    assert.equal(deletedBody.communityPreferencesRemoved, 1);
+    assert.equal(deletedBody.communityViewsRemoved, 1);
+    assert.equal(deletedBody.directoryViewsRemoved, 1);
     assert.equal(fs.existsSync(file), false);
     assert.equal((await listing(f.context, f.bobCookie)).items.length, 0);
-    assert.equal(
-      (f.context.app.db.prepare('SELECT COUNT(*) AS n FROM community_gallery_items').get() as {
-        n: number;
-      }).n,
-      0,
+    for (const table of [
+      'community_gallery_items',
+      'community_gallery_preferences',
+      'community_gallery_views',
+      'directory_views',
+    ]) {
+      assert.equal(
+        (f.context.app.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as {
+          n: number;
+        }).n,
+        0,
+        `${table} should be empty after account deletion`,
+      );
+    }
+  } finally {
+    await destroyTestApp(f.context);
+  }
+});
+
+test('residual per-user rows for already-deleted accounts are purged at startup', async () => {
+  const f = await fixture();
+  try {
+    for (const cookie of [f.aliceCookie, f.bobCookie]) {
+      await request(f.context, '/api/community-gallery/preference', {
+        method: 'POST',
+        cookie,
+        body: { sort: 'newest' },
+      });
+      await request(f.context, '/api/community-gallery/seen', {
+        method: 'POST',
+        cookie,
+        body: { marker: 0 },
+      });
+      await request(f.context, '/api/directory/seen', { method: 'POST', cookie });
+      await request(f.context, '/api/notifications', {
+        method: 'PATCH',
+        cookie,
+        body: { alertLevel: 'mentions' },
+      });
+    }
+
+    // Simulate a tombstone written by an older build that left the rows behind.
+    f.context.app.db
+      .prepare('UPDATE users SET deleted_at = ? WHERE id = ?')
+      .run(new Date().toISOString(), f.alice.id);
+
+    const purged = purgeDeletedUserHousekeeping(f.context.app.db);
+    assert.equal(purged.communityPreferencesRemoved, 1);
+    assert.equal(purged.communityViewsRemoved, 1);
+    assert.equal(purged.directoryViewsRemoved, 1);
+    assert.equal(purged.notificationSettingsRemoved, 1);
+
+    for (const table of [
+      'community_gallery_preferences',
+      'community_gallery_views',
+      'directory_views',
+      'user_notification_settings',
+    ]) {
+      const aliceRows = f.context.app.db
+        .prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE user_id = ?`)
+        .get(f.alice.id) as { n: number };
+      const bobRows = f.context.app.db
+        .prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE user_id = ?`)
+        .get(f.bob.id) as { n: number };
+      assert.equal(aliceRows.n, 0, `${table} must be cleared for the tombstone`);
+      assert.equal(bobRows.n, 1, `${table} must keep live-account data`);
+    }
+    assert.ok(
+      f.context.app.db.prepare('SELECT deleted_at FROM users WHERE id = ?').get(f.alice.id),
+      'the tombstone itself is retained',
     );
   } finally {
     await destroyTestApp(f.context);
@@ -978,6 +1066,12 @@ test('UI shell places the gallery icon after the camera and keeps the hint and m
   assert.match(markup, /id="admin-community-sort"/);
   assert.match(markup, /id="admin-community-max"/);
   assert.match(markup, /id="admin-community-blocked"/);
+  assert.match(markup, /id="image-playground-prune-modal"/);
+  assert.match(markup, /role="alertdialog"[^>]*aria-labelledby="image-playground-prune-title"/);
+  assert.match(markup, /id="image-playground-prune-cancel"[^>]*>Cancel</);
+  assert.match(markup, /id="image-playground-prune-confirm"[^>]*>Remove oldest and save</);
+  assert.match(markup, /id="image-playground-prompt-toggle"/);
+  assert.match(markup, /id="image-playground-prompt-copy"[^>]*>Copy prompt</);
 
   const client = fs.readFileSync(path.join(repoRoot, 'src/client/app.ts'), 'utf8');
   assert.match(client, /'Community Gallery, new images'/);
@@ -987,9 +1081,15 @@ test('UI shell places the gallery icon after the camera and keeps the hint and m
   assert.match(client, /Delete permanently removes your private image, the public contribution, and the file/);
   assert.match(client, /private copy and file stay unchanged/);
   assert.match(client, /owner cannot share this image again until an administrator allows it/);
+  assert.match(client, /pruneOldest: '1'/);
+  assert.match(client, /pruneCount: String\(plan\.pruneCount\)/);
+  assert.match(client, /refreshPromptDisclosures/);
+  assert.match(client, /copyPromptText/);
   // Prompts and profile text are rendered as text, never parsed as HTML.
   assert.equal(client.includes('innerHTML'), false);
   const css = fs.readFileSync(path.join(repoRoot, 'public/styles.css'), 'utf8');
+  assert.match(css, /\.prompt-copy-button/);
+  assert.match(css, /\.image-playground-prune-copy/);
   const mobile = css.slice(css.indexOf('@media (max-width: 640px)'));
   assert.equal(/community-gallery-card-download[^{]*\{\s*display:\s*none/s.test(mobile), false);
 });

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { networkFailureDetail } from './network.js';
 import { imageWorkflowSettings, workflowForGeneration } from './workflows.js';
 
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -40,7 +41,7 @@ function pngDimensions(bytes: Buffer): { width: number; height: number } {
   const width = view.getUint32(16);
   const height = view.getUint32(20);
   if (width < 1 || height < 1 || width > 16384 || height > 16384) {
-    throw new ImageGenerationError('ComfyUI returned a PNG with unusable dimensions');
+    throw new ImageGenerationError('The image service returned an image with unusable dimensions.');
   }
   return { width, height };
 }
@@ -59,7 +60,7 @@ function seedForRequest(seed: number | undefined): number {
 async function responseBytes(response: Response): Promise<Buffer> {
   const declared = Number(response.headers.get('content-length') ?? '');
   if (Number.isFinite(declared) && declared > MAX_IMAGE_BYTES) {
-    throw new ImageGenerationError('ComfyUI returned an image that is too large');
+    throw new ImageGenerationError('The image service returned an image that is too large.');
   }
   const stream = response.body;
   if (!stream) return Buffer.alloc(0);
@@ -73,7 +74,7 @@ async function responseBytes(response: Response): Promise<Buffer> {
     size += chunk.byteLength;
     if (size > MAX_IMAGE_BYTES) {
       await reader.cancel();
-      throw new ImageGenerationError('ComfyUI returned an image that is too large');
+      throw new ImageGenerationError('The image service returned an image that is too large.');
     }
     chunks.push(chunk);
   }
@@ -109,10 +110,10 @@ export async function generateImage(options: GenerateImageOptions): Promise<Gene
       body: JSON.stringify({ prompt: prepared.graph }),
       signal: AbortSignal.timeout(Math.min(remaining(), 20_000)),
     });
-    if (!started.ok) throw new ImageGenerationError(`ComfyUI /prompt HTTP ${started.status}`);
+    if (!started.ok) throw new ImageGenerationError(`The image service returned an error (HTTP ${started.status}).`);
     const queued = (await started.json()) as { prompt_id?: unknown };
     const id = typeof queued.prompt_id === 'string' ? queued.prompt_id : '';
-    if (!id) throw new ImageGenerationError('ComfyUI did not name the job it started');
+    if (!id) throw new ImageGenerationError('The image service did not start a job.');
 
     let image: { filename: string; subfolder: string; type: string } | undefined;
     let firstPoll = true;
@@ -128,7 +129,7 @@ export async function generateImage(options: GenerateImageOptions): Promise<Gene
       const job = payload[id];
       if (!job) continue;
       if (job.status?.status_str === 'error') {
-        throw new ImageGenerationError('ComfyUI reported a failed job');
+        throw new ImageGenerationError('The image service could not generate this image.');
       }
       const candidate = job.outputs?.[prepared.outputNode]?.images?.[0];
       if (candidate && typeof candidate.filename === 'string') {
@@ -140,17 +141,17 @@ export async function generateImage(options: GenerateImageOptions): Promise<Gene
         break;
       }
     }
-    if (!image) throw new ImageGenerationError('ComfyUI did not finish the image in time', true);
+    if (!image) throw new ImageGenerationError('The image service did not finish in time. Try again in a moment.', true);
 
     const view =
       `${base}/view?filename=${encodeURIComponent(image.filename)}` +
       `&subfolder=${encodeURIComponent(image.subfolder)}&type=${encodeURIComponent(image.type)}`;
     const bytesResponse = await timedFetch(view);
     if (!bytesResponse.ok) {
-      throw new ImageGenerationError(`ComfyUI /view HTTP ${bytesResponse.status}`);
+      throw new ImageGenerationError(`The image service returned an error (HTTP ${bytesResponse.status}).`);
     }
     const bytes = await responseBytes(bytesResponse);
-    if (!isPng(bytes)) throw new ImageGenerationError('ComfyUI returned something that is not a PNG');
+    if (!isPng(bytes)) throw new ImageGenerationError('The image service returned an unusable image.');
     const dimensions = pngDimensions(bytes);
     return {
       bytes,
@@ -162,10 +163,10 @@ export async function generateImage(options: GenerateImageOptions): Promise<Gene
   } catch (error) {
     if (error instanceof ImageGenerationError) throw error;
     if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
-      throw new ImageGenerationError('ComfyUI did not answer in time', true);
+      throw new ImageGenerationError('The image service did not answer in time. Try again in a moment.', true);
     }
     throw new ImageGenerationError(
-      error instanceof Error ? `ComfyUI request failed: ${error.message}` : 'ComfyUI request failed',
+      `The image service could not be reached — ${networkFailureDetail(error)}.`,
     );
   }
 }

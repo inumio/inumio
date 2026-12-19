@@ -1,4 +1,5 @@
 import type { DB } from '../server/db.js';
+import { networkFailureDetail } from './network.js';
 import type {
   ImageGenerationUnavailableReason,
   ImagePlaygroundSettings,
@@ -210,10 +211,9 @@ export async function checkImageService(
     };
   } catch (error) {
     const ms = Date.now() - started;
-    const name = error instanceof Error ? error.name : 'no answer';
     return {
       verdict: 'invalid',
-      detail: `No answer from ComfyUI at /system_stats — ${name === 'TimeoutError' ? 'the connection timed out' : name}.`,
+      detail: `ComfyUI could not be reached at /system_stats — ${networkFailureDetail(error)}.`,
       ms,
     };
   }
