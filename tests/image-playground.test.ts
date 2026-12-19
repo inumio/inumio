@@ -234,6 +234,15 @@ test('generation uses the independent ComfyUI workflow and creates no chat recor
   assert.equal(owned.headers.get('x-content-type-options'), 'nosniff');
   assert.deepEqual([...Buffer.from(await owned.arrayBuffer()).subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
 
+  const download = await fetch(`${context.baseUrl}${image.imageUrl}?download=1`, {
+    headers: { Cookie: aliceSession.cookie },
+  });
+  assert.equal(download.status, 200);
+  assert.match(
+    download.headers.get('content-disposition') ?? '',
+    /^attachment; filename\*=UTF-8''image-123456\.png$/,
+  );
+
   assert.equal((await content(context, undefined, image)).status, 401);
   assert.equal((await content(context, bobSession.cookie, image)).status, 404);
   assert.equal((await content(context, adminSession.cookie, image)).status, 404);

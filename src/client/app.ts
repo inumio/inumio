@@ -2176,6 +2176,20 @@ function makeImagePlaygroundCard(
   );
   copy.append(prompt, meta);
   footer.append(copy);
+  const download = document.createElement('a');
+  download.className = 'image-playground-card-download';
+  download.href = `${image.imageUrl}?download=1`;
+  download.download = image.filename;
+  download.title = `Download ${image.filename}`;
+  download.setAttribute('aria-label', `Download image with seed ${image.seed}`);
+  download.append(
+    aiCapabilityIcon([
+      'M12 3v12',
+      'm7 10 5 5 5-5',
+      'M5 21h14',
+    ]),
+  );
+  footer.append(download);
   if (options.remove) {
     const remove = h('button', 'admin-action danger image-playground-card-remove', 'Remove');
     remove.type = 'button';

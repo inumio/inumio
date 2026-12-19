@@ -3116,11 +3116,12 @@ export async function createApp(
       } catch {
         throw new HttpError(404, 'image not found');
       }
+      const disposition = url.searchParams.get('download') === '1' ? 'attachment' : 'inline';
       res.writeHead(200, {
         ...SECURITY_HEADERS,
         'Content-Type': row.mime,
         'Content-Length': data.length,
-        'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(row.filename)}`,
+        'Content-Disposition': `${disposition}; filename*=UTF-8''${encodeURIComponent(row.filename)}`,
         'Cache-Control': 'private, no-store',
       });
       res.end(req.method === 'HEAD' ? undefined : data);
