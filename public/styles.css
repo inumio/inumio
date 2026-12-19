@@ -1132,6 +1132,40 @@ button {
   padding: var(--message-padding-y) var(--message-gutter-right) var(--message-padding-y) var(--message-gutter-left);
 }
 
+/* A same-author run keeps one avatar/name heading; its follow-ups align under the body. */
+.message.message-group-start {
+  padding-bottom: 2px;
+}
+
+.message.message-group-continuation {
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+
+.message.message-group-continuation.message-group-end {
+  padding-bottom: var(--message-padding-y);
+}
+
+.message.message-group-continuation .message-avatar {
+  display: none;
+}
+
+/* Keep the author/time available to assistive tech without drawing a second header. */
+.message.message-group-continuation .message-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 .message.message-highlight {
   background: #fff6d6;
   transition: background 0.3s ease-out;

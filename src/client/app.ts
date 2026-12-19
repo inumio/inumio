@@ -42,7 +42,9 @@ import {
   MESSAGE_COUNTER_VISIBLE_AT,
   MESSAGE_MAX,
   messageCharacterCount,
+  messageGroupPositions,
   messageLengthProblem,
+  type MessageGroupPosition,
 } from '../shared/messages.js';
 import { MAX_ATTACHMENTS_PER_MESSAGE } from '../shared/uploads.js';
 import {
@@ -4639,6 +4641,43 @@ function makeMessageMoreButton(menu: HTMLElement): HTMLButtonElement {
   return more;
 }
 
+const MESSAGE_GROUP_CLASSES = [
+  'message-group-start',
+  'message-group-continuation',
+  'message-group-end',
+] as const;
+
+/**
+ * Put one message into its visual position within a same-author run. The body stays
+ * aligned with the group heading; only the repeated avatar and heading disappear.
+ */
+function setMessageGroupPosition(element: HTMLElement, position: MessageGroupPosition): void {
+  element.classList.remove(...MESSAGE_GROUP_CLASSES);
+  if (position === 'start') element.classList.add('message-group-start');
+  if (position === 'middle' || position === 'end') {
+    element.classList.add('message-group-continuation');
+  }
+  if (position === 'end') element.classList.add('message-group-end');
+  // A hidden username button must not remain a tab stop for keyboard users.
+  const username = element.querySelector<HTMLButtonElement>('.message-username');
+  if (username) {
+    if (position === 'middle' || position === 'end') username.tabIndex = -1;
+    else username.removeAttribute('tabindex');
+  }
+}
+
+function syncMessageGrouping(): void {
+  const positions = messageGroupPositions(state.messages);
+  const byId = new Map<string, MessageGroupPosition>();
+  state.messages.forEach((message, index) => {
+    byId.set(message.id, positions[index] ?? 'single');
+  });
+  for (const element of messageList.querySelectorAll<HTMLElement>('.message')) {
+    const position = element.dataset.messageId ? byId.get(element.dataset.messageId) : undefined;
+    if (position) setMessageGroupPosition(element, position);
+  }
+}
+
 function makeMessageElement(message: Message): HTMLDivElement {
   const element = h('div', 'message');
   element.dataset.messageId = message.id;
@@ -4820,6 +4859,7 @@ function renderMessages(): void {
     }
     messageList.append(makeMessageElement(message));
   }
+  syncMessageGrouping();
 }
 
 async function loadOlder(): Promise<void> {
@@ -4939,6 +4979,7 @@ function appendMessage(message: Message): void {
   const empty = messageList.querySelector('.empty-room');
   if (empty) empty.remove();
   messageList.append(makeMessageElement(message));
+  syncMessageGrouping();
   if (shouldScroll) scrollToBottom();
   if (ownMessage) {
     syncUnreadDivider();
