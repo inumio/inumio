@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   closeSocket,
   connectSocket,
@@ -188,6 +191,26 @@ test('standard presets and the custom row are independent, and every socket hear
     getEmojiDisplaySize(context.app.db),
     display(36, 28, 'custom', 36, 28),
   );
+});
+
+test('the picker emoji size applies to every emoji in the picker', () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const css = fs.readFileSync(path.join(repoRoot, 'public', 'styles.css'), 'utf8');
+  const rule = (selector: string): string => {
+    const start = css.indexOf(`${selector} {`);
+    assert.ok(start >= 0, `${selector} exists`);
+    return css.slice(start, css.indexOf('}', start) + 1);
+  };
+
+  // Standard sprites and uploaded images share the picker box instead of standard
+  // emoji staying at the old fixed 28 px preview.
+  for (const selector of ['.emoji-picker-item .emoji', '.emoji-picker-item img.emoji-custom']) {
+    const block = rule(selector);
+    assert.match(block, /width:\s*var\(--picker-emoji-width, 28px\)/);
+    assert.match(block, /height:\s*var\(--picker-emoji-height, 28px\)/);
+  }
+  assert.match(rule('.emoji-picker-grid'), /var\(--picker-emoji-width, 28px\)/);
+  assert.match(rule('.emoji-picker-grid'), /var\(--picker-emoji-height, 28px\)/);
 });
 
 test('invalid emoji display dimensions are refused', async (t) => {

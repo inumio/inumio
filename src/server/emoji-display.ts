@@ -11,7 +11,7 @@ import {
 const KEY = 'emoji_display';
 
 /**
- * The workspace's emoji boxes: standard and custom chat-message emoji, plus custom emoji in
+ * The workspace's emoji boxes: standard and custom chat-message emoji, plus every emoji in
  * the picker. This is a display setting, not a message property: every client applies the
  * same widths and heights, while the typeahead keeps its own fixed preview size.
  */
@@ -34,7 +34,7 @@ export function getEmojiDisplaySize(db: DB): EmojiDisplaySize {
     // A row written before the custom lever existed had one box for both sets.
     const customWidth = parsed.customWidth === undefined ? width : Number(parsed.customWidth);
     const customHeight = parsed.customHeight === undefined ? height : Number(parsed.customHeight);
-    // The picker's custom emoji always had their own fixed 28 px preview before this lever.
+    // The picker's emoji always had their own fixed 28 px preview before this lever.
     const pickerCustomWidth = parsed.pickerCustomWidth === undefined
       ? DEFAULT_PICKER_CUSTOM_EMOJI_SIZE
       : Number(parsed.pickerCustomWidth);

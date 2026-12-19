@@ -10,10 +10,10 @@ import type { CustomEmoji } from './types.js';
 
 export const MAX_CUSTOM_EMOJI_ALIASES = 12;
 export const EMOJI_NAME_LENGTH = 64;
-/** The chat-message emoji boxes and the picker's custom emoji box. */
+/** The chat-message emoji boxes and the emoji picker box. */
 export const EMOJI_DISPLAY_MIN = 8;
 export const EMOJI_DISPLAY_MAX = 128;
-/** The picker's custom emoji keep their historical 28 px preview unless an admin changes it. */
+/** The picker emoji keep their historical 28 px preview unless an admin changes it. */
 export const DEFAULT_PICKER_CUSTOM_EMOJI_SIZE = 28;
 export type EmojiSizePreset = 'small' | 'medium' | 'large' | 'custom';
 export interface EmojiDisplaySize {
@@ -24,7 +24,7 @@ export interface EmojiDisplaySize {
   /** Uploaded custom emoji; independent of the standard preset. */
   customWidth: number;
   customHeight: number;
-  /** Uploaded custom emoji in the picker; independent of every message box. */
+  /** Every emoji in the picker; independent of every message box. */
   pickerCustomWidth: number;
   pickerCustomHeight: number;
 }

@@ -6454,8 +6454,8 @@ function addEmojiRecent(entry: EmojiEntry): void {
 
 function applyEmojiDisplay(display: EmojiDisplaySize): void {
   // A server from before the custom lever has no customWidth/Height; fall back to the
-  // standard box exactly like the server's own old-row fallback. The picker's custom
-  // emoji size came later, so an older server falls back to its fixed 28 px preview.
+  // standard box exactly like the server's own old-row fallback. The picker's emoji size
+  // came later, so an older server falls back to its fixed 28 px preview.
   const customWidth = Number.isFinite(display.customWidth) ? display.customWidth : display.width;
   const customHeight = Number.isFinite(display.customHeight)
     ? display.customHeight
@@ -6485,9 +6485,12 @@ function applyEmojiDisplay(display: EmojiDisplaySize): void {
     '--picker-custom-emoji-height',
     `${pickerCustomHeight}px`,
   );
+  document.documentElement.style.setProperty('--picker-emoji-width', `${pickerCustomWidth}px`);
+  document.documentElement.style.setProperty('--picker-emoji-height', `${pickerCustomHeight}px`);
   document.body.dataset.emojiSize = display.preset;
   document.body.dataset.customEmojiSize = `${customWidth}x${customHeight}`;
   document.body.dataset.pickerCustomEmojiSize = `${pickerCustomWidth}x${pickerCustomHeight}`;
+  document.body.dataset.pickerEmojiSize = `${pickerCustomWidth}x${pickerCustomHeight}`;
   if (!adminEmojiSection.hidden) renderEmojiSizeSection();
 }
 
@@ -6513,7 +6516,7 @@ function renderEmojiSizeSection(): void {
   customEmojiSizeCurrent.textContent =
     `Custom ${display.customWidth} × ${display.customHeight} px`;
   pickerCustomEmojiSizeCurrent.textContent =
-    `Picker custom ${display.pickerCustomWidth} × ${display.pickerCustomHeight} px`;
+    `Picker emoji ${display.pickerCustomWidth} × ${display.pickerCustomHeight} px`;
   emojiSizeWidth.value = String(display.width);
   emojiSizeHeight.value = String(display.height);
   customEmojiSizeWidth.value = String(display.customWidth);
@@ -6630,7 +6633,7 @@ async function saveEmojiDisplay(
     applyEmojiDisplay(payload.display);
     setStatus(
       target === 'pickerCustom'
-        ? `Picker custom emoji are now ${payload.display.pickerCustomWidth} × ${payload.display.pickerCustomHeight} px.`
+        ? `Picker emoji are now ${payload.display.pickerCustomWidth} × ${payload.display.pickerCustomHeight} px.`
         : target === 'custom'
           ? `Custom emoji are now ${payload.display.customWidth} × ${payload.display.customHeight} px.`
           : `Standard emoji are now ${payload.display.width} × ${payload.display.height} px.`,
