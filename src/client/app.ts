@@ -137,7 +137,14 @@ import type {
   UpdateUploadView,
 } from '../shared/updater.js';
 import { typingNames } from '../shared/typing.js';
-import { isSafeHref, parseRichText, type RichToken } from '../shared/richtext.js';
+import {
+  isSafeHref,
+  parseMarkdown,
+  parsePlainText,
+  parseRichText,
+  type MarkdownBlock,
+  type RichToken,
+} from '../shared/richtext.js';
 
 class ApiError extends Error {
   readonly status: number;
@@ -268,6 +275,7 @@ interface ServerInfo {
 
 interface ClientSettings {
   detailedReadReceipts: boolean;
+  markdownEnabled: boolean;
 }
 
 interface State {
@@ -354,6 +362,9 @@ interface State {
   /** Server-side Detailed Read Receipts switch; default on. */
   detailedReadReceipts: boolean;
   adminDetailedReadReceipts?: boolean;
+  /** Server-side Markdown rendering switch; default on. */
+  markdownEnabled: boolean;
+  adminMarkdownEnabled?: boolean;
   serverInfo?: ServerInfo;
   adminUpdates?: AdminUpdatesView;
   adminUpdateControl?: UpdateControllerView;
@@ -429,6 +440,7 @@ const state: State = {
   adminAiChecks: {},
   adminAiTimers: {},
   detailedReadReceipts: true,
+  markdownEnabled: true,
   media: {
     allowImages: true,
     allowVideo: true,
@@ -913,6 +925,9 @@ const chatMediaSave = $<HTMLButtonElement>('#chat-media-save');
 const chatDetailedReadReceipts = $<HTMLInputElement>('#chat-detailed-read-receipts');
 const chatReadReceiptsSave = $<HTMLButtonElement>('#chat-read-receipts-save');
 const chatReadReceiptsNote = $<HTMLParagraphElement>('#chat-read-receipts-note');
+const chatMarkdownEnabled = $<HTMLInputElement>('#chat-markdown-enabled');
+const chatMarkdownSave = $<HTMLButtonElement>('#chat-markdown-save');
+const chatMarkdownNote = $<HTMLParagraphElement>('#chat-markdown-note');
 const AI_BADGE_FIELDS = new Set(['AI_Base_URL', 'AI_API_Key', 'AI_Model']);
 const AI_BADGE_WORDS: Record<FieldCheck['verdict'], string> = {
   valid: 'Valid',
@@ -4238,7 +4253,7 @@ function makeMessageLink(token: Extract<RichToken, { type: 'link' }>): Node {
   return link;
 }
 
-/** Render parsed tokens: emoji and mentions in text, real elements for bold and links. */
+/** Render parsed tokens: emoji and mentions in text, real elements for formatting and links. */
 function appendRichTokens(target: HTMLElement, tokens: RichToken[], mentions: Set<string>): void {
   for (const token of tokens) {
     if (token.type === 'text') appendEmojiText(target, token.text, mentions);
@@ -4246,16 +4261,121 @@ function appendRichTokens(target: HTMLElement, tokens: RichToken[], mentions: Se
       const strong = h('strong');
       appendRichTokens(strong, token.children, mentions);
       target.append(strong);
+    } else if (token.type === 'emphasis') {
+      const emphasis = h('em');
+      appendRichTokens(emphasis, token.children, mentions);
+      target.append(emphasis);
+    } else if (token.type === 'strike') {
+      const strike = h('del');
+      appendRichTokens(strike, token.children, mentions);
+      target.append(strike);
+    } else if (token.type === 'code') {
+      target.append(h('code', 'message-code', token.text));
     } else target.append(makeMessageLink(token));
+  }
+}
+
+function appendMarkdownBlocks(
+  target: HTMLElement,
+  blocks: MarkdownBlock[],
+  mentions: Set<string>,
+): void {
+  for (const block of blocks) {
+    if (block.type === 'paragraph') {
+      const paragraph = h('div', 'markdown-paragraph');
+      if (block.lines.length === 0) paragraph.append(h('div', 'message-line'));
+      for (const line of block.lines) {
+        const lineElement = h('div', 'message-line');
+        appendRichTokens(lineElement, line, mentions);
+        paragraph.append(lineElement);
+      }
+      target.append(paragraph);
+    } else if (block.type === 'heading') {
+      const heading = document.createElement(`h${block.level}`);
+      heading.className = 'markdown-heading';
+      appendRichTokens(heading, block.inlines, mentions);
+      target.append(heading);
+    } else if (block.type === 'code') {
+      const pre = h('pre', 'markdown-code');
+      if (block.language) pre.dataset.language = block.language;
+      const code = h('code');
+      code.textContent = block.text;
+      pre.append(code);
+      target.append(pre);
+    } else if (block.type === 'quote') {
+      const quote = h('blockquote', 'markdown-quote');
+      appendMarkdownBlocks(quote, block.blocks, mentions);
+      target.append(quote);
+    } else if (block.type === 'list') {
+      const list = document.createElement(block.ordered ? 'ol' : 'ul');
+      list.className = 'markdown-list';
+      if (block.ordered && block.start !== 1) list.setAttribute('start', String(block.start));
+      for (const item of block.items) {
+        const itemElement = document.createElement('li');
+        if (item.checked !== undefined) {
+          itemElement.className = 'markdown-task-item';
+          const checkbox = document.createElement('input');
+          checkbox.type = 'checkbox';
+          checkbox.checked = item.checked;
+          checkbox.disabled = true;
+          checkbox.className = 'markdown-task-checkbox';
+          checkbox.setAttribute('aria-label', item.checked ? 'Completed task' : 'Open task');
+          itemElement.append(checkbox);
+        }
+        appendMarkdownBlocks(itemElement, item.blocks, mentions);
+        list.append(itemElement);
+      }
+      target.append(list);
+    } else if (block.type === 'table') {
+      const wrap = h('div', 'markdown-table-wrap');
+      const table = h('table', 'markdown-table');
+      const thead = document.createElement('thead');
+      const headRow = document.createElement('tr');
+      block.header.forEach((cell, column) => {
+        const cellElement = document.createElement('th');
+        cellElement.scope = 'col';
+        const align = block.align[column] ?? null;
+        if (align) cellElement.style.textAlign = align;
+        appendRichTokens(cellElement, cell, mentions);
+        headRow.append(cellElement);
+      });
+      thead.append(headRow);
+      table.append(thead);
+      if (block.rows.length > 0) {
+        const tbody = document.createElement('tbody');
+        for (const row of block.rows) {
+          const rowElement = document.createElement('tr');
+          row.forEach((cell, column) => {
+            const cellElement = document.createElement('td');
+            const align = block.align[column] ?? null;
+            if (align) cellElement.style.textAlign = align;
+            appendRichTokens(cellElement, cell, mentions);
+            rowElement.append(cellElement);
+          });
+          tbody.append(rowElement);
+        }
+        table.append(tbody);
+      }
+      wrap.append(table);
+      target.append(wrap);
+    } else if (block.type === 'rule') {
+      target.append(h('hr', 'markdown-rule'));
+    }
   }
 }
 
 function renderMessageBody(message: Message): HTMLDivElement {
   const mentions = new Set(message.mentions.map((mention) => mention.username.toLowerCase()));
   const wrapper = h('div', 'message-body');
+  if (state.markdownEnabled) {
+    const blocks = parseMarkdown(message.body);
+    appendMarkdownBlocks(wrapper, blocks, mentions);
+    if (blocks.length === 0) wrapper.append(h('div', 'message-line'));
+    return wrapper;
+  }
   for (const line of message.body.split('\n')) {
     const lineElement = h('div', 'message-line');
-    appendRichTokens(lineElement, parseRichText(line), mentions);
+    appendRichTokens(lineElement, parsePlainText(line), mentions);
     wrapper.append(lineElement);
   }
   return wrapper;
@@ -5283,6 +5403,14 @@ function applyDetailedReadReceipts(detailed: boolean): void {
   }
 }
 
+function applyMarkdownEnabled(enabled: boolean): void {
+  const changed = state.markdownEnabled !== enabled;
+  state.markdownEnabled = enabled;
+  state.adminMarkdownEnabled = enabled;
+  if (!adminChatSection.hidden) chatMarkdownEnabled.checked = enabled;
+  if (changed && state.room) rerenderPreservingScroll();
+}
+
 function handleSocketMessage(payload: SocketEvent): void {
   if (payload.type === 'ready') {
     if (payload.user) {
@@ -5293,6 +5421,9 @@ function handleSocketMessage(payload: SocketEvent): void {
     if (payload.detailedReadReceipts !== undefined) {
       applyDetailedReadReceipts(payload.detailedReadReceipts);
     }
+    if (payload.markdownEnabled !== undefined) {
+      applyMarkdownEnabled(payload.markdownEnabled);
+    }
     return;
   }
   if (payload.type === 'read_point' && payload.roomId) {
@@ -5301,6 +5432,10 @@ function handleSocketMessage(payload: SocketEvent): void {
   }
   if (payload.type === 'read_receipts_changed') {
     applyDetailedReadReceipts(Boolean(payload.detailedReadReceipts));
+    return;
+  }
+  if (payload.type === 'markdown_changed') {
+    applyMarkdownEnabled(Boolean(payload.markdownEnabled));
     return;
   }
   if (payload.type === 'presence' && payload.state) {
@@ -5553,6 +5688,9 @@ async function startApp(
   roomHeader.hidden = false;
   if (settings?.detailedReadReceipts !== undefined) {
     state.detailedReadReceipts = settings.detailedReadReceipts;
+  }
+  if (settings?.markdownEnabled !== undefined) {
+    state.markdownEnabled = settings.markdownEnabled;
   }
   state.user = user;
   state.userStates.clear();
@@ -12500,6 +12638,7 @@ function switchAdminTab(tab: 'rooms' | 'users' | 'ai' | 'image-playground' | 'ch
   if (tab === 'chat' && !state.adminChatMedia) void loadAdminChatMedia();
   if (tab === 'chat') void loadAdminTimezone();
   if (tab === 'chat') void loadAdminReadReceipts();
+  if (tab === 'chat') void loadAdminMarkdown();
   if (tab === 'emoji') void loadAdminEmoji();
   if (tab === 'server') {
     void loadServerInfo();
@@ -12675,6 +12814,39 @@ async function saveAdminReadReceipts(): Promise<void> {
     showToast('Read receipt settings saved.');
   } catch (error) {
     handleApiError(error, 'could not save read receipt settings');
+  }
+}
+
+function renderChatMarkdownNote(enabled: boolean): void {
+  chatMarkdownNote.textContent = enabled
+    ? 'Markdown is on: headings, emphasis, lists, tables, code and safe links render in messages from people and the assistant.'
+    : 'Markdown is off: messages show their literal text. Bare web addresses still become links.';
+}
+
+async function loadAdminMarkdown(): Promise<void> {
+  try {
+    const response = await api<{ enabled: boolean }>('/api/admin/chat/markdown');
+    state.adminMarkdownEnabled = response.enabled;
+    chatMarkdownEnabled.checked = response.enabled;
+    renderChatMarkdownNote(response.enabled);
+  } catch (error) {
+    handleApiError(error, 'could not load markdown settings');
+  }
+}
+
+async function saveAdminMarkdown(): Promise<void> {
+  try {
+    const enabled = chatMarkdownEnabled.checked;
+    const response = await api<{ enabled: boolean }>('/api/admin/chat/markdown', {
+      method: 'PATCH',
+      body: JSON.stringify({ enabled }),
+    });
+    state.adminMarkdownEnabled = response.enabled;
+    applyMarkdownEnabled(response.enabled);
+    renderChatMarkdownNote(response.enabled);
+    showToast('Markdown settings saved.');
+  } catch (error) {
+    handleApiError(error, 'could not save markdown settings');
   }
 }
 
@@ -14414,6 +14586,7 @@ async function submitRecovery(): Promise<void> {
         user: PublicUser;
         states?: UserState[];
         detailedReadReceipts?: boolean;
+        markdownEnabled?: boolean;
         pendingRegistrations?: number;
       } & AccountSecurity
     >('/api/auth/recover', {
@@ -14423,7 +14596,10 @@ async function submitRecovery(): Promise<void> {
     await startApp(response.user, response.states ?? [], {
       mustChangePassword: response.mustChangePassword,
       recoveryCodesRemaining: response.recoveryCodesRemaining,
-    }, { detailedReadReceipts: response.detailedReadReceipts ?? true }, response.pendingRegistrations ?? 0);
+    }, {
+      detailedReadReceipts: response.detailedReadReceipts ?? true,
+      markdownEnabled: response.markdownEnabled ?? true,
+    }, response.pendingRegistrations ?? 0);
     clearRegistrationResume();
   } catch (error) {
     recoverError.textContent =
@@ -14445,6 +14621,7 @@ loginForm.addEventListener('submit', (event) => {
           user: PublicUser;
           states?: UserState[];
           detailedReadReceipts?: boolean;
+          markdownEnabled?: boolean;
           pendingRegistrations?: number;
         } & AccountSecurity
       >('/api/auth/login', {
@@ -14454,7 +14631,10 @@ loginForm.addEventListener('submit', (event) => {
       await startApp(response.user, response.states ?? [], {
         mustChangePassword: response.mustChangePassword,
         recoveryCodesRemaining: response.recoveryCodesRemaining,
-      }, { detailedReadReceipts: response.detailedReadReceipts ?? true }, response.pendingRegistrations ?? 0);
+      }, {
+        detailedReadReceipts: response.detailedReadReceipts ?? true,
+        markdownEnabled: response.markdownEnabled ?? true,
+      }, response.pendingRegistrations ?? 0);
       clearRegistrationResume();
     } catch (error) {
       loginError.textContent = error instanceof Error ? error.message : 'could not sign in';
@@ -15166,6 +15346,7 @@ adminCommunitySave.addEventListener('click', () => void saveAdminCommunityGaller
 chatMediaSave.addEventListener('click', () => void saveAdminChatMedia());
 chatTimezoneSave.addEventListener('click', () => void saveAdminTimezone());
 chatReadReceiptsSave.addEventListener('click', () => void saveAdminReadReceipts());
+chatMarkdownSave.addEventListener('click', () => void saveAdminMarkdown());
 emojiSizeApply.addEventListener('click', () => applyCustomEmojiSize());
 customEmojiSizeApply.addEventListener('click', () => applyCustomCustomEmojiSize());
 pickerCustomEmojiSizeApply.addEventListener('click', () => applyPickerCustomEmojiSize());
@@ -15293,13 +15474,17 @@ void (async () => {
         user: PublicUser;
         states?: UserState[];
         detailedReadReceipts?: boolean;
+        markdownEnabled?: boolean;
         pendingRegistrations?: number;
       } & AccountSecurity
     >('/api/me');
     await startApp(response.user, response.states ?? [], {
       mustChangePassword: response.mustChangePassword,
       recoveryCodesRemaining: response.recoveryCodesRemaining,
-    }, { detailedReadReceipts: response.detailedReadReceipts ?? true }, response.pendingRegistrations ?? 0);
+    }, {
+      detailedReadReceipts: response.detailedReadReceipts ?? true,
+      markdownEnabled: response.markdownEnabled ?? true,
+    }, response.pendingRegistrations ?? 0);
   } catch {
     showLogin();
   }

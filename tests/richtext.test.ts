@@ -5,8 +5,9 @@ import { isSafeHref, parseRichText, type RichToken } from '../src/shared/richtex
 function plain(tokens: RichToken[]): string {
   let text = '';
   for (const token of tokens) {
-    if (token.type === 'strong') text += plain(token.children);
-    else text += token.text;
+    if (token.type === 'strong' || token.type === 'emphasis' || token.type === 'strike') {
+      text += plain(token.children);
+    } else text += token.text;
   }
   return text;
 }
@@ -15,7 +16,9 @@ function links(tokens: RichToken[]): Array<{ text: string; href: string }> {
   const found: Array<{ text: string; href: string }> = [];
   for (const token of tokens) {
     if (token.type === 'link') found.push({ text: token.text, href: token.href });
-    else if (token.type === 'strong') found.push(...links(token.children));
+    else if (token.type === 'strong' || token.type === 'emphasis' || token.type === 'strike') {
+      found.push(...links(token.children));
+    }
   }
   return found;
 }

@@ -422,6 +422,7 @@ export interface SocketEvent {
     | 'messages_pruned'
     | 'read_point'
     | 'read_receipts_changed'
+    | 'markdown_changed'
     | 'files_changed'
     | 'room_updated'
     | 'room_deleted'
@@ -461,6 +462,8 @@ export interface SocketEvent {
   readPoint?: string | null;
   /** Set by `read_receipts_changed`: the Detailed Read Receipts switch. */
   detailedReadReceipts?: boolean;
+  /** Set by `ready`/`markdown_changed`: whether chat messages render Markdown. */
+  markdownEnabled?: boolean;
   /** Set by `notification`: delivered to one recipient's sockets only. */
   notification?: NotificationPayload;
   /** Set by `registrations_changed`: admin-only queue count and public switch. */

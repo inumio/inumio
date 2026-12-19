@@ -6,6 +6,7 @@ import type { DB } from './db.js';
 import { authenticateRequest, hashToken } from './auth.js';
 import { isRoomMember } from './store.js';
 import { detailedReadReceiptsEnabled } from './read-receipts.js';
+import { markdownEnabled } from './markdown.js';
 import type { PublicUser, SocketEvent, UserState } from '../shared/types.js';
 
 interface Client {
@@ -259,6 +260,7 @@ export function createRealtime(db: DB, config: Config): Realtime {
         user,
         states,
         detailedReadReceipts: detailedReadReceiptsEnabled(db),
+        markdownEnabled: markdownEnabled(db),
       });
     });
   }

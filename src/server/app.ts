@@ -254,6 +254,7 @@ import {
   mediaCategoryLabel,
   saveChatMediaSettings,
 } from './chat-media.js';
+import { markdownEnabled, saveMarkdownEnabled } from './markdown.js';
 import { getAppTimezone, saveAppTimezone } from './app-timezone.js';
 import { IANA_TIMEZONES } from '../shared/timezone.js';
 import {
@@ -1894,6 +1895,7 @@ export async function createApp(
           user,
           states: presence.states(),
           detailedReadReceipts: detailedReadReceiptsEnabled(db),
+          markdownEnabled: markdownEnabled(db),
           ...securityFor(row.id),
           ...adminRegistrationField(user),
         },
@@ -1959,6 +1961,7 @@ export async function createApp(
           user,
           states: presence.states(),
           detailedReadReceipts: detailedReadReceiptsEnabled(db),
+          markdownEnabled: markdownEnabled(db),
           ...securityFor(row.id),
           ...adminRegistrationField(user),
         },
@@ -1986,6 +1989,7 @@ export async function createApp(
         state: presence.stateFor(user.id),
         states: presence.states(),
         detailedReadReceipts: detailedReadReceiptsEnabled(db),
+        markdownEnabled: markdownEnabled(db),
         ...securityFor(user.id),
         ...adminRegistrationField(user),
       });
@@ -5087,6 +5091,27 @@ export async function createApp(
             detailedReadReceipts: body.detailed,
           });
           json(res, 200, { detailed: body.detailed });
+          return true;
+        }
+        throw new HttpError(405, 'method not allowed');
+      }
+
+      if (pathname === '/api/admin/chat/markdown') {
+        if (req.method === 'GET') {
+          json(res, 200, { enabled: markdownEnabled(db) });
+          return true;
+        }
+        if (req.method === 'PATCH') {
+          const body = bodyRecord(await readJson(req, config.maxBodyBytes));
+          if (typeof body.enabled !== 'boolean') {
+            throw new HttpError(400, 'enabled must be true or false');
+          }
+          saveMarkdownEnabled(db, body.enabled, admin.id);
+          realtime.broadcastAll({
+            type: 'markdown_changed',
+            markdownEnabled: body.enabled,
+          });
+          json(res, 200, { enabled: body.enabled });
           return true;
         }
         throw new HttpError(405, 'method not allowed');

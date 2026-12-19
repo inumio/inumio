@@ -74,6 +74,14 @@ npm run dev
 
 The process listens on `127.0.0.1:3300` by default. Set `HOST` and `PORT` to change that.
 
+## Markdown in chat
+
+Messages from people and the assistant render Markdown: headings, emphasis, lists, task
+items, blockquotes, fenced code, links and tables with aligned columns. Raw HTML stays
+text, and only `http:`, `https:` and `mailto:` targets become links. An administrator can
+turn parsing off under **Admin → Chat → Markdown**; messages then show their literal
+characters, while bare web addresses stay clickable.
+
 ## Assistant and optional services
 
 The assistant is off by default. No AI engine or image-service endpoint is prefilled.
