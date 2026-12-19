@@ -1483,6 +1483,7 @@ function refreshPresenceDots(): void {
     dot.dataset.presence = userState?.status ?? 'offline';
     dot.title = userState ? presenceLabel(userState.status) : 'Offline';
   }
+  refreshMiniProfilePresence();
 }
 
 function mergeUserStates(states: UserState[]): void {
@@ -1563,6 +1564,7 @@ async function refreshSidebarVersion(): Promise<void> {
 }
 
 function showLogin(message?: string): void {
+  closeMiniProfile();
   state.stopping = true;
   state.socket?.close();
   state.socket = undefined;
@@ -4452,6 +4454,130 @@ function closeMessageMenu(): void {
   }
 }
 
+interface OpenMiniProfile {
+  card: HTMLElement;
+  trigger: HTMLElement;
+  user: PublicUser;
+  statusLabel: HTMLElement;
+  statusText: HTMLElement;
+}
+
+let openMiniProfileState: OpenMiniProfile | undefined;
+let miniProfileSequence = 0;
+
+function refreshMiniProfilePresence(): void {
+  const open = openMiniProfileState;
+  if (!open) return;
+  const userState = state.userStates.get(open.user.id);
+  const status = userState?.status ?? 'offline';
+  open.statusLabel.textContent = presenceLabel(status);
+  open.statusLabel.dataset.presence = status;
+  const statusText = userState?.statusText?.trim() ?? '';
+  open.statusText.textContent = statusText;
+  open.statusText.hidden = statusText === '';
+}
+
+function closeMiniProfile(options: { restoreFocus?: boolean } = {}): void {
+  const open = openMiniProfileState;
+  if (!open) return;
+  openMiniProfileState = undefined;
+  open.card.remove();
+  open.trigger.setAttribute('aria-expanded', 'false');
+  open.trigger.removeAttribute('aria-controls');
+  if (options.restoreFocus && open.trigger.isConnected) {
+    open.trigger.focus({ preventScroll: true });
+  }
+}
+
+function positionMiniProfile(card: HTMLElement, trigger: HTMLElement): void {
+  const anchor = trigger.getBoundingClientRect();
+  const cardBox = card.getBoundingClientRect();
+  const margin = 8;
+  const gap = 8;
+  let left = anchor.left;
+  if (left + cardBox.width > window.innerWidth - margin) {
+    left = window.innerWidth - cardBox.width - margin;
+  }
+  if (left < margin) left = margin;
+  let top = anchor.bottom + gap;
+  if (top + cardBox.height > window.innerHeight - margin) {
+    const above = anchor.top - cardBox.height - gap;
+    top = above >= margin ? above : window.innerHeight - cardBox.height - margin;
+  }
+  if (top < margin) top = margin;
+  card.style.left = `${Math.round(left)}px`;
+  card.style.top = `${Math.round(top)}px`;
+}
+
+function openMiniProfile(trigger: HTMLElement, user: PublicUser): void {
+  if (openMiniProfileState?.trigger === trigger) {
+    closeMiniProfile({ restoreFocus: true });
+    return;
+  }
+  closeMiniProfile();
+
+  const card = h('div', 'mini-profile');
+  card.tabIndex = -1;
+  card.setAttribute('role', 'dialog');
+  card.setAttribute('aria-label', `Profile card for ${user.displayName || user.username}`);
+  const id = `mini-profile-${++miniProfileSequence}`;
+  card.id = id;
+  trigger.setAttribute('aria-controls', id);
+  trigger.setAttribute('aria-expanded', 'true');
+
+  const header = h('div', 'mini-profile-header');
+  const avatar = h('div', 'mini-profile-avatar');
+  renderUserAvatar(avatar, user);
+  const dot = h('span', 'presence-dot presence-dot-avatar mini-profile-presence');
+  dot.dataset.presenceUser = user.id;
+  avatar.append(dot);
+  const identity = h('div', 'mini-profile-identity');
+  const nameRow = h('div', 'mini-profile-name-row');
+  nameRow.append(h('span', 'mini-profile-name', user.displayName || user.username));
+  if (user.role === 'admin') nameRow.append(h('span', 'mini-profile-role', 'Admin'));
+  identity.append(nameRow, h('div', 'mini-profile-username', `@${user.username}`));
+  header.append(avatar, identity);
+  card.append(header);
+
+  const status = h('div', 'mini-profile-status');
+  const statusLabel = h('div', 'mini-profile-status-label');
+  const statusText = h('div', 'mini-profile-status-text');
+  status.append(statusLabel, statusText);
+  card.append(status);
+
+  if (user.id !== state.user?.id) {
+    const actions = h('div', 'mini-profile-actions');
+    const dm = h('button', 'mini-profile-dm', 'Direct message') as HTMLButtonElement;
+    dm.type = 'button';
+    dm.setAttribute('aria-label', `Direct message ${user.displayName || user.username}`);
+    dm.addEventListener('click', () => {
+      closeMiniProfile();
+      void startDm(user);
+    });
+    actions.append(dm);
+    card.append(actions);
+  }
+
+  card.style.visibility = 'hidden';
+  document.body.append(card);
+  openMiniProfileState = { card, trigger, user, statusLabel, statusText };
+  refreshMiniProfilePresence();
+  positionMiniProfile(card, trigger);
+  card.style.visibility = '';
+  card.focus({ preventScroll: true });
+
+  card.addEventListener('focusout', (event) => {
+    const next = event.relatedTarget;
+    if (next instanceof Node && (card.contains(next) || trigger.contains(next))) return;
+    window.setTimeout(() => {
+      if (openMiniProfileState?.card !== card) return;
+      const active = document.activeElement;
+      if (active instanceof Node && (card.contains(active) || trigger.contains(active))) return;
+      closeMiniProfile();
+    }, 0);
+  });
+}
+
 function makeMessageMenu(message: Message): HTMLElement {
   const menu = h('div', 'message-menu');
   menu.hidden = true;
@@ -4498,19 +4624,15 @@ function makeMessageElement(message: Message): HTMLDivElement {
   } else {
     renderUserAvatar(avatar, message.author, displayName);
   }
-  const userState = state.userStates.get(message.author.id);
-  const statusDot = h('span', 'presence-dot presence-dot-avatar');
-  statusDot.dataset.presenceUser = message.author.id;
-  statusDot.dataset.presence = userState?.status ?? 'offline';
-  statusDot.title = userState ? presenceLabel(userState.status) : 'Offline';
-  avatar.append(statusDot);
   avatar.setAttribute('aria-hidden', 'true');
 
   const title = h('div', 'message-title');
   const username = h('button', 'message-username', displayName);
   username.type = 'button';
-  username.title = message.author.displayName;
-  username.tabIndex = -1;
+  username.title = `View ${displayName}'s profile`;
+  username.setAttribute('aria-haspopup', 'dialog');
+  username.setAttribute('aria-expanded', 'false');
+  username.addEventListener('click', () => openMiniProfile(username, message.author));
   title.append(username);
   if (message.author.role === 'admin') title.append(h('span', 'message-badge', 'Admin'));
   const time = h('time', 'message-time', formatTime(message.createdAt));
@@ -4650,6 +4772,7 @@ function syncUnreadDivider(): void {
 
 function renderMessages(): void {
   closeMessageMenu();
+  closeMiniProfile();
   messageList.replaceChildren();
   if (state.hasMore) messageList.append(makeLoadOlderButton());
   if (state.room?.kind === 'dm') messageList.append(makeDmIntro(state.room));
@@ -8927,6 +9050,7 @@ async function openReadBy(message: Message): Promise<void> {
 }
 
 function openModal(modal: HTMLElement): void {
+  closeMiniProfile();
   modal.hidden = false;
 }
 
@@ -14266,6 +14390,39 @@ document.addEventListener('click', (event) => {
   }
 });
 
+document.addEventListener('pointerdown', (event) => {
+  if (!openMiniProfileState) return;
+  const target = event.target;
+  if (
+    target instanceof Node &&
+    (openMiniProfileState.card.contains(target) || openMiniProfileState.trigger.contains(target))
+  ) {
+    return;
+  }
+  closeMiniProfile();
+}, true);
+
+document.addEventListener('focusin', (event) => {
+  if (!openMiniProfileState) return;
+  const target = event.target;
+  if (
+    target instanceof Node &&
+    (openMiniProfileState.card.contains(target) || openMiniProfileState.trigger.contains(target))
+  ) {
+    return;
+  }
+  closeMiniProfile();
+});
+
+window.addEventListener('blur', () => closeMiniProfile());
+window.addEventListener('resize', () => closeMiniProfile());
+window.addEventListener('scroll', (event) => {
+  if (openMiniProfileState && event.target instanceof Node && openMiniProfileState.card.contains(event.target)) {
+    return;
+  }
+  closeMiniProfile();
+}, true);
+
 logoutButton.addEventListener('click', () => {
   closeUserMenu();
   void signOut();
@@ -14704,6 +14861,11 @@ imageViewerStage.addEventListener('dragstart', (event) => event.preventDefault()
 document.addEventListener('keydown', (event) => {
   if (handleImageViewerKeydown(event)) return;
   if (event.key !== 'Escape') return;
+  if (openMiniProfileState) {
+    event.preventDefault();
+    closeMiniProfile({ restoreFocus: true });
+    return;
+  }
   if (!updateWizard.hidden) {
     event.preventDefault();
     closeUpdateWizard();
