@@ -5,8 +5,11 @@ import { userAvatarUrl } from '../server/store.js';
 import type {
   CommunityGalleryContributionState,
   CommunityGallerySort,
+  CommunityGalleryVote,
+  CommunityGalleryVoteSummary,
   ImagePlaygroundCommunityState,
 } from '../shared/community-gallery.js';
+import { emptyCommunityGalleryVotes } from '../shared/community-gallery.js';
 
 export interface CommunityGalleryContributionRow {
   id: string;
@@ -42,6 +45,10 @@ export interface CommunityGalleryListingRow {
   role: 'admin' | 'member';
   avatar_color: string;
   avatar_version: string | null;
+  upvotes: number;
+  downvotes: number;
+  /** The listing viewer's own vote as the stored +/-1 value, or null. */
+  viewer_vote: number | null;
 }
 
 export interface CommunityGalleryModerationRow {
@@ -128,6 +135,153 @@ export function getCommunityContributionForImage(
   imageId: string,
 ): CommunityGalleryContributionRow | undefined {
   return itemByImageId(db, imageId);
+}
+
+function voteSummaryFromRow(row: {
+  upvotes: number | bigint;
+  downvotes: number | bigint;
+  viewer_vote: number | bigint | null;
+}): CommunityGalleryVoteSummary {
+  return {
+    up: Number(row.upvotes),
+    down: Number(row.downvotes),
+    mine:
+      row.viewer_vote === null || row.viewer_vote === undefined
+        ? null
+        : Number(row.viewer_vote) === 1
+          ? 'up'
+          : 'down',
+  };
+}
+
+/**
+ * Tallies for a set of images, keyed by image id, including whether `viewerId` has an
+ * active vote. Images without any vote rows are simply absent from the map.
+ */
+export function getCommunityGalleryVotesForImages(
+  db: DB,
+  imageIds: string[],
+  viewerId = '',
+): Map<string, CommunityGalleryVoteSummary> {
+  const summaries = new Map<string, CommunityGalleryVoteSummary>();
+  if (imageIds.length === 0) return summaries;
+  const unique = [...new Set(imageIds)];
+  const placeholders = unique.map(() => '?').join(', ');
+  const rows = db
+    .prepare(
+      `SELECT image_id,
+              COALESCE(SUM(CASE WHEN value = 1 THEN 1 ELSE 0 END), 0) AS upvotes,
+              COALESCE(SUM(CASE WHEN value = -1 THEN 1 ELSE 0 END), 0) AS downvotes,
+              MAX(CASE WHEN user_id = ? THEN value END) AS viewer_vote
+         FROM community_gallery_votes
+        WHERE image_id IN (${placeholders})
+        GROUP BY image_id`,
+    )
+    .all(viewerId, ...unique) as unknown as Array<{
+    image_id: string;
+    upvotes: number | bigint;
+    downvotes: number | bigint;
+    viewer_vote: number | bigint | null;
+  }>;
+  for (const row of rows) {
+    summaries.set(row.image_id, voteSummaryFromRow(row));
+  }
+  return summaries;
+}
+
+export function getCommunityGalleryVoteSummary(
+  db: DB,
+  imageId: string,
+  viewerId = '',
+): CommunityGalleryVoteSummary {
+  return (
+    getCommunityGalleryVotesForImages(db, [imageId], viewerId).get(imageId) ??
+    emptyCommunityGalleryVotes()
+  );
+}
+
+export type CommunityGalleryVoteResult =
+  | {
+      kind: 'updated';
+      contributionId: string;
+      imageId: string;
+      /** False when the account already had this vote (or had none to clear). */
+      changed: boolean;
+      votes: CommunityGalleryVoteSummary;
+    }
+  | { kind: 'missing' }
+  | { kind: 'unpublished' };
+
+/**
+ * Set, switch or clear one account's vote on a currently published image. Votes are
+ * stored against the image, so they survive the contribution being unpublished, blocked
+ * and published again, and later votes add to the same tallies.
+ */
+export function setCommunityGalleryVote(
+  db: DB,
+  userId: string,
+  contributionId: string,
+  vote: CommunityGalleryVote | null,
+  at = new Date().toISOString(),
+): CommunityGalleryVoteResult {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const reference = getCommunityContributionReference(db, contributionId);
+    if (!reference) {
+      db.exec('COMMIT');
+      return { kind: 'missing' };
+    }
+    if (reference.contribution.state !== 'published') {
+      db.exec('COMMIT');
+      return { kind: 'unpublished' };
+    }
+    const previous = db
+      .prepare('SELECT value FROM community_gallery_votes WHERE image_id = ? AND user_id = ?')
+      .get(reference.image_id, userId) as { value: number | bigint } | undefined;
+    let changed = false;
+    if (vote === null) {
+      if (previous) {
+        db.prepare(
+          'DELETE FROM community_gallery_votes WHERE image_id = ? AND user_id = ?',
+        ).run(reference.image_id, userId);
+        changed = true;
+      }
+    } else {
+      const value = vote === 'up' ? 1 : -1;
+      if (!previous || Number(previous.value) !== value) {
+        if (previous) {
+          db.prepare(
+            `UPDATE community_gallery_votes
+                SET value = ?, updated_at = ?
+              WHERE image_id = ? AND user_id = ?`,
+          ).run(value, at, reference.image_id, userId);
+        } else {
+          db.prepare(
+            `INSERT INTO community_gallery_votes
+              (image_id, user_id, value, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?)`,
+          ).run(reference.image_id, userId, value, at, at);
+        }
+        changed = true;
+      }
+    }
+    const votes = getCommunityGalleryVoteSummary(db, reference.image_id, userId);
+    db.exec('COMMIT');
+    return {
+      kind: 'updated',
+      contributionId,
+      imageId: reference.image_id,
+      changed,
+      votes,
+    };
+  } catch (error) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // The original error is the useful one.
+    }
+    throw error;
+  }
 }
 
 export function getCommunityContributionById(
@@ -467,25 +621,41 @@ export function listPublishedCommunityGallery(
   db: DB,
   marker: number,
   sort: CommunityGallerySort,
+  viewerId = '',
 ): CommunityGalleryListingRow[] {
   const order =
     sort === 'shuffle'
       ? 'RANDOM()'
       : sort === 'oldest'
         ? 'g.added_at ASC, g.id ASC'
-        : 'g.added_at DESC, g.id ASC';
+        : sort === 'popular'
+          ? 'popularity DESC, g.added_at DESC, g.id ASC'
+          : 'g.added_at DESC, g.id ASC';
   return db
     .prepare(
       `SELECT g.id, g.image_id, g.added_at, g.added_seq,
               i.prompt, i.seed,
-              u.id AS user_id, u.username, u.display_name, u.role, u.avatar_color, u.avatar_version
+              u.id AS user_id, u.username, u.display_name, u.role, u.avatar_color, u.avatar_version,
+              COALESCE(v.upvotes, 0) AS upvotes,
+              COALESCE(v.downvotes, 0) AS downvotes,
+              mine.value AS viewer_vote,
+              (COALESCE(v.upvotes, 0) - COALESCE(v.downvotes, 0)) AS popularity
          FROM community_gallery_items g
          JOIN image_playground_images i ON i.id = g.image_id
          JOIN users u ON u.id = i.user_id
+         LEFT JOIN (
+           SELECT image_id,
+                  SUM(CASE WHEN value = 1 THEN 1 ELSE 0 END) AS upvotes,
+                  SUM(CASE WHEN value = -1 THEN 1 ELSE 0 END) AS downvotes
+             FROM community_gallery_votes
+            GROUP BY image_id
+         ) v ON v.image_id = g.image_id
+         LEFT JOIN community_gallery_votes mine
+           ON mine.image_id = g.image_id AND mine.user_id = ?
         WHERE g.state = 'published' AND g.added_seq <= ? AND u.deleted_at IS NULL
         ORDER BY ${order}`,
     )
-    .all(marker) as unknown as CommunityGalleryListingRow[];
+    .all(viewerId, marker) as unknown as CommunityGalleryListingRow[];
 }
 
 export function getCommunityGalleryViewMarker(db: DB, userId: string): number | undefined {

@@ -196,11 +196,14 @@ import {
   COMMUNITY_GALLERY_MAX_LIMIT,
   COMMUNITY_GALLERY_MAX_MIN,
   COMMUNITY_GALLERY_SORTS,
+  emptyCommunityGalleryVotes,
   type CommunityGalleryAdminPayload,
   type CommunityGalleryCard,
   type CommunityGalleryListing,
   type CommunityGallerySort,
   type CommunityGalleryStatus,
+  type CommunityGalleryVote,
+  type CommunityGalleryVoteSummary,
 } from '../shared/community-gallery.js';
 import {
   getCommunityGallerySettings,
@@ -218,6 +221,7 @@ import {
   getCommunityContributionReference,
   getCommunityContributionStatesForImages,
   getCommunityGallerySortPreference,
+  getCommunityGalleryVotesForImages,
   getPublishedCommunityContribution,
   listBlockedCommunityGallery,
   listPublishedCommunityGallery,
@@ -227,6 +231,7 @@ import {
   publishCommunityGalleryImage,
   releaseCommunityGalleryItem,
   saveCommunityGallerySortPreference,
+  setCommunityGalleryVote,
   unpublishCommunityGalleryItem,
   type CommunityGalleryListingRow,
 } from '../community-gallery/store.js';
@@ -1237,18 +1242,35 @@ export async function createApp(
     console.log(`removed ${purgedDeletedRows} residual row(s) for deleted accounts`);
   }
 
-  /** Private image payloads carry each saved image's current Community Gallery state. */
-  function playgroundImagePayload(row: ImageRow): ImagePlaygroundImage {
+  /**
+   * Private image payloads carry each saved image's Community Gallery state and durable
+   * vote tallies. The viewer's own vote is included so the stats row can highlight it.
+   */
+  function playgroundImagePayload(
+    row: ImageRow,
+    viewerId = row.user_id,
+  ): ImagePlaygroundImage {
     const states = getCommunityContributionStatesForImages(db, [row.id]);
-    return imagePlaygroundImageFromRow(row, states.get(row.id) ?? null);
+    const votes =
+      getCommunityGalleryVotesForImages(db, [row.id], viewerId).get(row.id) ??
+      emptyCommunityGalleryVotes();
+    return imagePlaygroundImageFromRow(row, states.get(row.id) ?? null, votes);
   }
 
-  function playgroundImagesPayload(rows: ImageRow[]): ImagePlaygroundImage[] {
-    const states = getCommunityContributionStatesForImages(
-      db,
-      rows.map((row) => row.id),
+  function playgroundImagesPayload(
+    rows: ImageRow[],
+    viewerId: string,
+  ): ImagePlaygroundImage[] {
+    const imageIds = rows.map((row) => row.id);
+    const states = getCommunityContributionStatesForImages(db, imageIds);
+    const votes = getCommunityGalleryVotesForImages(db, imageIds, viewerId);
+    return rows.map((row) =>
+      imagePlaygroundImageFromRow(
+        row,
+        states.get(row.id) ?? null,
+        votes.get(row.id) ?? emptyCommunityGalleryVotes(),
+      ),
     );
-    return rows.map((row) => imagePlaygroundImageFromRow(row, states.get(row.id) ?? null));
   }
 
   function communityGalleryStatusFor(user: PublicUser): CommunityGalleryStatus {
@@ -1275,6 +1297,16 @@ export async function createApp(
     const isOwner = row.user_id === user.id;
     const isAdmin = user.role === 'admin';
     const base = `/api/community-gallery/items/${encodeURIComponent(row.id)}`;
+    const votes: CommunityGalleryVoteSummary = {
+      up: Number(row.upvotes),
+      down: Number(row.downvotes),
+      mine:
+        row.viewer_vote === null || row.viewer_vote === undefined
+          ? null
+          : Number(row.viewer_vote) === 1
+            ? 'up'
+            : 'down',
+    };
     return {
       id: row.id,
       imageUrl: `${base}/content`,
@@ -1289,6 +1321,10 @@ export async function createApp(
         canBlock: isAdmin && !isOwner,
         canDeletePermanently: isOwner,
       },
+      votes,
+      upvotes: votes.up,
+      downvotes: votes.down,
+      myVote: votes.mine,
     };
   }
 
@@ -1313,8 +1349,33 @@ export async function createApp(
     };
   }
 
+  type ParsedCommunityVote =
+    | { ok: true; value: CommunityGalleryVote | null }
+    | { ok: false };
+
+  function parseCommunityVoteValue(raw: unknown): ParsedCommunityVote {
+    if (raw === null) return { ok: true, value: null };
+    if (raw === 'up' || raw === 'down') return { ok: true, value: raw };
+    return { ok: false };
+  }
+
+  function communityVoteResponse(
+    contributionId: string,
+    votes: CommunityGalleryVoteSummary,
+  ): Record<string, unknown> {
+    return {
+      ok: true,
+      id: contributionId,
+      contributionId,
+      votes,
+      upvotes: votes.up,
+      downvotes: votes.down,
+      myVote: votes.mine,
+    };
+  }
+
   function broadcastCommunityGallery(
-    reason: 'items' | 'settings' | 'preference' | 'seen',
+    reason: 'items' | 'settings' | 'preference' | 'seen' | 'votes',
     settings = getCommunityGallerySettings(db),
   ): void {
     realtime.broadcastAll({
@@ -1325,7 +1386,7 @@ export async function createApp(
 
   function broadcastCommunityGalleryToUser(
     userId: string,
-    reason: 'items' | 'settings' | 'preference' | 'seen',
+    reason: 'items' | 'settings' | 'preference' | 'seen' | 'votes',
   ): void {
     realtime.broadcastToUser(userId, {
       type: 'community_gallery_changed',
@@ -3212,13 +3273,13 @@ export async function createApp(
       let sort: CommunityGallerySort = status.sort;
       if (rawSort !== null) {
         if (!(COMMUNITY_GALLERY_SORTS as readonly string[]).includes(rawSort)) {
-          throw new HttpError(400, 'sort must be shuffle, newest or oldest');
+          throw new HttpError(400, 'sort must be shuffle, newest, oldest or popular');
         }
         sort = rawSort as CommunityGallerySort;
       }
       const marker = communityGalleryPublishedMarker(db);
       const listing: CommunityGalleryListing = {
-        items: listPublishedCommunityGallery(db, marker, sort).map((row) =>
+        items: listPublishedCommunityGallery(db, marker, sort, user.id).map((row) =>
           communityGalleryCardFor(user, row),
         ),
         marker,
@@ -3272,7 +3333,7 @@ export async function createApp(
         typeof sort !== 'string' ||
         !(COMMUNITY_GALLERY_SORTS as readonly string[]).includes(sort)
       ) {
-        throw new HttpError(400, 'sort must be shuffle, newest or oldest');
+        throw new HttpError(400, 'sort must be shuffle, newest, oldest or popular');
       }
       saveCommunityGallerySortPreference(db, user.id, sort as CommunityGallerySort);
       broadcastCommunityGalleryToUser(user.id, 'preference');
@@ -3298,6 +3359,33 @@ export async function createApp(
         marker: seenMarker,
         hasNew: communityGalleryHasNew(db, user.id),
       });
+      return true;
+    }
+
+    const communityItemVoteMatch =
+      /^\/api\/community-gallery\/items\/([^/]+)\/vote$/.exec(pathname);
+    if (
+      communityItemVoteMatch &&
+      (req.method === 'POST' || req.method === 'DELETE')
+    ) {
+      const user = currentUser(req);
+      if (!getCommunityGallerySettings(db).enabled) {
+        throw new HttpError(403, 'the Community Gallery is turned off');
+      }
+      const contributionId = decodePart(communityItemVoteMatch[1]);
+      let value: CommunityGalleryVote | null = null;
+      if (req.method !== 'DELETE') {
+        const body = bodyRecord(await readJson(req, config.maxBodyBytes));
+        const parsed = parseCommunityVoteValue(body.value);
+        if (!parsed.ok) throw new HttpError(400, 'vote must be up, down or null');
+        value = parsed.value;
+      }
+      const result = setCommunityGalleryVote(db, user.id, contributionId, value);
+      if (result.kind === 'missing' || result.kind === 'unpublished') {
+        throw new HttpError(404, 'image not found');
+      }
+      if (result.changed) broadcastCommunityGallery('votes');
+      json(res, 200, communityVoteResponse(result.contributionId, result.votes));
       return true;
     }
 
@@ -3368,7 +3456,10 @@ export async function createApp(
       const settings = getImagePlaygroundSettings(db, config.image);
       const reason = generationUnavailableReason(settings);
       const candidates = listRecentSavedPlaygroundImages(db, user.id, 30);
-      const recent = playgroundImagesPayload(sampleRecentImages(candidates, 8, 30));
+      const recent = playgroundImagesPayload(
+        sampleRecentImages(candidates, 8, 30),
+        user.id,
+      );
       json(res, 200, {
         generationAvailable: reason === null,
         unavailableReason: reason,
@@ -3384,7 +3475,10 @@ export async function createApp(
       const user = currentUser(req);
       cleanupImagePlaygroundPreviews();
       const settings = getImagePlaygroundSettings(db, config.image);
-      const images = playgroundImagesPayload(listSavedPlaygroundImages(db, user.id));
+      const images = playgroundImagesPayload(
+        listSavedPlaygroundImages(db, user.id),
+        user.id,
+      );
       json(res, 200, {
         images,
         galleryMax: settings.galleryMax,
@@ -4789,6 +4883,7 @@ export async function createApp(
           username: target.username,
         });
         if (hadCommunityGalleryContributions) broadcastCommunityGallery('items');
+        if (deleted.communityVotesRemoved > 0) broadcastCommunityGallery('votes');
         for (const affectedRoom of affectedRooms) broadcastReadPoint(affectedRoom);
         console.log(
           `admin ${admin.username} deleted ${target.username}; ${deleted.sessionsRemoved} session(s) ended, ${deleted.recoveryCodesRemoved} recovery code(s) removed, ${deleted.channelMembershipsRemoved} channel membership(s) removed, ${deleted.dmMembershipsKept} direct message(s) kept`,
@@ -4807,6 +4902,7 @@ export async function createApp(
           directoryViewsRemoved: deleted.directoryViewsRemoved,
           communityPreferencesRemoved: deleted.communityPreferencesRemoved,
           communityViewsRemoved: deleted.communityViewsRemoved,
+          communityVotesRemoved: deleted.communityVotesRemoved,
           avatarRemoved: Boolean(deleted.avatarFile),
         });
         return true;

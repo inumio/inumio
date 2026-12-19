@@ -449,6 +449,7 @@ export interface DeletedUserEphemeralRows {
   directoryViewsRemoved: number;
   communityPreferencesRemoved: number;
   communityViewsRemoved: number;
+  communityVotesRemoved: number;
 }
 
 export interface DeletedUserHousekeeping extends DeletedUserEphemeralRows {
@@ -471,6 +472,7 @@ function emptyEphemeralRows(): DeletedUserEphemeralRows {
     directoryViewsRemoved: 0,
     communityPreferencesRemoved: 0,
     communityViewsRemoved: 0,
+    communityVotesRemoved: 0,
   };
 }
 
@@ -484,6 +486,7 @@ function addEphemeralRows(
   target.directoryViewsRemoved += source.directoryViewsRemoved;
   target.communityPreferencesRemoved += source.communityPreferencesRemoved;
   target.communityViewsRemoved += source.communityViewsRemoved;
+  target.communityVotesRemoved += source.communityVotesRemoved;
 }
 
 /**
@@ -503,6 +506,7 @@ function deleteEphemeralUserRows(db: DB, userId: string): DeletedUserEphemeralRo
     directoryViewsRemoved: remove('directory_views'),
     communityPreferencesRemoved: remove('community_gallery_preferences'),
     communityViewsRemoved: remove('community_gallery_views'),
+    communityVotesRemoved: remove('community_gallery_votes'),
   };
 }
 

@@ -115,6 +115,8 @@ import type {
   CommunityGalleryListing,
   CommunityGallerySort,
   CommunityGalleryStatus,
+  CommunityGalleryVote,
+  CommunityGalleryVoteSummary,
 } from '../shared/community-gallery.js';
 import type {
   AdminUpdatesView,
@@ -2337,6 +2339,87 @@ function renderImagePlaygroundResult(): void {
       : 'Save to gallery';
 }
 
+const IMAGE_VOTE_UP_ICON = [
+  'M7 10v12',
+  'M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z',
+];
+
+const IMAGE_VOTE_DOWN_ICON = [
+  'M17 14V2',
+  'M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z',
+];
+
+function imageVoteChoiceLabel(choice: CommunityGalleryVote, count: number): string {
+  return `${choice === 'up' ? 'Thumbs up' : 'Thumbs down'}: ${count}`;
+}
+
+/** Keep a rendered stats row in step with fresh counts and the viewer's own vote. */
+function syncVoteRow(row: HTMLElement, votes: CommunityGalleryVoteSummary): void {
+  row.dataset.upvotes = String(votes.up);
+  row.dataset.downvotes = String(votes.down);
+  row.dataset.viewerVote = votes.mine ?? '';
+  for (const control of row.querySelectorAll<HTMLElement>('[data-vote]')) {
+    const choice: CommunityGalleryVote =
+      control.dataset.vote === 'down' ? 'down' : 'up';
+    const count = choice === 'up' ? votes.up : votes.down;
+    const active = votes.mine === choice;
+    const countElement = control.querySelector<HTMLElement>('.image-vote-count');
+    if (countElement) countElement.textContent = String(count);
+    control.classList.toggle('is-active', active);
+    if (control instanceof HTMLButtonElement) {
+      control.setAttribute('aria-pressed', active ? 'true' : 'false');
+      control.setAttribute(
+        'aria-label',
+        `${imageVoteChoiceLabel(choice, count)}${active ? ', your vote' : ', vote'}`,
+      );
+      control.title = active
+        ? `Remove your ${choice === 'up' ? 'thumbs up' : 'thumbs down'}`
+        : `Vote ${choice === 'up' ? 'up' : 'down'}`;
+    } else {
+      control.setAttribute('aria-label', imageVoteChoiceLabel(choice, count));
+      control.title = imageVoteChoiceLabel(choice, count);
+    }
+  }
+}
+
+/**
+ * The durable statistics row an image card owns. The Community Gallery makes it a pair
+ * of voting buttons; a private card shows the same icons and counts as statistics so they
+ * remain visible after the image is unshared.
+ */
+function makeImageVoteRow(
+  votes: CommunityGalleryVoteSummary,
+  onVote?: (choice: CommunityGalleryVote) => void,
+): HTMLElement {
+  const row = h('div', 'image-vote-row');
+  row.setAttribute('role', 'group');
+  row.setAttribute('aria-label', 'Votes');
+  const addChoice = (choice: CommunityGalleryVote): void => {
+    const count = choice === 'up' ? votes.up : votes.down;
+    const content: Node[] = [
+      aiCapabilityIcon(choice === 'up' ? IMAGE_VOTE_UP_ICON : IMAGE_VOTE_DOWN_ICON),
+      h('span', 'image-vote-count', String(count)),
+    ];
+    if (onVote) {
+      const button = h('button', `image-vote-button image-vote-${choice}`);
+      button.type = 'button';
+      button.dataset.vote = choice;
+      button.append(...content);
+      button.addEventListener('click', () => onVote(choice));
+      row.append(button);
+    } else {
+      const stat = h('span', `image-vote-stat image-vote-${choice}`);
+      stat.dataset.vote = choice;
+      stat.append(...content);
+      row.append(stat);
+    }
+  };
+  addChoice('up');
+  addChoice('down');
+  syncVoteRow(row, votes);
+  return row;
+}
+
 function makeImagePlaygroundCard(
   image: ImagePlaygroundImage,
   options: { remove?: boolean } = {},
@@ -2402,7 +2485,9 @@ function makeImagePlaygroundCard(
     remove.addEventListener('click', () => void removeImageFromGallery(image, remove));
     footer.append(remove);
   }
-  card.append(open, footer);
+  const voteRow = makeImageVoteRow(image.votes);
+  voteRow.classList.add('image-playground-card-votes');
+  card.append(open, voteRow, footer);
   const shareRow = makeImagePlaygroundShareRow(image);
   if (shareRow) card.append(shareRow);
   return card;
@@ -3062,7 +3147,11 @@ function makeCommunityGalleryCard(card: CommunityGalleryCard): HTMLElement {
       open,
     );
   });
-  article.append(open);
+  const voteRow = makeImageVoteRow(card.votes, (choice) =>
+    void voteOnCommunityGalleryCard(card, choice),
+  );
+  voteRow.classList.add('community-gallery-card-votes');
+  article.append(open, voteRow);
 
   const body = h('div', 'community-gallery-card-body');
   const byline = h('div', 'community-gallery-card-byline');
@@ -3168,6 +3257,83 @@ function renderCommunityGallery(): void {
 
   for (const button of communityGallerySortButtons) button.disabled = unavailable;
   communityGalleryReshuffle.disabled = unavailable || state.communityGalleryLoading;
+}
+
+const communityGalleryVoteBusy = new Set<string>();
+
+function communityGalleryCardElement(cardId: string): HTMLElement | undefined {
+  for (const child of communityGalleryGrid.children) {
+    const element = child as HTMLElement;
+    if (element.dataset.contributionId === cardId) return element;
+  }
+  return undefined;
+}
+
+function setVoteRowBusy(row: HTMLElement, busy: boolean): void {
+  row.setAttribute('aria-busy', busy ? 'true' : 'false');
+  for (const button of row.querySelectorAll<HTMLButtonElement>('button')) {
+    button.disabled = busy;
+  }
+}
+
+function applyCommunityGalleryVotes(
+  cardId: string,
+  votes: CommunityGalleryVoteSummary,
+): void {
+  const item = state.communityGalleryItems.find((entry) => entry.id === cardId);
+  if (item) {
+    item.votes = votes;
+    item.upvotes = votes.up;
+    item.downvotes = votes.down;
+    item.myVote = votes.mine;
+  }
+  const row = communityGalleryCardElement(cardId)?.querySelector<HTMLElement>(
+    '.image-vote-row',
+  );
+  if (row) syncVoteRow(row, votes);
+}
+
+/**
+ * Clicking the active thumb clears the vote; clicking the other thumb switches it. The
+ * server keeps one row per account and image, so a double click can never add two votes.
+ */
+async function voteOnCommunityGalleryCard(
+  card: CommunityGalleryCard,
+  choice: CommunityGalleryVote,
+): Promise<void> {
+  if (communityGalleryVoteBusy.has(card.id)) return;
+  const current =
+    state.communityGalleryItems.find((entry) => entry.id === card.id) ?? card;
+  const value = current.votes.mine === choice ? null : choice;
+  const epoch = state.communityGalleryEpoch;
+  communityGalleryVoteBusy.add(card.id);
+  const row = communityGalleryCardElement(card.id)?.querySelector<HTMLElement>(
+    '.image-vote-row',
+  );
+  if (row) setVoteRowBusy(row, true);
+  try {
+    const response = await api<{ votes: CommunityGalleryVoteSummary }>(
+      `/api/community-gallery/items/${encodeURIComponent(card.id)}/vote`,
+      { method: 'POST', body: JSON.stringify({ value }) },
+    );
+    if (epoch !== state.communityGalleryEpoch) return;
+    applyCommunityGalleryVotes(card.id, response.votes);
+  } catch (error) {
+    if (epoch !== state.communityGalleryEpoch) return;
+    setCommunityGalleryStatusLine(
+      error instanceof Error ? error.message : 'the vote could not be saved',
+      true,
+    );
+    handleApiError(error, 'could not save the vote');
+  } finally {
+    communityGalleryVoteBusy.delete(card.id);
+    if (epoch === state.communityGalleryEpoch) {
+      const currentRow = communityGalleryCardElement(card.id)?.querySelector<HTMLElement>(
+        '.image-vote-row',
+      );
+      if (currentRow) setVoteRowBusy(currentRow, false);
+    }
+  }
 }
 
 function mergeCommunityGalleryShuffle(

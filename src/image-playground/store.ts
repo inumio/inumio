@@ -1,6 +1,10 @@
 import type { DB } from '../server/db.js';
 import type { ImagePlaygroundImage } from '../shared/image-playground.js';
-import type { ImagePlaygroundCommunityState } from '../shared/community-gallery.js';
+import type {
+  CommunityGalleryVoteSummary,
+  ImagePlaygroundCommunityState,
+} from '../shared/community-gallery.js';
+import { emptyCommunityGalleryVotes } from '../shared/community-gallery.js';
 
 export const IMAGE_PLAYGROUND_DIRECTORY = 'image-playground';
 export const IMAGE_PREVIEW_TTL_MS = 24 * 60 * 60 * 1000;
@@ -282,6 +286,7 @@ export function deleteAllPlaygroundImagesForUser(db: DB, userId: string): string
 export function imagePlaygroundImageFromRow(
   row: ImageRow,
   community: ImagePlaygroundCommunityState | null = null,
+  votes: CommunityGalleryVoteSummary = emptyCommunityGalleryVotes(),
 ): ImagePlaygroundImage {
   return {
     id: row.id,
@@ -299,6 +304,10 @@ export function imagePlaygroundImageFromRow(
     expiresAt: row.expires_at,
     imageUrl: `/api/image-playground/images/${encodeURIComponent(row.id)}/content`,
     community,
+    votes,
+    upvotes: votes.up,
+    downvotes: votes.down,
+    myVote: votes.mine,
   };
 }
 

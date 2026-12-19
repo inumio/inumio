@@ -99,7 +99,7 @@ export function saveCommunityGallerySettings(
   }
   if (input.defaultSort !== undefined) {
     const value = sortMode(input.defaultSort);
-    if (!value) errors.push('defaultSort must be shuffle, newest or oldest');
+    if (!value) errors.push('defaultSort must be shuffle, newest, oldest or popular');
     else defaultSort = value;
   }
   if (input.maxImages !== undefined) {

@@ -2,12 +2,13 @@
 
 import type { PublicUser } from './types.js';
 
-export type CommunityGallerySort = 'shuffle' | 'newest' | 'oldest';
+export type CommunityGallerySort = 'shuffle' | 'newest' | 'oldest' | 'popular';
 
 export const COMMUNITY_GALLERY_SORTS: readonly CommunityGallerySort[] = [
   'shuffle',
   'newest',
   'oldest',
+  'popular',
 ];
 
 export const COMMUNITY_GALLERY_DEFAULT_SORT: CommunityGallerySort = 'newest';
@@ -29,6 +30,23 @@ export interface CommunityGallerySettings {
 export interface ImagePlaygroundCommunityState {
   contributionId: string;
   state: CommunityGalleryContributionState;
+}
+
+export type CommunityGalleryVote = 'up' | 'down';
+
+/**
+ * Vote tallies that belong to the image itself. They survive unpublishing and
+ * re-sharing, so a private card keeps its stats after the public card is withdrawn.
+ */
+export interface CommunityGalleryVoteSummary {
+  up: number;
+  down: number;
+  /** The viewing account's current vote, or null when they have not voted. */
+  mine: CommunityGalleryVote | null;
+}
+
+export function emptyCommunityGalleryVotes(): CommunityGalleryVoteSummary {
+  return { up: 0, down: 0, mine: null };
 }
 
 /** The status/hint read: enough for the top-bar icon, the page header and private cards. */
@@ -70,6 +88,12 @@ export interface CommunityGalleryCard {
   addedAt: string;
   contributor: PublicUser;
   viewer: CommunityGalleryViewer;
+  /** The image's durable vote tallies and this viewer's own vote, if any. */
+  votes: CommunityGalleryVoteSummary;
+  /** Flat convenience aliases for the same tallies. */
+  upvotes: number;
+  downvotes: number;
+  myVote: CommunityGalleryVote | null;
 }
 
 export interface CommunityGalleryListing {
@@ -105,7 +129,7 @@ export interface CommunityGalleryAdminPayload {
   blocked: CommunityGalleryAdminItem[];
 }
 
-export type CommunityGalleryEventReason = 'items' | 'settings' | 'preference' | 'seen';
+export type CommunityGalleryEventReason = 'items' | 'settings' | 'preference' | 'seen' | 'votes';
 
 /** What a share/unshare/block or allocation change asks live clients to do. */
 export interface CommunityGalleryEvent {

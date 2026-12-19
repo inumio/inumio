@@ -504,6 +504,302 @@ test('sort preferences are per account, pinned, and inherited from the administr
   }
 });
 
+test('one vote per member, switching and clearing, with no voting on unpublished cards', async () => {
+  const f = await fixture();
+  try {
+    const imageId = await savedImage(f.context, f.alice.id, 'vote me');
+    const shared = await share(f.context, f.aliceCookie, imageId);
+    assert.equal(shared.status, 200);
+    const contributionId = (shared.body as { contributionId: string }).contributionId;
+
+    const initial = (await listing(f.context, f.bobCookie)).items[0]!;
+    assert.deepEqual(initial.votes, { up: 0, down: 0, mine: null });
+    assert.equal(initial.upvotes, 0);
+    assert.equal(initial.downvotes, 0);
+    assert.equal(initial.myVote, null);
+
+    const anonymousVote = await request(
+      f.context,
+      `/api/community-gallery/items/${contributionId}/vote`,
+      { method: 'POST', body: { value: 'up' } },
+    );
+    assert.equal(anonymousVote.status, 401);
+
+    const invalid = await request(
+      f.context,
+      `/api/community-gallery/items/${contributionId}/vote`,
+      { method: 'POST', cookie: f.bobCookie, body: { value: 'sideways' } },
+    );
+    assert.equal(invalid.status, 400);
+
+    const bobSocket = await connectSocket(f.context, f.bobCookie);
+    const aliceSocket = await connectSocket(f.context, f.aliceCookie);
+    try {
+      const voteEvent = waitForEvent(
+        aliceSocket,
+        (event) =>
+          event.type === 'community_gallery_changed' &&
+          event.communityGallery?.reason === 'votes',
+      );
+      const up = await request(
+        f.context,
+        `/api/community-gallery/items/${contributionId}/vote`,
+        { method: 'POST', cookie: f.bobCookie, body: { value: 'up' } },
+      );
+      assert.equal(up.status, 200);
+      assert.deepEqual((up.body as { votes: unknown }).votes, {
+        up: 1,
+        down: 0,
+        mine: 'up',
+      });
+      assert.equal((await voteEvent).communityGallery?.reason, 'votes');
+
+      // Repeating the same vote is idempotent, not a second vote.
+      const upAgain = await request(
+        f.context,
+        `/api/community-gallery/items/${contributionId}/vote`,
+        { method: 'POST', cookie: f.bobCookie, body: { value: 'up' } },
+      );
+      assert.equal(upAgain.status, 200);
+      assert.deepEqual((upAgain.body as { votes: unknown }).votes, {
+        up: 1,
+        down: 0,
+        mine: 'up',
+      });
+
+      // Another member adds a vote; switching moves the existing row rather than adding.
+      assert.equal(
+        (await request(
+          f.context,
+          `/api/community-gallery/items/${contributionId}/vote`,
+          { method: 'POST', cookie: f.aliceCookie, body: { value: 'up' } },
+        )).status,
+        200,
+      );
+      const switched = await request(
+        f.context,
+        `/api/community-gallery/items/${contributionId}/vote`,
+        { method: 'POST', cookie: f.bobCookie, body: { value: 'down' } },
+      );
+      assert.equal(switched.status, 200);
+      assert.deepEqual((switched.body as { votes: unknown }).votes, {
+        up: 1,
+        down: 1,
+        mine: 'down',
+      });
+
+      const bobCard = (await listing(f.context, f.bobCookie)).items[0]!;
+      assert.deepEqual(bobCard.votes, { up: 1, down: 1, mine: 'down' });
+      const aliceCard = (await listing(f.context, f.aliceCookie)).items[0]!;
+      assert.deepEqual(aliceCard.votes, { up: 1, down: 1, mine: 'up' });
+
+      // A null value clears the vote; DELETE does the same.
+      const cleared = await request(
+        f.context,
+        `/api/community-gallery/items/${contributionId}/vote`,
+        { method: 'POST', cookie: f.bobCookie, body: { value: null } },
+      );
+      assert.equal(cleared.status, 200);
+      assert.deepEqual((cleared.body as { votes: unknown }).votes, {
+        up: 1,
+        down: 0,
+        mine: null,
+      });
+      assert.equal(
+        (await request(
+          f.context,
+          `/api/community-gallery/items/${contributionId}/vote`,
+          { method: 'DELETE', cookie: f.aliceCookie },
+        )).status,
+        200,
+      );
+      assert.deepEqual(
+        (await listing(f.context, f.bobCookie)).items[0]!.votes,
+        { up: 0, down: 0, mine: null },
+      );
+
+      // Taking the card down keeps the tallies on the image and refuses new votes.
+      await request(f.context, '/api/community-gallery/items/' + contributionId, {
+        method: 'DELETE',
+        cookie: f.aliceCookie,
+      });
+      const afterUnshare = await request(
+        f.context,
+        `/api/community-gallery/items/${contributionId}/vote`,
+        { method: 'POST', cookie: f.bobCookie, body: { value: 'up' } },
+      );
+      assert.equal(afterUnshare.status, 404);
+      const privateGallery = await request(f.context, '/api/image-playground/gallery', {
+        cookie: f.aliceCookie,
+      });
+      const privateImage = (privateGallery.body as ImagePlaygroundGallery).images[0]!;
+      assert.deepEqual(privateImage.votes, { up: 0, down: 0, mine: null });
+    } finally {
+      await closeSocket(bobSocket);
+      await closeSocket(aliceSocket);
+    }
+  } finally {
+    await destroyTestApp(f.context);
+  }
+});
+
+test('vote tallies survive unpublishing and add to the same totals after a re-share', async () => {
+  const f = await fixture();
+  try {
+    const imageId = await savedImage(f.context, f.alice.id, 'durable votes');
+    const first = await share(f.context, f.aliceCookie, imageId);
+    assert.equal(first.status, 200);
+    const contributionId = (first.body as { contributionId: string }).contributionId;
+    assert.equal(
+      (await request(
+        f.context,
+        `/api/community-gallery/items/${contributionId}/vote`,
+        { method: 'POST', cookie: f.bobCookie, body: { value: 'up' } },
+      )).status,
+      200,
+    );
+    assert.equal(
+      (await request(
+        f.context,
+        `/api/community-gallery/items/${contributionId}/vote`,
+        { method: 'POST', cookie: f.adminCookie, body: { value: 'down' } },
+      )).status,
+      200,
+    );
+
+    assert.equal(
+      (await request(f.context, `/api/community-gallery/items/${contributionId}`, {
+        method: 'DELETE',
+        cookie: f.aliceCookie,
+      })).status,
+      200,
+    );
+    assert.equal((await listing(f.context, f.bobCookie)).items.length, 0);
+
+    // The owner's private card still carries the statistics row.
+    const privateGallery = await request(f.context, '/api/image-playground/gallery', {
+      cookie: f.aliceCookie,
+    });
+    const privateImage = (privateGallery.body as ImagePlaygroundGallery).images[0]!;
+    assert.deepEqual(privateImage.votes, { up: 1, down: 1, mine: null });
+    assert.equal(privateImage.upvotes, 1);
+    assert.equal(privateImage.downvotes, 1);
+    assert.equal(privateImage.community?.state, 'unpublished');
+
+    // Re-sharing resumes the same contribution and tallies; new votes add to them.
+    const second = await share(f.context, f.aliceCookie, imageId);
+    assert.equal(second.status, 200);
+    assert.equal(
+      (second.body as { contributionId: string }).contributionId,
+      contributionId,
+    );
+    const resumed = (await listing(f.context, f.bobCookie)).items[0]!;
+    assert.deepEqual(resumed.votes, { up: 1, down: 1, mine: 'up' });
+    assert.equal(
+      (await request(
+        f.context,
+        `/api/community-gallery/items/${contributionId}/vote`,
+        { method: 'POST', cookie: f.aliceCookie, body: { value: 'up' } },
+      )).status,
+      200,
+    );
+    assert.deepEqual(
+      (await listing(f.context, f.bobCookie)).items[0]!.votes,
+      { up: 2, down: 1, mine: 'up' },
+    );
+
+    // Deleting the private image removes its votes with the image.
+    assert.equal(
+      (await request(f.context, `/api/image-playground/images/${imageId}`, {
+        method: 'DELETE',
+        cookie: f.aliceCookie,
+      })).status,
+      200,
+    );
+    assert.equal(
+      (f.context.app.db
+        .prepare('SELECT COUNT(*) AS n FROM community_gallery_votes')
+        .get() as { n: number }).n,
+      0,
+    );
+  } finally {
+    await destroyTestApp(f.context);
+  }
+});
+
+test('Popular sorts by net score with newest as the stable tie-break', async () => {
+  const f = await fixture();
+  try {
+    const [oldImage, middleImage, newImage, badImage] = await Promise.all([
+      savedImage(f.context, f.alice.id, 'old'),
+      savedImage(f.context, f.alice.id, 'middle'),
+      savedImage(f.context, f.alice.id, 'new'),
+      savedImage(f.context, f.alice.id, 'bad'),
+    ]);
+    const publish = (imageId: string, at: string): string => {
+      const result = publishCommunityGalleryImage(f.context.app.db, f.alice.id, imageId, 200, at);
+      assert.equal(result.kind, 'published');
+      if (result.kind !== 'published') throw new Error('expected published');
+      return result.contributionId;
+    };
+    const oldId = publish(oldImage!, '2026-01-01T00:00:01.000Z');
+    const middleId = publish(middleImage!, '2026-01-01T00:00:02.000Z');
+    const newId = publish(newImage!, '2026-01-01T00:00:03.000Z');
+    const badId = publish(badImage!, '2026-01-01T00:00:04.000Z');
+
+    const vote = async (cookie: string, id: string, value: string): Promise<void> => {
+      const response = await request(
+        f.context,
+        `/api/community-gallery/items/${id}/vote`,
+        { method: 'POST', cookie, body: { value } },
+      );
+      assert.equal(response.status, 200);
+    };
+    // Old: 2 up, 1 down => net 1. Middle: 3 up => net 3. New: 1 up => net 1.
+    await vote(f.aliceCookie, oldId, 'up');
+    await vote(f.bobCookie, oldId, 'up');
+    await vote(f.adminCookie, oldId, 'down');
+    await vote(f.aliceCookie, middleId, 'up');
+    await vote(f.bobCookie, middleId, 'up');
+    await vote(f.adminCookie, middleId, 'up');
+    await vote(f.aliceCookie, newId, 'up');
+    // Bad: 0 up, 2 down => net -2.
+    await vote(f.bobCookie, badId, 'down');
+    await vote(f.adminCookie, badId, 'down');
+
+    const popular = await listing(f.context, f.bobCookie, 'popular');
+    assert.deepEqual(
+      popular.items.map((item) => item.prompt),
+      ['middle', 'new', 'old', 'bad'],
+    );
+
+    // Popular is a valid administrator default and a pinnable member preference.
+    assert.equal(
+      (await request(f.context, '/api/admin/community-gallery', {
+        method: 'PATCH',
+        cookie: f.adminCookie,
+        body: { defaultSort: 'popular' },
+      })).status,
+      200,
+    );
+    assert.equal((await listing(f.context, f.bobCookie)).status.sort, 'popular');
+    assert.equal(
+      (await request(f.context, '/api/community-gallery/preference', {
+        method: 'POST',
+        cookie: f.aliceCookie,
+        body: { sort: 'popular' },
+      })).status,
+      200,
+    );
+    assert.equal(
+      getCommunityGallerySortPreference(f.context.app.db, f.alice.id),
+      'popular',
+    );
+  } finally {
+    await destroyTestApp(f.context);
+  }
+});
+
 test('content and download recheck publication; download is an attachment with safe headers', async () => {
   const f = await fixture();
   try {
@@ -1064,6 +1360,8 @@ test('UI shell places the gallery icon after the camera and keeps the hint and m
   assert.match(markup, /id="admin-community-enabled"/);
   assert.match(markup, /id="admin-community-members"/);
   assert.match(markup, /id="admin-community-sort"/);
+  assert.match(markup, /data-gallery-sort="popular">Popular</);
+  assert.match(markup, /<option value="popular">Popular<\/option>/);
   assert.match(markup, /id="admin-community-max"/);
   assert.match(markup, /id="admin-community-blocked"/);
   assert.match(markup, /id="image-playground-prune-modal"/);
@@ -1085,11 +1383,18 @@ test('UI shell places the gallery icon after the camera and keeps the hint and m
   assert.match(client, /pruneCount: String\(plan\.pruneCount\)/);
   assert.match(client, /refreshPromptDisclosures/);
   assert.match(client, /copyPromptText/);
+  assert.match(client, /image-vote-row/);
+  assert.match(client, /makeImageVoteRow\(image\.votes\)/);
+  assert.match(client, /makeImageVoteRow\(card\.votes/);
+  assert.match(client, /Thumbs up/);
+  assert.match(client, /Thumbs down/);
   // Prompts and profile text are rendered as text, never parsed as HTML.
   assert.equal(client.includes('innerHTML'), false);
   const css = fs.readFileSync(path.join(repoRoot, 'public/styles.css'), 'utf8');
   assert.match(css, /\.prompt-copy-button/);
   assert.match(css, /\.image-playground-prune-copy/);
+  assert.match(css, /\.image-vote-row/);
+  assert.match(css, /\.image-vote-button/);
   const mobile = css.slice(css.indexOf('@media (max-width: 640px)'));
   assert.equal(/community-gallery-card-download[^{]*\{\s*display:\s*none/s.test(mobile), false);
 });

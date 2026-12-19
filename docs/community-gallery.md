@@ -95,15 +95,28 @@ own gallery when they can contribute. Loading, network error with Retry, and "ga
 unavailable" states are separate. New and removed items update live without a full page
 reload.
 
+### Voting and popularity
+
+Every Community Gallery card has a small statistics row with a thumbs-up icon and count
+and a thumbs-down icon and count. A signed-in member may hold one vote per image: clicking
+the other thumb switches it, and clicking the active thumb clears it. The images' tallies
+belong to the image rather than to one publication. Unsharing or an administrator's
+take-down hides the public card but keeps the statistics row visible on the owner's private
+card; sharing the image again resumes the same contribution, and later votes add to the
+existing totals. Deleting the private image removes its votes with it.
+
 ### Sorting
 
-The page has a three-way control: **Shuffle (random)**, **Newest**, and **Oldest**. The
-selected mode is stored against the member on the server, not in a browser, so it follows
-that account between sessions and devices. Choosing a mode explicitly pins it, even if it
-matches the installation default. Members with no saved choice inherit the current
-administrator default; changing that default never overrides somebody's explicit choice.
+The page has a four-way control: **Shuffle (random)**, **Newest**, **Oldest**, and
+**Popular**. The selected mode is stored against the member on the server, not in a browser,
+so it follows that account between sessions and devices. Choosing a mode explicitly pins
+it, even if it matches the installation default. Members with no saved choice inherit the
+current administrator default; changing that default never overrides somebody's explicit
+choice.
 
 "Newest" and "Oldest" order by the Community Gallery added date, with a stable tie-break.
+"Popular" orders by the image's net score (thumbs up minus thumbs down), with the newest
+added date as the stable tie-break.
 Shuffle randomises when the page is opened or when the member chooses Shuffle again through
 a small **Reshuffle** affordance. It does not reshuffle on every live update or redraw:
 existing cards keep their positions and newly arriving cards are inserted without moving the
@@ -153,7 +166,7 @@ action and status line so changing it never risks saving half-edited ComfyUI set
   off; all contributions, blocking records, and preferences are retained.
 - **Members may share** — blocks new member shares while leaving existing cards visible.
   Administrators can still share their own images.
-- **Default sort for members without a choice** — Shuffle, Newest, or Oldest.
+- **Default sort for members without a choice** — Shuffle, Newest, Oldest, or Popular.
 - **Maximum published images** — a bounded gallery (1–500, default 200). Lowering it never
   deletes existing cards; it only blocks new shares until there is room. Administrators are
   subject to the limit too.
@@ -240,6 +253,6 @@ placement and hint parity with Directory, modal focus and consequences, no HTML 
 through prompts, and no hidden download on mobile.
 
 Out of scope for this increment: external or anonymous share links, copies/snapshots of
-images, sharing chat uploads, captions, comments, likes, search, pagination, per-image read
+images, sharing chat uploads, captions, comments, search, pagination, per-image read
 state, report queues, and administrator hard deletion of another member's private image. The
 published-image limit keeps the single-page listing bounded without introducing pagination.

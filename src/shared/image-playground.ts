@@ -1,6 +1,10 @@
 /** Public and admin shapes for the private Image Playground feature. */
 
-import type { ImagePlaygroundCommunityState } from './community-gallery.js';
+import type {
+  CommunityGalleryVote,
+  CommunityGalleryVoteSummary,
+  ImagePlaygroundCommunityState,
+} from './community-gallery.js';
 
 export type ImageGenerationUnavailableReason = 'disabled' | 'not-configured';
 
@@ -42,6 +46,12 @@ export interface ImagePlaygroundImage {
   imageUrl: string;
   /** The image's current Community Gallery contribution, when it has one. */
   community?: ImagePlaygroundCommunityState | null;
+  /** Durable tallies for this image, kept even while it is unpublished or blocked. */
+  votes: CommunityGalleryVoteSummary;
+  /** Flat aliases for the same tallies, mirroring the Community Gallery card. */
+  upvotes: number;
+  downvotes: number;
+  myVote: CommunityGalleryVote | null;
 }
 
 /** The server's confirmation plan when a save would meet the per-user cap. */
