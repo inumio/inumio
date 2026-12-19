@@ -1,4 +1,5 @@
 import type { EmojiDisplaySize } from './emoji.js';
+import type { CommunityGalleryEvent } from './community-gallery.js';
 
 export type Role = 'admin' | 'member';
 
@@ -432,6 +433,7 @@ export interface SocketEvent {
     | 'emoji_display_changed'
     | 'notification'
     | 'registrations_changed'
+    | 'community_gallery_changed'
     | 'update_available'
     | 'pong'
     | 'error';
@@ -464,6 +466,8 @@ export interface SocketEvent {
   /** Set by `registrations_changed`: admin-only queue count and public switch. */
   pendingRegistrations?: number;
   registrationEnabled?: boolean;
+  /** Set by `community_gallery_changed`: what changed, and whether it is available. */
+  communityGallery?: CommunityGalleryEvent;
   /** Set by `update_available`: a newer signed release was found for administrators. */
   updateVersion?: string;
   updateReleaseId?: string;

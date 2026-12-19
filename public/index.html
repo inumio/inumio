@@ -94,6 +94,9 @@
               <button class="icon-button image-playground-button" type="button" id="image-playground-button" title="Image Playground" aria-label="Image Playground">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l1.4-2h7.2L17 7h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z"></path><circle cx="12" cy="13" r="3.5"></circle></svg>
               </button>
+              <button class="icon-button community-gallery-button" type="button" id="community-gallery-button" title="Community Gallery" aria-label="Community Gallery">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><circle cx="8.5" cy="10" r="1.5"></circle><path d="m4 17 5-4 4 3 3-2 4 4"></path></svg>
+              </button>
               <button class="icon-button" type="button" id="font-size-button" title="Increase font size" aria-label="Increase font size">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19 8 5l5 14"></path><path d="M4.6 14.5h6.8"></path><path d="M18.5 19V8"></path><path d="m15.5 11 3-3 3 3"></path></svg>
               </button>
@@ -242,6 +245,35 @@
                 <div class="image-playground-grid" id="image-playground-full-grid"></div>
                 <p class="image-playground-empty" id="image-playground-full-empty" hidden>No saved images yet.</p>
               </section>
+            </div>
+          </div>
+        </section>
+
+        <section class="community-gallery-pane" id="community-gallery-pane" aria-labelledby="community-gallery-heading" hidden>
+          <div class="community-gallery-scroll">
+            <div class="community-gallery-inner">
+              <header class="community-gallery-head">
+                <div class="community-gallery-heading-group">
+                  <p class="community-gallery-eyebrow">Shared by members</p>
+                  <h1 class="community-gallery-title" id="community-gallery-heading">Community Gallery</h1>
+                  <p class="community-gallery-count" id="community-gallery-count">Loading…</p>
+                </div>
+                <div class="community-gallery-toolbar">
+                  <div class="community-gallery-sorts" id="community-gallery-sorts" role="radiogroup" aria-label="Sort Community Gallery">
+                    <button class="community-gallery-sort" type="button" role="radio" aria-checked="false" data-gallery-sort="shuffle">Shuffle (random)</button>
+                    <button class="community-gallery-sort" type="button" role="radio" aria-checked="false" data-gallery-sort="newest">Newest</button>
+                    <button class="community-gallery-sort" type="button" role="radio" aria-checked="false" data-gallery-sort="oldest">Oldest</button>
+                  </div>
+                  <button class="admin-action secondary community-gallery-reshuffle" id="community-gallery-reshuffle" type="button" hidden>Reshuffle</button>
+                </div>
+              </header>
+              <p class="community-gallery-status" id="community-gallery-status" role="alert" hidden></p>
+              <div class="community-gallery-state" id="community-gallery-state" hidden>
+                <p class="community-gallery-state-text" id="community-gallery-state-text"></p>
+                <button class="admin-submit secondary community-gallery-retry" id="community-gallery-retry" type="button" hidden>Retry</button>
+                <button class="admin-submit community-gallery-own" id="community-gallery-own" type="button" hidden>Open your gallery</button>
+              </div>
+              <div class="community-gallery-grid" id="community-gallery-grid" aria-live="polite" aria-busy="false"></div>
             </div>
           </div>
         </section>
@@ -663,6 +695,46 @@
             </section>
 
             <p class="admin-note image-admin-status" id="admin-image-status" role="status" aria-live="polite"></p>
+
+            <section class="image-admin-workflow community-admin-group" aria-labelledby="admin-community-heading">
+              <div class="image-admin-workflow-head">
+                <div>
+                  <h3 class="ai-settings-title" id="admin-community-heading">Community Gallery</h3>
+                  <p class="ai-settings-subtitle">A shared gallery of images members choose to publish. These controls save separately from the ComfyUI connection and generation settings.</p>
+                </div>
+                <button class="admin-submit" id="admin-community-save" type="button">Save Community Gallery</button>
+              </div>
+              <div class="community-admin-fields">
+                <label class="chat-media-check">
+                  <input type="checkbox" id="admin-community-enabled">
+                  <span>Available</span>
+                </label>
+                <p class="ai-help">When off, the icon and page disappear and public reads, downloads and shares are blocked. Contributions, blocking records and preferences are retained.</p>
+                <label class="chat-media-check">
+                  <input type="checkbox" id="admin-community-members">
+                  <span>Members may share</span>
+                </label>
+                <p class="ai-help">Blocks new member shares while leaving existing cards visible. Administrators can still share their own images.</p>
+                <label class="ai-room-field" for="admin-community-sort">Default sort for members without a choice
+                  <select class="admin-input" id="admin-community-sort">
+                    <option value="shuffle">Shuffle (random)</option>
+                    <option value="newest">Newest</option>
+                    <option value="oldest">Oldest</option>
+                  </select>
+                </label>
+                <label class="ai-room-field" for="admin-community-max">Maximum published images
+                  <input class="admin-input" id="admin-community-max" type="number" min="1" max="500" step="1" inputmode="numeric">
+                  <span class="ai-room-help">A bounded gallery from 1 to 500. Lowering it keeps existing cards and only blocks new shares until there is room. Administrators are subject to the limit too.</span>
+                </label>
+              </div>
+              <p class="admin-note image-admin-status" id="admin-community-status" role="status" aria-live="polite"></p>
+              <div class="community-admin-moderation">
+                <h4 class="community-admin-moderation-title">Removed for moderation</h4>
+                <p class="ai-help">Blocked contributions can be allowed to share again. Allowing does not publish the image; its owner must choose to share it anew.</p>
+                <div class="community-admin-blocked" id="admin-community-blocked" role="list"></div>
+                <p class="community-admin-blocked-empty" id="admin-community-blocked-empty" hidden>No contributions are blocked.</p>
+              </div>
+            </section>
           </section>
 
           <section id="admin-chat" class="admin-section" hidden>
@@ -1606,6 +1678,55 @@
           <div class="update-history-list" id="update-history-list"></div>
           <p class="update-history-empty" id="update-history-empty" hidden>No updates or restores have been recorded yet.</p>
           <p class="update-error" id="update-history-error" role="alert" hidden></p>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal" id="community-share-modal" hidden>
+      <div class="modal-card community-share-card" role="dialog" aria-modal="true" aria-labelledby="community-share-title" aria-describedby="community-share-copy">
+        <header class="modal-header">
+          <h2 class="modal-title" id="community-share-title">Share to the Community Gallery?</h2>
+          <button class="icon-button modal-close" type="button" data-close="community-share-modal" aria-label="Close">×</button>
+        </header>
+        <div class="modal-body">
+          <div class="community-share-preview">
+            <img id="community-share-image" alt="" draggable="false">
+          </div>
+          <p class="community-share-copy" id="community-share-copy">The Community Gallery is the only destination for this share. Everyone approved to use this Inumio can see this image and the details below.</p>
+          <dl class="community-share-facts">
+            <div><dt>Image</dt><dd id="community-share-image-note"></dd></div>
+            <div><dt>Prompt</dt><dd id="community-share-prompt"></dd></div>
+            <div><dt>Seed</dt><dd id="community-share-seed"></dd></div>
+            <div><dt>Member name</dt><dd id="community-share-name"></dd></div>
+            <div><dt>Share date</dt><dd id="community-share-date"></dd></div>
+          </dl>
+          <p class="community-modal-error" id="community-share-error" role="alert" hidden></p>
+        </div>
+        <div class="modal-actions">
+          <button class="admin-submit secondary" type="button" id="community-share-cancel">Cancel</button>
+          <button class="admin-submit" type="button" id="community-share-confirm">Share to Community Gallery</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal" id="community-remove-modal" hidden>
+      <div class="modal-card community-remove-card" role="alertdialog" aria-modal="true" aria-labelledby="community-remove-title" aria-describedby="community-remove-copy">
+        <header class="modal-header">
+          <h2 class="modal-title" id="community-remove-title">Remove from Community Gallery?</h2>
+          <button class="icon-button modal-close" type="button" data-close="community-remove-modal" aria-label="Close">×</button>
+        </header>
+        <div class="modal-body">
+          <div class="community-remove-preview">
+            <img id="community-remove-image" alt="" draggable="false">
+          </div>
+          <p class="community-remove-copy" id="community-remove-copy"></p>
+          <p class="community-remove-consequences" id="community-remove-consequences"></p>
+          <p class="community-modal-error" id="community-remove-error" role="alert" hidden></p>
+        </div>
+        <div class="modal-actions community-remove-actions">
+          <button class="admin-submit secondary" type="button" id="community-remove-cancel">Cancel</button>
+          <button class="admin-submit secondary" type="button" id="community-remove-safe">Remove from Community Gallery</button>
+          <button class="admin-submit danger" type="button" id="community-remove-destructive" hidden>Delete permanently</button>
         </div>
       </div>
     </div>

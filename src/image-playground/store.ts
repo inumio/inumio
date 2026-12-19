@@ -1,10 +1,11 @@
 import type { DB } from '../server/db.js';
 import type { ImagePlaygroundImage } from '../shared/image-playground.js';
+import type { ImagePlaygroundCommunityState } from '../shared/community-gallery.js';
 
 export const IMAGE_PLAYGROUND_DIRECTORY = 'image-playground';
 export const IMAGE_PREVIEW_TTL_MS = 24 * 60 * 60 * 1000;
 
-interface ImageRow {
+export interface ImageRow {
   id: string;
   user_id: string;
   prompt: string;
@@ -234,7 +235,10 @@ export function deleteAllPlaygroundImagesForUser(db: DB, userId: string): string
   return rows.map((row) => row.stored_name);
 }
 
-export function imagePlaygroundImageFromRow(row: ImageRow): ImagePlaygroundImage {
+export function imagePlaygroundImageFromRow(
+  row: ImageRow,
+  community: ImagePlaygroundCommunityState | null = null,
+): ImagePlaygroundImage {
   return {
     id: row.id,
     prompt: row.prompt,
@@ -250,6 +254,7 @@ export function imagePlaygroundImageFromRow(row: ImageRow): ImagePlaygroundImage
     savedAt: row.saved_at,
     expiresAt: row.expires_at,
     imageUrl: `/api/image-playground/images/${encodeURIComponent(row.id)}/content`,
+    community,
   };
 }
 

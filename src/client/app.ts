@@ -105,6 +105,15 @@ import type {
   ImageWorkflowSettings,
 } from '../shared/image-playground.js';
 import type {
+  CommunityGalleryAdminItem,
+  CommunityGalleryAdminPayload,
+  CommunityGalleryCard,
+  CommunityGalleryEvent,
+  CommunityGalleryListing,
+  CommunityGallerySort,
+  CommunityGalleryStatus,
+} from '../shared/community-gallery.js';
+import type {
   AdminUpdatesView,
   UpdateControllerView,
   UpdateHistoryView,
@@ -269,6 +278,21 @@ interface State {
   imagePlaygroundLoaded: boolean;
   /** Invalidates asynchronous image responses when the signed-in account changes. */
   imagePlaygroundEpoch: number;
+  /** Whether the top-bar icon should be shown, plus the unread hint and share policy. */
+  communityGalleryStatus?: CommunityGalleryStatus;
+  /** The cards currently rendered on the Community Gallery page. */
+  communityGalleryItems: CommunityGalleryCard[];
+  /** The snapshot marker from the listing the page last rendered. */
+  communityGalleryMarker: number;
+  /** The sort mode the open page is using; a live refresh must never reorder it. */
+  communityGallerySort?: CommunityGallerySort;
+  communityGalleryLoaded: boolean;
+  communityGalleryLoading: boolean;
+  communityGalleryError?: string;
+  communityGalleryOpen: boolean;
+  /** Invalidates asynchronous gallery responses when the signed-in account changes. */
+  communityGalleryEpoch: number;
+  adminCommunityGallery?: CommunityGalleryAdminPayload;
   adminImagePlayground?: ImagePlaygroundAdminPayload;
   adminImageCheck?: ImageServiceCheck;
   messages: Message[];
@@ -356,6 +380,12 @@ const state: State = {
   imagePlaygroundFullOpen: false,
   imagePlaygroundLoaded: false,
   imagePlaygroundEpoch: 0,
+  communityGalleryItems: [],
+  communityGalleryMarker: 0,
+  communityGalleryLoaded: false,
+  communityGalleryLoading: false,
+  communityGalleryOpen: false,
+  communityGalleryEpoch: 0,
   messages: [],
   hasMore: false,
   loadingOlder: false,
@@ -474,6 +504,38 @@ const imagePlaygroundBack = $<HTMLButtonElement>('#image-playground-back');
 const imagePlaygroundFullCount = $<HTMLParagraphElement>('#image-playground-full-count');
 const imagePlaygroundFullGrid = $<HTMLDivElement>('#image-playground-full-grid');
 const imagePlaygroundFullEmpty = $<HTMLParagraphElement>('#image-playground-full-empty');
+const communityGalleryButton = $<HTMLButtonElement>('#community-gallery-button');
+const communityGalleryPane = $<HTMLElement>('#community-gallery-pane');
+const communityGalleryCount = $<HTMLParagraphElement>('#community-gallery-count');
+const communityGalleryGrid = $<HTMLDivElement>('#community-gallery-grid');
+const communityGalleryState = $<HTMLDivElement>('#community-gallery-state');
+const communityGalleryStateText = $<HTMLParagraphElement>('#community-gallery-state-text');
+const communityGalleryRetry = $<HTMLButtonElement>('#community-gallery-retry');
+const communityGalleryOwn = $<HTMLButtonElement>('#community-gallery-own');
+const communityGalleryStatusLine = $<HTMLParagraphElement>('#community-gallery-status');
+const communityGalleryReshuffle = $<HTMLButtonElement>('#community-gallery-reshuffle');
+const communityGallerySortButtons = [
+  ...document.querySelectorAll<HTMLButtonElement>('[data-gallery-sort]'),
+];
+const communityShareModal = $<HTMLDivElement>('#community-share-modal');
+const communityShareImage = $<HTMLImageElement>('#community-share-image');
+const communityShareImageNote = $<HTMLElement>('#community-share-image-note');
+const communitySharePrompt = $<HTMLElement>('#community-share-prompt');
+const communityShareSeed = $<HTMLElement>('#community-share-seed');
+const communityShareName = $<HTMLElement>('#community-share-name');
+const communityShareDate = $<HTMLElement>('#community-share-date');
+const communityShareCancel = $<HTMLButtonElement>('#community-share-cancel');
+const communityShareConfirm = $<HTMLButtonElement>('#community-share-confirm');
+const communityShareError = $<HTMLParagraphElement>('#community-share-error');
+const communityRemoveModal = $<HTMLDivElement>('#community-remove-modal');
+const communityRemoveTitle = $<HTMLHeadingElement>('#community-remove-title');
+const communityRemoveImage = $<HTMLImageElement>('#community-remove-image');
+const communityRemoveCopy = $<HTMLParagraphElement>('#community-remove-copy');
+const communityRemoveConsequences = $<HTMLParagraphElement>('#community-remove-consequences');
+const communityRemoveCancel = $<HTMLButtonElement>('#community-remove-cancel');
+const communityRemoveSafe = $<HTMLButtonElement>('#community-remove-safe');
+const communityRemoveDestructive = $<HTMLButtonElement>('#community-remove-destructive');
+const communityRemoveError = $<HTMLParagraphElement>('#community-remove-error');
 const roomHeader = $<HTMLElement>('.room-header');
 const roomTitle = $<HTMLHeadingElement>('#room-title');
 const roomAvatar = $<HTMLDivElement>('#room-avatar');
@@ -635,6 +697,14 @@ const adminImageCheckButton = $<HTMLButtonElement>('#admin-image-check');
 const adminImageSave = $<HTMLButtonElement>('#admin-image-save');
 const adminImageWorkflow = $<HTMLDListElement>('#admin-image-workflow');
 const adminImageStatus = $<HTMLParagraphElement>('#admin-image-status');
+const adminCommunityEnabled = $<HTMLInputElement>('#admin-community-enabled');
+const adminCommunityMembers = $<HTMLInputElement>('#admin-community-members');
+const adminCommunitySort = $<HTMLSelectElement>('#admin-community-sort');
+const adminCommunityMax = $<HTMLInputElement>('#admin-community-max');
+const adminCommunitySave = $<HTMLButtonElement>('#admin-community-save');
+const adminCommunityStatus = $<HTMLParagraphElement>('#admin-community-status');
+const adminCommunityBlocked = $<HTMLDivElement>('#admin-community-blocked');
+const adminCommunityBlockedEmpty = $<HTMLParagraphElement>('#admin-community-blocked-empty');
 const adminAiWizardState = $<HTMLElement>('#admin-ai-wizard-state');
 const adminAiWizardHelp = $<HTMLElement>('#admin-ai-wizard-help');
 const adminChatSection = $<HTMLElement>('#admin-chat');
@@ -2011,6 +2081,7 @@ async function openDirectory(push: boolean): Promise<void> {
   clearRoomNotFound();
   hideImagePlayground();
   hideDirectory();
+  hideCommunityGallery();
   closeMobileNav();
   stopTyping();
   state.directoryOpen = true;
@@ -2199,6 +2270,8 @@ function makeImagePlaygroundCard(
     footer.append(remove);
   }
   card.append(open, footer);
+  const shareRow = makeImagePlaygroundShareRow(image);
+  if (shareRow) card.append(shareRow);
   return card;
 }
 
@@ -2289,6 +2362,7 @@ async function openImagePlayground(push: boolean): Promise<void> {
   closeImageViewer({ restoreFocus: false });
   clearRoomNotFound();
   hideDirectory();
+  hideCommunityGallery();
   closeMobileNav();
   stopTyping();
   state.imagePlaygroundOpen = true;
@@ -2468,7 +2542,9 @@ async function removeImageFromGallery(
   trigger?: HTMLButtonElement,
 ): Promise<void> {
   const confirmed = window.confirm(
-    'Remove this image from your private gallery? This cannot be undone.',
+    image.community?.state === 'published'
+      ? 'Delete this image permanently? It will disappear from your private gallery and the Community Gallery, and the file cannot be recovered.'
+      : 'Remove this image from your private gallery? This cannot be undone.',
   );
   if (!confirmed) return;
   const epoch = state.imagePlaygroundEpoch;
@@ -2507,6 +2583,1004 @@ async function openImagePlaygroundFull(): Promise<void> {
 
 function shuffleImagePlaygroundHome(): void {
   void loadImagePlaygroundHome();
+}
+
+/* ------------------------------------------------------------- community gallery */
+
+let communityGalleryListingSeq = 0;
+let communityGallerySeenPendingMarker: number | undefined;
+let communityShareTarget: ImagePlaygroundImage | undefined;
+let communityShareTrigger: HTMLButtonElement | undefined;
+let communityRemoveTarget: CommunityGalleryCard | undefined;
+let communityRemoveTrigger: HTMLButtonElement | undefined;
+let communityRemoveBusy = false;
+
+function setCommunityGalleryStatusLine(message: string, error = false): void {
+  communityGalleryStatusLine.textContent = message;
+  communityGalleryStatusLine.hidden = message.length === 0;
+  communityGalleryStatusLine.classList.toggle('error', error);
+}
+
+function setCommunityModalError(element: HTMLParagraphElement, message: string, error = true): void {
+  element.textContent = message;
+  element.hidden = message.length === 0;
+  element.classList.toggle('is-error', error);
+}
+
+function updateCommunityGalleryHint(): void {
+  const status = state.communityGalleryStatus;
+  const available = status?.available === true;
+  communityGalleryButton.hidden = !available;
+  const hasNew = available && status?.hasNew === true;
+  communityGalleryButton.classList.toggle('has-new', hasNew);
+  communityGalleryButton.setAttribute(
+    'aria-label',
+    hasNew ? 'Community Gallery, new images' : 'Community Gallery',
+  );
+  communityGalleryButton.title = hasNew
+    ? 'Community Gallery — new images'
+    : 'Community Gallery';
+}
+
+/** Private gallery cards show the current share state, so a status change re-renders them. */
+function refreshPrivateGalleryShareControls(): void {
+  if (!state.imagePlaygroundOpen) return;
+  if (state.imagePlayground) renderImagePlaygroundRecent();
+  if (state.imagePlaygroundFullOpen && state.imagePlaygroundGallery) renderImagePlaygroundFull();
+}
+
+async function refreshCommunityGalleryStatus(): Promise<CommunityGalleryStatus | undefined> {
+  try {
+    const status = await api<CommunityGalleryStatus>('/api/community-gallery/status');
+    state.communityGalleryStatus = status;
+    updateCommunityGalleryHint();
+    refreshPrivateGalleryShareControls();
+    return status;
+  } catch {
+    updateCommunityGalleryHint();
+    return undefined;
+  }
+}
+
+function communityGalleryIsViewed(): boolean {
+  return (
+    state.communityGalleryOpen &&
+    document.visibilityState === 'visible' &&
+    document.hasFocus()
+  );
+}
+
+/**
+ * Post the marker from the listing the page actually rendered, only once the page is
+ * visible and focused. A failed load never calls this, and the server never lets the
+ * marker move backwards or past the current published snapshot.
+ */
+async function maybeMarkCommunityGallerySeen(): Promise<void> {
+  if (!state.communityGalleryLoaded || !communityGalleryIsViewed()) return;
+  const status = state.communityGalleryStatus;
+  if (!status?.available || !status.hasNew) return;
+  const marker = state.communityGalleryMarker;
+  if (communityGallerySeenPendingMarker === marker) return;
+  const epoch = state.communityGalleryEpoch;
+  communityGallerySeenPendingMarker = marker;
+  try {
+    const response = await api<{ marker: number; hasNew: boolean }>(
+      '/api/community-gallery/seen',
+      {
+        method: 'POST',
+        body: JSON.stringify({ marker }),
+      },
+    );
+    if (epoch !== state.communityGalleryEpoch) return;
+    if (state.communityGalleryStatus) {
+      state.communityGalleryStatus = {
+        ...state.communityGalleryStatus,
+        hasNew: response.hasNew,
+      };
+    }
+    updateCommunityGalleryHint();
+  } catch {
+    if (communityGallerySeenPendingMarker === marker) {
+      communityGallerySeenPendingMarker = undefined;
+    }
+  }
+}
+
+function syncCommunityGallerySortUi(sort: CommunityGallerySort | undefined): void {
+  for (const button of communityGallerySortButtons) {
+    const active = button.dataset.gallerySort === sort;
+    button.setAttribute('aria-checked', active ? 'true' : 'false');
+    button.classList.toggle('is-active', active);
+  }
+  communityGalleryReshuffle.hidden = sort !== 'shuffle';
+}
+
+function makeCommunityGalleryCard(card: CommunityGalleryCard): HTMLElement {
+  const article = h('article', 'community-gallery-card');
+  article.dataset.contributionId = card.id;
+
+  const open = h('button', 'community-gallery-card-open');
+  open.type = 'button';
+  open.title = `Open image by ${card.contributor.displayName}`;
+  open.setAttribute(
+    'aria-label',
+    `Open image by ${card.contributor.displayName} with seed ${card.seed}`,
+  );
+  open.setAttribute('aria-haspopup', 'dialog');
+  const media = h('div', 'community-gallery-card-media');
+  const img = document.createElement('img');
+  img.src = card.imageUrl;
+  img.alt = `Shared image by ${card.contributor.displayName}: ${card.prompt.slice(0, 180)}`;
+  img.loading = 'lazy';
+  img.decoding = 'async';
+  img.draggable = false;
+  const missing = h('span', 'community-gallery-card-missing', 'Image unavailable');
+  missing.hidden = true;
+  img.addEventListener('error', () => {
+    img.hidden = true;
+    missing.hidden = false;
+    open.disabled = true;
+    open.title = 'This image file is unavailable';
+    open.setAttribute(
+      'aria-label',
+      `Image by ${card.contributor.displayName} is unavailable`,
+    );
+  });
+  media.append(img, missing);
+  open.append(media);
+  open.addEventListener('click', () => {
+    if (img.hidden) return;
+    openImageViewer(
+      { url: card.imageUrl, filename: `Community Gallery image by ${card.contributor.displayName}` },
+      open,
+    );
+  });
+  article.append(open);
+
+  const body = h('div', 'community-gallery-card-body');
+  const byline = h('div', 'community-gallery-card-byline');
+  const avatar = h('span', 'community-gallery-card-avatar');
+  avatar.setAttribute('aria-hidden', 'true');
+  renderUserAvatar(avatar, card.contributor);
+  const name = h('span', 'community-gallery-card-name', card.contributor.displayName);
+  name.title = `@${card.contributor.username}`;
+  byline.append(avatar, name);
+  body.append(byline);
+
+  const prompt = h('p', 'community-gallery-card-prompt', card.prompt);
+  prompt.title = card.prompt;
+  body.append(prompt);
+
+  const meta = h('p', 'community-gallery-card-meta');
+  meta.append(`Seed ${card.seed} · Added `);
+  const added = document.createElement('time');
+  added.dateTime = card.addedAt;
+  added.textContent = formatDate(card.addedAt);
+  meta.append(added);
+  body.append(meta);
+
+  const actions = h('div', 'community-gallery-card-actions');
+  const download = document.createElement('a');
+  download.className = 'community-gallery-card-download';
+  download.href = card.downloadUrl;
+  download.download = '';
+  download.title = `Download image by ${card.contributor.displayName}`;
+  download.setAttribute(
+    'aria-label',
+    `Download image by ${card.contributor.displayName}`,
+  );
+  download.append(
+    aiCapabilityIcon(['M12 3v12', 'm7 10 5 5 5-5', 'M5 21h14']),
+    document.createTextNode('Download'),
+  );
+  actions.append(download);
+  if (card.viewer.canRemove) {
+    const remove = h('button', 'admin-action danger community-gallery-card-remove', 'Remove');
+    remove.type = 'button';
+    remove.title = `Remove image by ${card.contributor.displayName} from the Community Gallery`;
+    remove.setAttribute(
+      'aria-label',
+      `Remove image by ${card.contributor.displayName} from the Community Gallery`,
+    );
+    remove.addEventListener('click', () =>
+      openCommunityGalleryRemoveDialog(card, remove),
+    );
+    actions.append(remove);
+  }
+  body.append(actions);
+  article.append(body);
+  return article;
+}
+
+function renderCommunityGallery(): void {
+  if (!state.communityGalleryOpen) return;
+  const status = state.communityGalleryStatus;
+  const sort = state.communityGallerySort;
+  syncCommunityGallerySortUi(sort);
+  const items = state.communityGalleryItems;
+  const unavailable = status !== undefined && !status.available;
+  communityGalleryCount.textContent = unavailable
+    ? 'Unavailable'
+    : state.communityGalleryLoading && !state.communityGalleryLoaded
+      ? 'Loading…'
+      : `${items.length} ${items.length === 1 ? 'image' : 'images'}`;
+  communityGalleryGrid.replaceChildren(...items.map(makeCommunityGalleryCard));
+  communityGalleryGrid.setAttribute('aria-busy', state.communityGalleryLoading ? 'true' : 'false');
+
+  communityGalleryState.hidden = true;
+  communityGalleryStateText.textContent = '';
+  communityGalleryRetry.hidden = true;
+  communityGalleryOwn.hidden = true;
+  if (unavailable) {
+    communityGalleryState.hidden = false;
+    communityGalleryStateText.textContent =
+      'The Community Gallery is unavailable. An administrator has turned it off.';
+  } else if (state.communityGalleryLoading && !state.communityGalleryLoaded) {
+    communityGalleryState.hidden = false;
+    communityGalleryStateText.textContent = 'Loading the Community Gallery…';
+  } else if (state.communityGalleryError) {
+    communityGalleryState.hidden = false;
+    communityGalleryStateText.textContent = 'Could not load the Community Gallery.';
+    communityGalleryRetry.hidden = false;
+  } else if (state.communityGalleryLoaded && items.length === 0) {
+    communityGalleryState.hidden = false;
+    communityGalleryStateText.textContent = status?.canShare
+      ? 'Nobody has shared an image yet. Share one from your private gallery when you are ready.'
+      : 'Nobody has shared an image yet.';
+    communityGalleryOwn.hidden = status?.canShare !== true;
+  }
+
+  for (const button of communityGallerySortButtons) button.disabled = unavailable;
+  communityGalleryReshuffle.disabled = unavailable || state.communityGalleryLoading;
+}
+
+function mergeCommunityGalleryShuffle(
+  current: CommunityGalleryCard[],
+  fetched: CommunityGalleryCard[],
+): CommunityGalleryCard[] {
+  const fetchedById = new Map(fetched.map((card) => [card.id, card]));
+  const currentIds = new Set(current.map((card) => card.id));
+  const existing = current
+    .filter((card) => fetchedById.has(card.id))
+    .map((card) => fetchedById.get(card.id) ?? card);
+  const fresh = fetched.filter((card) => !currentIds.has(card.id));
+  return [...fresh, ...existing];
+}
+
+async function loadCommunityGalleryListing(options: {
+  merge?: boolean;
+  sort?: CommunityGallerySort;
+  silent?: boolean;
+} = {}): Promise<void> {
+  const seq = ++communityGalleryListingSeq;
+  const epoch = state.communityGalleryEpoch;
+  state.communityGalleryLoading = true;
+  state.communityGalleryError = undefined;
+  if (!options.silent) {
+    state.communityGalleryItems = [];
+    state.communityGalleryMarker = 0;
+    state.communityGalleryLoaded = false;
+    state.communityGallerySort = undefined;
+    communityGallerySeenPendingMarker = undefined;
+    setCommunityGalleryStatusLine('');
+  }
+  renderCommunityGallery();
+  try {
+    const query = options.sort ? `?sort=${encodeURIComponent(options.sort)}` : '';
+    const listing = await api<CommunityGalleryListing>(
+      `/api/community-gallery${query}`,
+    );
+    if (
+      seq !== communityGalleryListingSeq ||
+      epoch !== state.communityGalleryEpoch
+    ) {
+      return;
+    }
+    state.communityGalleryStatus = listing.status;
+    state.communityGalleryMarker = listing.marker;
+    const sort = options.sort ?? listing.status.sort;
+    state.communityGallerySort = sort;
+    state.communityGalleryItems =
+      options.merge && sort === 'shuffle'
+        ? mergeCommunityGalleryShuffle(state.communityGalleryItems, listing.items)
+        : listing.items;
+    state.communityGalleryLoaded = true;
+    state.communityGalleryLoading = false;
+    state.communityGalleryError = undefined;
+    updateCommunityGalleryHint();
+    refreshPrivateGalleryShareControls();
+    renderCommunityGallery();
+    void maybeMarkCommunityGallerySeen();
+  } catch (error) {
+    if (
+      seq !== communityGalleryListingSeq ||
+      epoch !== state.communityGalleryEpoch
+    ) {
+      return;
+    }
+    state.communityGalleryLoading = false;
+    if (error instanceof ApiError && error.status === 403) {
+      const status = await refreshCommunityGalleryStatus();
+      if (status && !status.available) {
+        state.communityGalleryError = undefined;
+        renderCommunityGallery();
+        return;
+      }
+    }
+    state.communityGalleryError =
+      error instanceof Error ? error.message : 'could not load the Community Gallery';
+    renderCommunityGallery();
+  }
+}
+
+async function retryCommunityGallery(): Promise<void> {
+  setCommunityGalleryStatusLine('');
+  state.communityGalleryError = undefined;
+  const status = state.communityGalleryStatus ?? (await refreshCommunityGalleryStatus());
+  if (status && !status.available) {
+    state.communityGalleryLoading = false;
+    renderCommunityGallery();
+    return;
+  }
+  await loadCommunityGalleryListing({ silent: false });
+}
+
+async function chooseCommunityGallerySort(sort: CommunityGallerySort): Promise<void> {
+  if (!state.communityGalleryOpen) return;
+  const previous = state.communityGallerySort;
+  state.communityGallerySort = sort;
+  syncCommunityGallerySortUi(sort);
+  setCommunityGalleryStatusLine('');
+  try {
+    const response = await api<{ status: CommunityGalleryStatus }>(
+      '/api/community-gallery/preference',
+      { method: 'POST', body: JSON.stringify({ sort }) },
+    );
+    state.communityGalleryStatus = response.status;
+    updateCommunityGalleryHint();
+    if (previous === sort) {
+      renderCommunityGallery();
+      return;
+    }
+    await loadCommunityGalleryListing({ sort, silent: true });
+  } catch (error) {
+    state.communityGallerySort = previous;
+    syncCommunityGallerySortUi(previous);
+    setCommunityGalleryStatusLine(
+      error instanceof Error ? error.message : 'could not save the gallery sort',
+      true,
+    );
+    handleApiError(error, 'could not save the gallery sort');
+  }
+}
+
+function hideCommunityGallery(): void {
+  if (!state.communityGalleryOpen) return;
+  state.communityGalleryOpen = false;
+  communityGalleryPane.hidden = true;
+  communityGalleryListingSeq += 1;
+  state.communityGalleryLoading = false;
+  state.communityGalleryError = undefined;
+  roomHeader.hidden = false;
+}
+
+/**
+ * The page replaces the room canvas and never asks a browser to remember a shuffle order.
+ * The server stores the chosen mode; a fresh open of Shuffle asks for a new random order.
+ */
+async function openCommunityGallery(push: boolean): Promise<void> {
+  if (state.communityGalleryOpen) {
+    await loadCommunityGalleryListing({
+      sort: state.communityGallerySort,
+      merge: true,
+      silent: true,
+    });
+    return;
+  }
+  closeImageViewer({ restoreFocus: false });
+  clearRoomNotFound();
+  hideImagePlayground();
+  hideDirectory();
+  hideCommunityGallery();
+  closeMobileNav();
+  stopTyping();
+  state.communityGalleryOpen = true;
+  state.room = undefined;
+  state.messages = [];
+  state.hasMore = false;
+  state.loadingOlder = false;
+  state.directoryOpen = false;
+  directoryPane.hidden = true;
+  state.imagePlaygroundOpen = false;
+  state.imagePlaygroundFullOpen = false;
+  imagePlaygroundPane.hidden = true;
+  reportViewing();
+  roomHeader.hidden = true;
+  messagesScroll.hidden = true;
+  composer.hidden = true;
+  unreadBar.hidden = true;
+  communityGalleryPane.hidden = false;
+  if (push) history.pushState({ communityGallery: true }, '', '/community-gallery');
+  else if (location.pathname !== '/community-gallery') {
+    history.replaceState({ communityGallery: true }, '', '/community-gallery');
+  }
+  renderRooms();
+  state.communityGalleryItems = [];
+  state.communityGalleryMarker = 0;
+  state.communityGallerySort = undefined;
+  state.communityGalleryLoaded = false;
+  state.communityGalleryLoading = true;
+  state.communityGalleryError = undefined;
+  communityGallerySeenPendingMarker = undefined;
+  setCommunityGalleryStatusLine('');
+  renderCommunityGallery();
+  const status = state.communityGalleryStatus ?? (await refreshCommunityGalleryStatus());
+  if (status && !status.available) {
+    state.communityGalleryLoading = false;
+    state.communityGalleryError = undefined;
+    renderCommunityGallery();
+    return;
+  }
+  await loadCommunityGalleryListing({ silent: true });
+}
+
+async function leaveUnavailableCommunityGallery(): Promise<void> {
+  hideCommunityGallery();
+  state.communityGalleryItems = [];
+  state.communityGalleryMarker = 0;
+  state.communityGallerySort = undefined;
+  state.communityGalleryLoaded = false;
+  state.communityGalleryError = undefined;
+  showToast('The Community Gallery is no longer available.');
+  const landing = landingRoom(state.rooms);
+  if (landing) await selectRoom(landing, false);
+  else await openDirectory(false);
+}
+
+async function leaveUnavailableCommunityGallerySoon(): Promise<void> {
+  if (!state.communityGalleryOpen) return;
+  await leaveUnavailableCommunityGallery();
+}
+
+async function refreshCommunityGalleryAfterItemChange(): Promise<void> {
+  if (!state.communityGalleryOpen) return;
+  await loadCommunityGalleryListing({
+    sort: state.communityGallerySort,
+    merge: true,
+    silent: true,
+  });
+}
+
+async function refreshImagePlaygroundAfterCommunityChange(): Promise<void> {
+  if (!state.imagePlaygroundOpen) return;
+  await loadImagePlaygroundHome();
+  if (state.imagePlaygroundFullOpen) await loadImagePlaygroundGallery();
+}
+
+/* ---- private card Share controls ---- */
+
+function makeImagePlaygroundShareRow(image: ImagePlaygroundImage): HTMLElement | null {
+  if (!image.savedAt) return null;
+  const status = state.communityGalleryStatus;
+  const community = image.community ?? null;
+  if (community?.state === 'blocked') {
+    const row = h('div', 'image-playground-card-share-row');
+    row.append(
+      h('span', 'image-playground-card-share-state is-blocked', 'Hidden by an administrator'),
+    );
+    return row;
+  }
+  if (community?.state === 'published') {
+    const row = h('div', 'image-playground-card-share-row');
+    row.append(h('span', 'image-playground-card-share-state is-shared', 'Shared'));
+    if (status?.available) {
+      const open = h('button', 'admin-action image-playground-card-share-action', 'Open gallery');
+      open.type = 'button';
+      open.title = 'Open the Community Gallery';
+      open.addEventListener('click', () => void openCommunityGallery(true));
+      row.append(open);
+    }
+    const remove = h(
+      'button',
+      'admin-action image-playground-card-share-action',
+      'Remove from gallery',
+    );
+    remove.type = 'button';
+    remove.title = 'Remove this image from the Community Gallery; your private copy stays';
+    remove.setAttribute(
+      'aria-label',
+      `Remove image with seed ${image.seed} from the Community Gallery; your private copy stays`,
+    );
+    remove.addEventListener('click', () => void removeImageFromCommunityShare(image, remove));
+    row.append(remove);
+    return row;
+  }
+  if ((community?.state === 'unpublished' || !community) && status?.available && status.canShare) {
+    const row = h('div', 'image-playground-card-share-row');
+    const share = h('button', 'admin-action image-playground-card-share-action', 'Share');
+    share.type = 'button';
+    share.title = 'Share this image to the Community Gallery';
+    share.setAttribute(
+      'aria-label',
+      `Share image with seed ${image.seed} to the Community Gallery`,
+    );
+    share.addEventListener('click', () => void openCommunityShareFlow(image, share));
+    row.append(share);
+    return row;
+  }
+  return null;
+}
+
+function openCommunityShareFlow(image: ImagePlaygroundImage, trigger: HTMLButtonElement): void {
+  if (image.community) {
+    void publishPlaygroundImageToCommunity(image, trigger);
+    return;
+  }
+  communityShareTarget = image;
+  communityShareTrigger = trigger;
+  setCommunityModalError(communityShareError, '');
+  communityShareConfirm.disabled = false;
+  communityShareConfirm.textContent = 'Share to Community Gallery';
+  communityShareImage.hidden = false;
+  communityShareImage.onerror = () => {
+    communityShareImage.hidden = true;
+  };
+  communityShareImage.onload = () => {
+    communityShareImage.hidden = false;
+  };
+  communityShareImage.src = image.imageUrl;
+  communityShareImage.alt = `Image to share: ${image.prompt.slice(0, 180)}`;
+  communityShareImageNote.textContent = `${image.width} × ${image.height} image`;
+  communitySharePrompt.textContent = image.prompt;
+  communityShareSeed.textContent = String(image.seed);
+  communityShareName.textContent = state.user?.displayName ?? 'You';
+  communityShareDate.textContent = formatDateTime(new Date().toISOString());
+  openModal(communityShareModal);
+  communityShareCancel.focus();
+}
+
+async function publishPlaygroundImageToCommunity(
+  image: ImagePlaygroundImage,
+  trigger?: HTMLButtonElement,
+): Promise<void> {
+  const epoch = state.imagePlaygroundEpoch;
+  if (trigger) trigger.disabled = true;
+  try {
+    await api('/api/community-gallery/share', {
+      method: 'POST',
+      body: JSON.stringify({ imageId: image.id }),
+    });
+    if (epoch !== state.imagePlaygroundEpoch) return;
+    if (!communityShareModal.hidden) closeModal(communityShareModal);
+    setImagePlaygroundStatus('Shared to the Community Gallery.');
+    showToast('Shared to the Community Gallery.');
+    await refreshCommunityGalleryStatus();
+    await loadImagePlaygroundHome();
+    if (state.imagePlaygroundFullOpen) await loadImagePlaygroundGallery();
+  } catch (error) {
+    if (epoch !== state.imagePlaygroundEpoch) return;
+    const message = error instanceof Error ? error.message : 'the image could not be shared';
+    if (!communityShareModal.hidden) setCommunityModalError(communityShareError, message);
+    else {
+      setImagePlaygroundStatus(message, true);
+      handleApiError(error, 'could not share the image');
+    }
+  } finally {
+    if (trigger) trigger.disabled = false;
+  }
+}
+
+async function confirmCommunityShare(): Promise<void> {
+  const image = communityShareTarget;
+  if (!image) return;
+  communityShareConfirm.disabled = true;
+  communityShareConfirm.textContent = 'Sharing…';
+  await publishPlaygroundImageToCommunity(image);
+  communityShareConfirm.disabled = false;
+  communityShareConfirm.textContent = 'Share to Community Gallery';
+}
+
+async function removeImageFromCommunityShare(
+  image: ImagePlaygroundImage,
+  trigger: HTMLButtonElement,
+): Promise<void> {
+  const contributionId = image.community?.contributionId;
+  if (!contributionId) return;
+  const epoch = state.imagePlaygroundEpoch;
+  trigger.disabled = true;
+  try {
+    await api(`/api/community-gallery/items/${encodeURIComponent(contributionId)}`, {
+      method: 'DELETE',
+    });
+    if (epoch !== state.imagePlaygroundEpoch) return;
+    setImagePlaygroundStatus('Removed from the Community Gallery. Your private image stays.');
+    showToast('Removed from the Community Gallery.');
+    await refreshCommunityGalleryStatus();
+    await loadImagePlaygroundHome();
+    if (state.imagePlaygroundFullOpen) await loadImagePlaygroundGallery();
+  } catch (error) {
+    if (epoch !== state.imagePlaygroundEpoch) return;
+    setImagePlaygroundStatus(
+      error instanceof Error ? error.message : 'the image could not be removed from the gallery',
+      true,
+    );
+    handleApiError(error, 'could not remove the image from the Community Gallery');
+    trigger.disabled = false;
+  }
+}
+
+/* ---- removal and moderation dialog ---- */
+
+function openCommunityGalleryRemoveDialog(
+  card: CommunityGalleryCard,
+  trigger: HTMLButtonElement,
+): void {
+  communityRemoveTarget = card;
+  communityRemoveTrigger = trigger;
+  communityRemoveBusy = false;
+  setCommunityModalError(communityRemoveError, '');
+  communityRemoveSafe.disabled = false;
+  communityRemoveDestructive.disabled = false;
+  communityRemoveImage.hidden = false;
+  communityRemoveImage.onerror = () => {
+    communityRemoveImage.hidden = true;
+  };
+  communityRemoveImage.onload = () => {
+    communityRemoveImage.hidden = false;
+  };
+  communityRemoveImage.src = card.imageUrl;
+  communityRemoveImage.alt = `Image by ${card.contributor.displayName}`;
+  if (card.viewer.isOwner) {
+    communityRemoveTitle.textContent = 'Remove from Community Gallery?';
+    communityRemoveCopy.textContent =
+      'This image is in the Community Gallery. Remove only the public card, or delete the image permanently.';
+    communityRemoveConsequences.textContent =
+      'Remove from Community Gallery keeps your private copy and file. Delete permanently removes your private image, the public contribution, and the file; it cannot be recovered.';
+    communityRemoveSafe.textContent = 'Remove from Community Gallery';
+    communityRemoveDestructive.hidden = false;
+    communityRemoveDestructive.textContent = 'Delete permanently';
+  } else {
+    communityRemoveTitle.textContent = 'Remove and block this image?';
+    communityRemoveCopy.textContent = `Remove ${card.contributor.displayName}’s image from the Community Gallery. Their private copy and file stay unchanged.`;
+    communityRemoveConsequences.textContent =
+      'The owner cannot share this image again until an administrator allows it. Allowing sharing later does not publish it again; the owner must choose to share it anew.';
+    communityRemoveSafe.textContent = 'Remove and block re-sharing';
+    communityRemoveDestructive.hidden = true;
+  }
+  openModal(communityRemoveModal);
+  communityRemoveCancel.focus();
+}
+
+async function executeCommunityGalleryRemoval(destructive: boolean): Promise<void> {
+  const card = communityRemoveTarget;
+  if (!card || communityRemoveBusy) return;
+  communityRemoveBusy = true;
+  communityRemoveSafe.disabled = true;
+  communityRemoveDestructive.disabled = true;
+  const epoch = state.communityGalleryEpoch;
+  try {
+    if (card.viewer.isOwner) {
+      const base = `/api/community-gallery/items/${encodeURIComponent(card.id)}`;
+      await api(destructive ? `${base}/permanent` : base, { method: 'DELETE' });
+    } else {
+      await api(`/api/admin/community-gallery/items/${encodeURIComponent(card.id)}/block`, {
+        method: 'POST',
+      });
+    }
+    if (epoch !== state.communityGalleryEpoch) return;
+    closeModal(communityRemoveModal);
+    showToast(
+      destructive
+        ? 'Image deleted permanently.'
+        : card.viewer.isOwner
+          ? 'Removed from the Community Gallery.'
+          : 'Removed and re-sharing blocked.',
+    );
+    await refreshCommunityGalleryStatus();
+    await refreshCommunityGalleryAfterItemChange();
+    if (state.imagePlaygroundOpen) await refreshImagePlaygroundAfterCommunityChange();
+    if (!adminModal.hidden && state.user?.role === 'admin') await loadAdminCommunityGallery();
+  } catch (error) {
+    if (epoch !== state.communityGalleryEpoch) return;
+    if (error instanceof ApiError && error.status === 404) {
+      closeModal(communityRemoveModal);
+      showToast('This image was already removed.');
+      await refreshCommunityGalleryStatus();
+      await refreshCommunityGalleryAfterItemChange();
+      return;
+    }
+    setCommunityModalError(
+      communityRemoveError,
+      error instanceof Error ? error.message : 'the image could not be removed',
+    );
+    handleApiError(error, 'could not remove the image');
+  } finally {
+    communityRemoveBusy = false;
+    communityRemoveSafe.disabled = false;
+    communityRemoveDestructive.disabled = false;
+  }
+}
+
+/* ---- socket changes ---- */
+
+async function handleCommunityGalleryChanged(
+  event: CommunityGalleryEvent | undefined,
+): Promise<void> {
+  const reason = event?.reason ?? 'items';
+  const status = await refreshCommunityGalleryStatus();
+  const available = status?.available ?? state.communityGalleryStatus?.available ?? false;
+
+  if (state.communityGalleryOpen && !available && state.communityGalleryLoaded) {
+    await leaveUnavailableCommunityGallerySoon();
+    return;
+  }
+
+  if (reason === 'settings') {
+    if (state.communityGalleryOpen) {
+      if (available && !state.communityGalleryLoaded) {
+        await loadCommunityGalleryListing({ silent: false });
+      } else {
+        renderCommunityGallery();
+      }
+    }
+    if (!adminModal.hidden && !adminImagePlaygroundSection.hidden) {
+      void loadAdminCommunityGallery();
+    }
+    return;
+  }
+
+  if (reason === 'preference') {
+    const preferred = status?.sort;
+    if (
+      state.communityGalleryOpen &&
+      status?.available &&
+      preferred &&
+      preferred !== state.communityGallerySort
+    ) {
+      state.communityGallerySort = preferred;
+      syncCommunityGallerySortUi(preferred);
+      await loadCommunityGalleryListing({ sort: preferred, silent: true });
+    }
+    return;
+  }
+
+  if (reason === 'seen') {
+    if (state.communityGalleryOpen) renderCommunityGallery();
+    return;
+  }
+
+  if (state.communityGalleryOpen && available) {
+    await refreshCommunityGalleryAfterItemChange();
+  }
+  if (state.imagePlaygroundOpen) await refreshImagePlaygroundAfterCommunityChange();
+  if (!adminModal.hidden && !adminImagePlaygroundSection.hidden) {
+    void loadAdminCommunityGallery();
+  }
+}
+
+/* ---- administrator controls and moderation list ---- */
+
+function setAdminCommunityStatus(message: string, error = false): void {
+  adminCommunityStatus.textContent = message;
+  adminCommunityStatus.classList.toggle('error', error);
+}
+
+function makeAdminBlockedRow(item: CommunityGalleryAdminItem): HTMLElement {
+  const row = h('div', 'community-admin-blocked-row');
+  row.setAttribute('role', 'listitem');
+  const img = document.createElement('img');
+  img.className = 'community-admin-blocked-image';
+  img.src = item.imageUrl;
+  img.alt = `Blocked image: ${item.prompt.slice(0, 120)}`;
+  img.loading = 'lazy';
+  img.decoding = 'async';
+  const imageWrap = h('div', 'community-admin-blocked-image-wrap');
+  const missing = h('span', 'community-admin-blocked-missing', 'Missing');
+  missing.hidden = true;
+  img.addEventListener('error', () => {
+    img.hidden = true;
+    missing.hidden = false;
+  });
+  imageWrap.append(img, missing);
+  row.append(imageWrap);
+
+  const copy = h('div', 'community-admin-blocked-copy');
+  const contributor = h('div', 'community-admin-blocked-contributor');
+  const avatar = h('span', 'community-admin-blocked-avatar');
+  avatar.setAttribute('aria-hidden', 'true');
+  renderUserAvatar(avatar, item.contributor);
+  contributor.append(
+    avatar,
+    h('span', 'community-admin-blocked-name', item.contributor.displayName),
+  );
+  copy.append(contributor);
+  const prompt = h('p', 'community-admin-blocked-prompt', item.prompt);
+  prompt.title = item.prompt;
+  copy.append(prompt);
+  const removedBy = item.blockedBy
+    ? `${item.blockedBy.displayName} (@${item.blockedBy.username})`
+    : 'an administrator';
+  const meta = h(
+    'p',
+    'community-admin-blocked-meta',
+    `Shared ${formatDate(item.addedAt)} · Removed by ${removedBy}${item.blockedAt ? ` on ${formatDate(item.blockedAt)}` : ''} · Seed ${item.seed}`,
+  );
+  copy.append(meta);
+  row.append(copy);
+
+  const allow = h('button', 'admin-action secondary', 'Allow sharing again');
+  allow.type = 'button';
+  allow.title = 'Release the block without publishing the image';
+  allow.setAttribute('aria-label', `Allow sharing again for image by ${item.contributor.displayName}`);
+  allow.addEventListener('click', () => void releaseCommunityGalleryItem(item, allow));
+  row.append(allow);
+  return row;
+}
+
+function renderAdminCommunityGallery(): void {
+  const payload = state.adminCommunityGallery;
+  if (!payload) return;
+  adminCommunityEnabled.checked = payload.settings.enabled;
+  adminCommunityMembers.checked = payload.settings.membersCanShare;
+  adminCommunitySort.value = payload.settings.defaultSort;
+  adminCommunityMax.min = String(payload.maxImagesMin);
+  adminCommunityMax.max = String(payload.maxImagesLimit);
+  adminCommunityMax.value = String(payload.settings.maxImages);
+  adminCommunityBlocked.replaceChildren(
+    ...payload.blocked.map((item) => makeAdminBlockedRow(item)),
+  );
+  adminCommunityBlockedEmpty.hidden = payload.blocked.length > 0;
+}
+
+async function loadAdminCommunityGallery(): Promise<void> {
+  try {
+    const payload = await api<CommunityGalleryAdminPayload>(
+      '/api/admin/community-gallery',
+    );
+    state.adminCommunityGallery = payload;
+    renderAdminCommunityGallery();
+  } catch (error) {
+    setAdminCommunityStatus(
+      error instanceof Error
+        ? error.message
+        : 'could not load the Community Gallery settings',
+      true,
+    );
+    handleApiError(error, 'could not load the Community Gallery settings');
+  }
+}
+
+async function saveAdminCommunityGallery(): Promise<void> {
+  const payload = state.adminCommunityGallery;
+  if (!payload) return;
+  const rawMax = adminCommunityMax.value.trim();
+  if (rawMax === '' || !/^\d+$/.test(rawMax)) {
+    setAdminCommunityStatus(
+      `Maximum published images must be a whole number from ${payload.maxImagesMin} to ${payload.maxImagesLimit}.`,
+      true,
+    );
+    adminCommunityMax.focus();
+    return;
+  }
+  const max = Number(rawMax);
+  if (!Number.isSafeInteger(max) || max < payload.maxImagesMin || max > payload.maxImagesLimit) {
+    setAdminCommunityStatus(
+      `Maximum published images must be a whole number from ${payload.maxImagesMin} to ${payload.maxImagesLimit}.`,
+      true,
+    );
+    adminCommunityMax.focus();
+    return;
+  }
+  adminCommunitySave.disabled = true;
+  setAdminCommunityStatus('Saving Community Gallery settings…');
+  try {
+    const response = await api<CommunityGalleryAdminPayload>(
+      '/api/admin/community-gallery',
+      {
+        method: 'PATCH',
+        body: JSON.stringify({
+          enabled: adminCommunityEnabled.checked,
+          membersCanShare: adminCommunityMembers.checked,
+          defaultSort: adminCommunitySort.value,
+          maxImages: max,
+        }),
+      },
+    );
+    state.adminCommunityGallery = response;
+    renderAdminCommunityGallery();
+    setAdminCommunityStatus('Community Gallery settings saved.');
+    showToast('Community Gallery settings saved.');
+  } catch (error) {
+    setAdminCommunityStatus(
+      error instanceof Error
+        ? error.message
+        : 'could not save the Community Gallery settings',
+      true,
+    );
+    handleApiError(error, 'could not save the Community Gallery settings');
+  } finally {
+    adminCommunitySave.disabled = false;
+  }
+}
+
+async function releaseCommunityGalleryItem(
+  item: CommunityGalleryAdminItem,
+  trigger: HTMLButtonElement,
+): Promise<void> {
+  trigger.disabled = true;
+  try {
+    const response = await api<CommunityGalleryAdminPayload>(
+      `/api/admin/community-gallery/items/${encodeURIComponent(item.id)}/release`,
+      { method: 'POST' },
+    );
+    state.adminCommunityGallery = response;
+    renderAdminCommunityGallery();
+    setAdminCommunityStatus('Sharing allowed again. The image is still unpublished.');
+    showToast('Sharing allowed again; the owner must share it anew.');
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
+      showToast('That contribution was already removed.');
+      await loadAdminCommunityGallery();
+      return;
+    }
+    setAdminCommunityStatus(
+      error instanceof Error ? error.message : 'could not allow sharing again',
+      true,
+    );
+    handleApiError(error, 'could not allow sharing again');
+    trigger.disabled = false;
+  }
+}
+
+function resetAdminCommunityClient(): void {
+  state.adminCommunityGallery = undefined;
+  if (adminCommunityEnabled) adminCommunityEnabled.checked = true;
+  if (adminCommunityMembers) adminCommunityMembers.checked = true;
+  if (adminCommunitySort) adminCommunitySort.value = 'newest';
+  if (adminCommunityMax) adminCommunityMax.value = '';
+  if (adminCommunityBlocked) adminCommunityBlocked.replaceChildren();
+  if (adminCommunityBlockedEmpty) adminCommunityBlockedEmpty.hidden = true;
+  if (adminCommunityStatus) {
+    adminCommunityStatus.textContent = '';
+    adminCommunityStatus.classList.remove('error');
+  }
+}
+
+function resetCommunityGalleryClient(): void {
+  state.communityGalleryEpoch += 1;
+  communityGalleryListingSeq += 1;
+  state.communityGalleryStatus = undefined;
+  state.communityGalleryItems = [];
+  state.communityGalleryMarker = 0;
+  state.communityGallerySort = undefined;
+  state.communityGalleryLoaded = false;
+  state.communityGalleryLoading = false;
+  state.communityGalleryError = undefined;
+  state.communityGalleryOpen = false;
+  communityGalleryPane.hidden = true;
+  communityGalleryGrid.replaceChildren();
+  communityGalleryCount.textContent = 'Loading…';
+  communityGalleryState.hidden = true;
+  communityGalleryStateText.textContent = '';
+  communityGalleryRetry.hidden = true;
+  communityGalleryOwn.hidden = true;
+  setCommunityGalleryStatusLine('');
+  syncCommunityGallerySortUi(undefined);
+  communityGallerySeenPendingMarker = undefined;
+  communityShareTarget = undefined;
+  communityShareTrigger = undefined;
+  communityRemoveTarget = undefined;
+  communityRemoveTrigger = undefined;
+  communityRemoveBusy = false;
+  closeModal(communityShareModal);
+  closeModal(communityRemoveModal);
+  resetAdminCommunityClient();
+  updateCommunityGalleryHint();
+}
+
+async function refreshCommunityGalleryFromVisibility(): Promise<void> {
+  if (!state.communityGalleryOpen) return;
+  await maybeMarkCommunityGallerySeen();
 }
 
 function renderUnreadBar(): void {
@@ -3319,6 +4393,7 @@ async function selectRoom(room: Room, push: boolean): Promise<void> {
   state.pendingMessageFocus = undefined;
   hideImagePlayground();
   hideDirectory();
+  hideCommunityGallery();
   closeMobileNav();
   // The composer's typing lease belongs to the room it was sent for, never to the next.
   stopTyping();
@@ -3569,6 +4644,10 @@ function handleSocketMessage(payload: SocketEvent): void {
     if (!adminModal.hidden) void loadAdminRegistrations();
     return;
   }
+  if (payload.type === 'community_gallery_changed') {
+    void handleCommunityGalleryChanged(payload.communityGallery);
+    return;
+  }
   if (payload.type === 'update_available' && payload.updateVersion && payload.updateReleaseId) {
     state.availableUpdate = {
       version: payload.updateVersion,
@@ -3642,6 +4721,17 @@ function connectSocket(): void {
     subscribeToAllRooms();
     if (state.room) subscribeToRoom(state.room);
     reportViewing();
+    // A missed gallery frame can only delay a hint; the server is always the source of
+    // current availability, permissions and the listing after a reconnect.
+    void refreshCommunityGalleryStatus().then((status) => {
+      if (state.communityGalleryOpen && status) {
+        void loadCommunityGalleryListing({
+          sort: state.communityGallerySort,
+          merge: true,
+          silent: true,
+        });
+      }
+    });
   });
   socket.addEventListener('message', (event) => {
     try {
@@ -3713,6 +4803,7 @@ async function startApp(
   // Capture the invite token before selectRoom replaces the path with /channel/….
   const inviteTokenAtStart = inviteTokenFromPath();
   resetImagePlaygroundClient();
+  resetCommunityGalleryClient();
   state.stopping = false;
   state.directoryOpen = false;
   directoryPane.hidden = true;
@@ -3767,6 +4858,10 @@ async function startApp(
     // Keep the empty hint; opening the Directory reports its own failure.
   });
 
+  // The Community Gallery icon and hint are per account too. The page repeats the check
+  // with its own loading/error/unavailable states, so a failure here must not block boot.
+  await refreshCommunityGalleryStatus();
+
   const routeRoom = roomFromPath();
   if (isRoomRoute() && !routeRoom) {
     showRoomNotFound();
@@ -3776,6 +4871,8 @@ async function startApp(
   if (routeRoom) {
     // An explicit channel or direct-message URL wins over the default landing.
     await selectRoom(routeRoom, false);
+  } else if (location.pathname === '/community-gallery') {
+    await openCommunityGallery(false);
   } else if (location.pathname === '/image-playground') {
     await openImagePlayground(false);
   } else if (location.pathname === '/directory') {
@@ -3831,6 +4928,7 @@ function showRoomNotFound(): void {
   closeImageViewer({ restoreFocus: false });
   hideImagePlayground();
   hideDirectory();
+  hideCommunityGallery();
   closeMobileNav();
   stopTyping();
   state.room = undefined;
@@ -7316,6 +8414,36 @@ function closeModal(modal: HTMLElement): void {
     filesConfirmSubmit.disabled = false;
     filesConfirmSubmit.textContent = 'Delete files';
   }
+  if (modal === communityShareModal) {
+    communityShareTarget = undefined;
+    communityShareTrigger = undefined;
+    communityShareConfirm.disabled = false;
+    communityShareConfirm.textContent = 'Share to Community Gallery';
+    setCommunityModalError(communityShareError, '');
+    communityShareImage.onerror = null;
+    communityShareImage.onload = null;
+    communityShareImage.removeAttribute('src');
+    communityShareImage.alt = '';
+    communityShareImageNote.textContent = '';
+    communitySharePrompt.textContent = '';
+    communityShareSeed.textContent = '';
+    communityShareName.textContent = '';
+    communityShareDate.textContent = '';
+  }
+  if (modal === communityRemoveModal) {
+    communityRemoveTarget = undefined;
+    communityRemoveTrigger = undefined;
+    communityRemoveBusy = false;
+    communityRemoveSafe.disabled = false;
+    communityRemoveDestructive.disabled = false;
+    setCommunityModalError(communityRemoveError, '');
+    communityRemoveImage.onerror = null;
+    communityRemoveImage.onload = null;
+    communityRemoveImage.removeAttribute('src');
+    communityRemoveImage.alt = '';
+    communityRemoveCopy.textContent = '';
+    communityRemoveConsequences.textContent = '';
+  }
   if (modal === membersModal) {
     membersSeq += 1;
     membersData = undefined;
@@ -7532,6 +8660,8 @@ function closeAllModals(): void {
   closeModal(inviteModal);
   closeModal(rollbackModal);
   closeModal(updateHistoryModal);
+  closeModal(communityShareModal);
+  closeModal(communityRemoveModal);
   if (!state.forcedPassword) closeModal(forcePasswordModal);
 }
 
@@ -10505,6 +11635,7 @@ function switchAdminTab(tab: 'rooms' | 'users' | 'ai' | 'image-playground' | 'ch
   if (tab === 'image-playground' && !state.adminImagePlayground) {
     void loadAdminImagePlayground();
   }
+  if (tab === 'image-playground') void loadAdminCommunityGallery();
   if (tab === 'chat' && !state.adminChatMedia) void loadAdminChatMedia();
   if (tab === 'chat') void loadAdminTimezone();
   if (tab === 'chat') void loadAdminReadReceipts();
@@ -12435,11 +13566,13 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
   reportActivity();
   if (state.room) void markRoomRead(state.room.id);
+  if (state.communityGalleryOpen) void refreshCommunityGalleryFromVisibility();
 });
 window.addEventListener('focus', () => {
   reportViewing();
   reportActivity();
   if (state.room) void markRoomRead(state.room.id);
+  if (state.communityGalleryOpen) void refreshCommunityGalleryFromVisibility();
 });
 window.addEventListener('blur', () => reportViewing());
 for (const eventName of ['pointerdown', 'pointermove', 'keydown', 'touchstart'] as const) {
@@ -12550,6 +13683,55 @@ imagePlaygroundButton.addEventListener('click', () => {
   void openImagePlayground(true);
 });
 directoryButton.addEventListener('click', () => void openDirectory(!state.directoryOpen));
+communityGalleryButton.addEventListener('click', () =>
+  void openCommunityGallery(!state.communityGalleryOpen),
+);
+communityGalleryRetry.addEventListener('click', () => void retryCommunityGallery());
+communityGalleryOwn.addEventListener('click', () => {
+  void (async () => {
+    await openImagePlayground(true);
+    await openImagePlaygroundFull();
+  })();
+});
+for (const button of communityGallerySortButtons) {
+  button.addEventListener('click', () => {
+    const sort = button.dataset.gallerySort;
+    if (sort === 'shuffle' || sort === 'newest' || sort === 'oldest') {
+      void chooseCommunityGallerySort(sort);
+    }
+  });
+  button.addEventListener('keydown', (event) => {
+    if (
+      event.key !== 'ArrowLeft' &&
+      event.key !== 'ArrowRight' &&
+      event.key !== 'ArrowUp' &&
+      event.key !== 'ArrowDown'
+    ) {
+      return;
+    }
+    event.preventDefault();
+    const index = communityGallerySortButtons.indexOf(button);
+    const delta = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1;
+    const count = communityGallerySortButtons.length;
+    const next = communityGallerySortButtons[(index + delta + count) % count];
+    if (!next) return;
+    next.focus();
+    const sort = next.dataset.gallerySort;
+    if (sort === 'shuffle' || sort === 'newest' || sort === 'oldest') {
+      void chooseCommunityGallerySort(sort);
+    }
+  });
+}
+communityGalleryReshuffle.addEventListener('click', () => {
+  void loadCommunityGalleryListing({ sort: 'shuffle', silent: true });
+});
+communityShareCancel.addEventListener('click', () => closeModal(communityShareModal));
+communityShareConfirm.addEventListener('click', () => void confirmCommunityShare());
+communityRemoveCancel.addEventListener('click', () => closeModal(communityRemoveModal));
+communityRemoveSafe.addEventListener('click', () => void executeCommunityGalleryRemoval(false));
+communityRemoveDestructive.addEventListener('click', () =>
+  void executeCommunityGalleryRemoval(true),
+);
 directorySearch.addEventListener('input', () => {
   state.directoryQuery = directorySearch.value;
   renderDirectory();
@@ -12789,7 +13971,7 @@ for (const button of document.querySelectorAll<HTMLButtonElement>('[data-close]'
     if (modal) closeModal($<HTMLDivElement>(`#${modal}`));
   });
 }
-for (const modal of [newDmModal, accountModal, userEditModal, adminModal, uploadModal, roomInfoModal, notificationsModal, readByModal, filesModal, filesConfirmModal, pruneModal, pruneConfirmModal, pruneClearConfirmModal, membersModal, addMembersModal, inviteModal, rollbackModal, updateHistoryModal]) {
+for (const modal of [newDmModal, accountModal, userEditModal, adminModal, uploadModal, roomInfoModal, notificationsModal, readByModal, filesModal, filesConfirmModal, pruneModal, pruneConfirmModal, pruneClearConfirmModal, membersModal, addMembersModal, inviteModal, rollbackModal, updateHistoryModal, communityShareModal, communityRemoveModal]) {
   modal.addEventListener('click', (event) => {
     if (event.target === modal) closeModal(modal);
   });
@@ -12880,6 +14062,15 @@ adminImageUrl.addEventListener('input', () => {
 adminImageGalleryMax.addEventListener('input', () => setAdminImageStatus(''));
 adminImageCheckButton.addEventListener('click', () => void checkAdminImageService());
 adminImageSave.addEventListener('click', () => void saveAdminImagePlayground());
+for (const input of [
+  adminCommunityEnabled,
+  adminCommunityMembers,
+  adminCommunitySort,
+  adminCommunityMax,
+] as const) {
+  input.addEventListener('input', () => setAdminCommunityStatus(''));
+}
+adminCommunitySave.addEventListener('click', () => void saveAdminCommunityGallery());
 chatMediaSave.addEventListener('click', () => void saveAdminChatMedia());
 chatTimezoneSave.addEventListener('click', () => void saveAdminTimezone());
 chatReadReceiptsSave.addEventListener('click', () => void saveAdminReadReceipts());
@@ -12969,6 +14160,10 @@ adminCreateUser.addEventListener('submit', (event) => {
 
 window.addEventListener('popstate', () => {
   closeImageViewer({ restoreFocus: false });
+  if (location.pathname === '/community-gallery') {
+    void openCommunityGallery(false);
+    return;
+  }
   if (location.pathname === '/image-playground') {
     void openImagePlayground(false);
     return;

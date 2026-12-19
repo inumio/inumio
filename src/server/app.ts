@@ -187,7 +187,48 @@ import {
   savePlaygroundImage,
   IMAGE_PLAYGROUND_DIRECTORY,
   IMAGE_PREVIEW_TTL_MS,
+  type ImageRow,
 } from '../image-playground/store.js';
+import type { ImagePlaygroundImage } from '../shared/image-playground.js';
+import {
+  COMMUNITY_GALLERY_MAX_DEFAULT,
+  COMMUNITY_GALLERY_MAX_LIMIT,
+  COMMUNITY_GALLERY_MAX_MIN,
+  COMMUNITY_GALLERY_SORTS,
+  type CommunityGalleryAdminPayload,
+  type CommunityGalleryCard,
+  type CommunityGalleryListing,
+  type CommunityGallerySort,
+  type CommunityGalleryStatus,
+} from '../shared/community-gallery.js';
+import {
+  getCommunityGallerySettings,
+  saveCommunityGallerySettings,
+} from '../community-gallery/settings.js';
+import {
+  blockCommunityGalleryItem,
+  communityGalleryHasNew,
+  communityGalleryPublishedMarker,
+  contributorFromListingRow,
+  countContributionsForUser,
+  countPublishedContributions,
+  getCommunityContributionForAdmin,
+  getCommunityContributionForImage,
+  getCommunityContributionReference,
+  getCommunityContributionStatesForImages,
+  getCommunityGallerySortPreference,
+  getPublishedCommunityContribution,
+  listBlockedCommunityGallery,
+  listPublishedCommunityGallery,
+  markCommunityGallerySeen,
+  moderationBlocker,
+  moderationContributor,
+  publishCommunityGalleryImage,
+  releaseCommunityGalleryItem,
+  saveCommunityGallerySortPreference,
+  unpublishCommunityGalleryItem,
+  type CommunityGalleryListingRow,
+} from '../community-gallery/store.js';
 import { generateImage, ImageGenerationError } from '../image-playground/generate.js';
 import { imageWorkflowSettings } from '../image-playground/workflows.js';
 import { sampleRecentImages } from '../image-playground/sampling.js';
@@ -1178,6 +1219,157 @@ export async function createApp(
 
   cleanupImagePlaygroundPreviews();
 
+  /** Private image payloads carry each saved image's current Community Gallery state. */
+  function playgroundImagePayload(row: ImageRow): ImagePlaygroundImage {
+    const states = getCommunityContributionStatesForImages(db, [row.id]);
+    return imagePlaygroundImageFromRow(row, states.get(row.id) ?? null);
+  }
+
+  function playgroundImagesPayload(rows: ImageRow[]): ImagePlaygroundImage[] {
+    const states = getCommunityContributionStatesForImages(
+      db,
+      rows.map((row) => row.id),
+    );
+    return rows.map((row) => imagePlaygroundImageFromRow(row, states.get(row.id) ?? null));
+  }
+
+  function communityGalleryStatusFor(user: PublicUser): CommunityGalleryStatus {
+    const settings = getCommunityGallerySettings(db);
+    const available = settings.enabled;
+    const preference = getCommunityGallerySortPreference(db, user.id) ?? null;
+    const publishedCount = countPublishedContributions(db);
+    return {
+      available,
+      settings,
+      canShare: available && (user.role === 'admin' || settings.membersCanShare),
+      hasRoom: publishedCount < settings.maxImages,
+      publishedCount,
+      sortPreference: preference,
+      sort: preference ?? settings.defaultSort,
+      hasNew: available && communityGalleryHasNew(db, user.id),
+    };
+  }
+
+  function communityGalleryCardFor(
+    user: PublicUser,
+    row: CommunityGalleryListingRow,
+  ): CommunityGalleryCard {
+    const isOwner = row.user_id === user.id;
+    const isAdmin = user.role === 'admin';
+    const base = `/api/community-gallery/items/${encodeURIComponent(row.id)}`;
+    return {
+      id: row.id,
+      imageUrl: `${base}/content`,
+      downloadUrl: `${base}/download`,
+      prompt: row.prompt,
+      seed: row.seed,
+      addedAt: row.added_at,
+      contributor: contributorFromListingRow(row),
+      viewer: {
+        isOwner,
+        canRemove: isOwner || isAdmin,
+        canBlock: isAdmin && !isOwner,
+        canDeletePermanently: isOwner,
+      },
+    };
+  }
+
+  function communityGalleryAdminPayload(): CommunityGalleryAdminPayload {
+    const settings = getCommunityGallerySettings(db);
+    return {
+      settings,
+      publishedCount: countPublishedContributions(db),
+      maxImagesMin: COMMUNITY_GALLERY_MAX_MIN,
+      maxImagesDefault: COMMUNITY_GALLERY_MAX_DEFAULT,
+      maxImagesLimit: COMMUNITY_GALLERY_MAX_LIMIT,
+      blocked: listBlockedCommunityGallery(db).map((row) => ({
+        id: row.id,
+        imageUrl: `/api/admin/community-gallery/items/${encodeURIComponent(row.id)}/content`,
+        prompt: row.prompt,
+        seed: row.seed,
+        contributor: moderationContributor(row),
+        addedAt: row.added_at,
+        blockedAt: row.blocked_at,
+        blockedBy: moderationBlocker(row),
+      })),
+    };
+  }
+
+  function broadcastCommunityGallery(
+    reason: 'items' | 'settings' | 'preference' | 'seen',
+    settings = getCommunityGallerySettings(db),
+  ): void {
+    realtime.broadcastAll({
+      type: 'community_gallery_changed',
+      communityGallery: { reason, available: settings.enabled },
+    });
+  }
+
+  function broadcastCommunityGalleryToUser(
+    userId: string,
+    reason: 'items' | 'settings' | 'preference' | 'seen',
+  ): void {
+    realtime.broadcastToUser(userId, {
+      type: 'community_gallery_changed',
+      communityGallery: {
+        reason,
+        available: getCommunityGallerySettings(db).enabled,
+      },
+    });
+  }
+
+  /** A contributor's public name or avatar changed; cards must not keep the old identity. */
+  function announceCommunityIdentityChange(userId: string): void {
+    if (countContributionsForUser(db, userId) > 0) broadcastCommunityGallery('items');
+  }
+
+  /**
+   * Delete one private image and its file. A contribution row, if any, cascades with the
+   * image row; the public page and moderation list are notified so nothing stays stale.
+   */
+  function deletePlaygroundImageAndAnnounce(
+    userId: string,
+    imageId: string,
+  ): { row: ImageRow; hadContribution: boolean } | undefined {
+    const contribution = getCommunityContributionForImage(db, imageId);
+    const removed = deletePlaygroundImageForUser(db, userId, imageId);
+    if (!removed) return undefined;
+    unlinkImagePlaygroundFiles([removed.stored_name]);
+    if (contribution) broadcastCommunityGallery('items');
+    return { row: removed, hadContribution: Boolean(contribution) };
+  }
+
+  function communityGalleryImageExtension(mime: string): string {
+    if (mime === 'image/jpeg') return 'jpg';
+    if (mime === 'image/webp') return 'webp';
+    if (mime === 'image/gif') return 'gif';
+    return 'png';
+  }
+
+  /** Serve contribution content, rechecking availability and current publication. */
+  async function sendCommunityGalleryImage(
+    res: http.ServerResponse,
+    reference: { stored_name: string; mime: string; contribution: { id: string } },
+    method: string,
+    download: boolean,
+  ): Promise<void> {
+    let data: Buffer;
+    try {
+      data = await fs.promises.readFile(imagePlaygroundFile(reference.stored_name));
+    } catch {
+      throw new HttpError(404, 'image not found');
+    }
+    const filename = `inumio-community-gallery-${reference.contribution.id}.${communityGalleryImageExtension(reference.mime)}`;
+    res.writeHead(200, {
+      ...SECURITY_HEADERS,
+      'Content-Type': reference.mime,
+      'Content-Length': data.length,
+      'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(filename)}`,
+      'Cache-Control': 'private, no-store',
+    });
+    res.end(method === 'HEAD' ? undefined : data);
+  }
+
   function unlinkRoomIcon(file: string | null): void {
     if (!file) return;
     fs.rmSync(path.join(roomIconDir(), file), { force: true });
@@ -1746,6 +1938,9 @@ export async function createApp(
         throw new HttpError(400, 'displayName, avatarColor, statusText or status is required');
       }
       if (!statusChanged) presence.refresh(user.id);
+      if (body.displayName !== undefined || body.avatarColor !== undefined) {
+        announceCommunityIdentityChange(user.id);
+      }
       const updated = getPublicUser(db, user.id);
       if (!updated) throw new HttpError(404, 'user not found');
       json(res, 200, { user: updated, state: presence.stateFor(user.id) });
@@ -1917,6 +2112,7 @@ export async function createApp(
         const updated = getPublicUser(db, userId);
         if (!updated) throw new HttpError(404, 'user not found');
         presence.refresh(userId);
+        announceCommunityIdentityChange(userId);
         json(res, 200, { user: updated, state: presence.stateFor(userId) });
         return true;
       }
@@ -1931,6 +2127,7 @@ export async function createApp(
         const updated = getPublicUser(db, userId);
         if (!updated) throw new HttpError(404, 'user not found');
         presence.refresh(userId);
+        announceCommunityIdentityChange(userId);
         json(res, 200, { user: updated, state: presence.stateFor(userId) });
         return true;
       }
@@ -2981,13 +3178,179 @@ export async function createApp(
     }
 
 
+    if (pathname === '/api/community-gallery/status' && req.method === 'GET') {
+      const user = currentUser(req);
+      json(res, 200, communityGalleryStatusFor(user));
+      return true;
+    }
+
+    if (pathname === '/api/community-gallery' && req.method === 'GET') {
+      const user = currentUser(req);
+      if (!getCommunityGallerySettings(db).enabled) {
+        throw new HttpError(403, 'the Community Gallery is turned off');
+      }
+      const status = communityGalleryStatusFor(user);
+      const rawSort = url.searchParams.get('sort');
+      let sort: CommunityGallerySort = status.sort;
+      if (rawSort !== null) {
+        if (!(COMMUNITY_GALLERY_SORTS as readonly string[]).includes(rawSort)) {
+          throw new HttpError(400, 'sort must be shuffle, newest or oldest');
+        }
+        sort = rawSort as CommunityGallerySort;
+      }
+      const marker = communityGalleryPublishedMarker(db);
+      const listing: CommunityGalleryListing = {
+        items: listPublishedCommunityGallery(db, marker, sort).map((row) =>
+          communityGalleryCardFor(user, row),
+        ),
+        marker,
+        status,
+      };
+      json(res, 200, listing);
+      return true;
+    }
+
+    if (pathname === '/api/community-gallery/share' && req.method === 'POST') {
+      const user = currentUser(req);
+      const settings = getCommunityGallerySettings(db);
+      if (!settings.enabled) throw new HttpError(403, 'the Community Gallery is turned off');
+      if (user.role !== 'admin' && !settings.membersCanShare) {
+        throw new HttpError(403, 'sharing to the Community Gallery is turned off for members');
+      }
+      const body = bodyRecord(await readJson(req, config.maxBodyBytes));
+      const imageId = requiredString(body, 'imageId');
+      const result = publishCommunityGalleryImage(db, user.id, imageId, settings.maxImages);
+      if (result.kind === 'missing') throw new HttpError(404, 'image not found');
+      if (result.kind === 'unsaved') {
+        throw new HttpError(409, 'save the image to your private gallery before sharing it');
+      }
+      if (result.kind === 'blocked') {
+        throw new HttpError(
+          403,
+          'an administrator removed this image from the Community Gallery; sharing stays blocked until an administrator allows it again',
+        );
+      }
+      if (result.kind === 'full') {
+        throw new HttpError(
+          409,
+          `the Community Gallery is full (${settings.maxImages} published images). Nothing was shared.`,
+        );
+      }
+      broadcastCommunityGallery('items', settings);
+      json(res, 200, {
+        contributionId: result.contributionId,
+        addedAt: result.addedAt,
+        alreadyPublished: result.alreadyPublished,
+        status: communityGalleryStatusFor(user),
+      });
+      return true;
+    }
+
+    if (pathname === '/api/community-gallery/preference' && req.method === 'POST') {
+      const user = currentUser(req);
+      const body = bodyRecord(await readJson(req, config.maxBodyBytes));
+      const sort = body.sort;
+      if (
+        typeof sort !== 'string' ||
+        !(COMMUNITY_GALLERY_SORTS as readonly string[]).includes(sort)
+      ) {
+        throw new HttpError(400, 'sort must be shuffle, newest or oldest');
+      }
+      saveCommunityGallerySortPreference(db, user.id, sort as CommunityGallerySort);
+      broadcastCommunityGalleryToUser(user.id, 'preference');
+      json(res, 200, { status: communityGalleryStatusFor(user) });
+      return true;
+    }
+
+    if (pathname === '/api/community-gallery/seen' && req.method === 'POST') {
+      const user = currentUser(req);
+      const body = bodyRecord(await readJson(req, config.maxBodyBytes));
+      const marker = body.marker;
+      if (
+        typeof marker !== 'number' ||
+        !Number.isInteger(marker) ||
+        marker < 0 ||
+        marker > Number.MAX_SAFE_INTEGER
+      ) {
+        throw new HttpError(400, 'marker must be a non-negative whole number from a listing');
+      }
+      const seenMarker = markCommunityGallerySeen(db, user.id, marker);
+      broadcastCommunityGalleryToUser(user.id, 'seen');
+      json(res, 200, {
+        marker: seenMarker,
+        hasNew: communityGalleryHasNew(db, user.id),
+      });
+      return true;
+    }
+
+    const communityContentMatch =
+      /^\/api\/community-gallery\/items\/([^/]+)\/(content|download)$/.exec(pathname);
+    if (
+      communityContentMatch &&
+      (req.method === 'GET' || req.method === 'HEAD')
+    ) {
+      currentUser(req);
+      if (!getCommunityGallerySettings(db).enabled) {
+        throw new HttpError(403, 'the Community Gallery is turned off');
+      }
+      const reference = getPublishedCommunityContribution(
+        db,
+        decodePart(communityContentMatch[1]),
+      );
+      if (!reference) throw new HttpError(404, 'image not found');
+      await sendCommunityGalleryImage(
+        res,
+        reference,
+        req.method,
+        communityContentMatch[2] === 'download',
+      );
+      return true;
+    }
+
+    const communityPermanentMatch =
+      /^\/api\/community-gallery\/items\/([^/]+)\/permanent$/.exec(pathname);
+    if (communityPermanentMatch && req.method === 'DELETE') {
+      const user = currentUser(req);
+      const id = decodePart(communityPermanentMatch[1]);
+      const reference = getCommunityContributionReference(db, id);
+      if (!reference) {
+        // Already gone: the owner's intent is satisfied and the page can refresh cleanly.
+        json(res, 200, { ok: true, id });
+        return true;
+      }
+      if (reference.user_id !== user.id) throw new HttpError(404, 'contribution not found');
+      const deleted = deletePlaygroundImageAndAnnounce(user.id, reference.image_id);
+      json(res, 200, {
+        ok: true,
+        id,
+        fileRemoved: Boolean(deleted),
+      });
+      return true;
+    }
+
+    const communityOwnerRemoveMatch = /^\/api\/community-gallery\/items\/([^/]+)$/.exec(pathname);
+    if (communityOwnerRemoveMatch && req.method === 'DELETE') {
+      const user = currentUser(req);
+      const id = decodePart(communityOwnerRemoveMatch[1]);
+      const result = unpublishCommunityGalleryItem(db, user.id, id);
+      if (result.kind === 'forbidden') throw new HttpError(404, 'contribution not found');
+      if (result.kind === 'unpublished') broadcastCommunityGallery('items');
+      json(res, 200, {
+        ok: true,
+        id,
+        removed: result.kind === 'unpublished',
+        blocked: result.kind === 'blocked',
+      });
+      return true;
+    }
+
     if (pathname === '/api/image-playground' && req.method === 'GET') {
       const user = currentUser(req);
       cleanupImagePlaygroundPreviews();
       const settings = getImagePlaygroundSettings(db, config.image);
       const reason = generationUnavailableReason(settings);
       const candidates = listRecentSavedPlaygroundImages(db, user.id, 30);
-      const recent = sampleRecentImages(candidates, 8, 30).map(imagePlaygroundImageFromRow);
+      const recent = playgroundImagesPayload(sampleRecentImages(candidates, 8, 30));
       json(res, 200, {
         generationAvailable: reason === null,
         unavailableReason: reason,
@@ -3003,7 +3366,7 @@ export async function createApp(
       const user = currentUser(req);
       cleanupImagePlaygroundPreviews();
       const settings = getImagePlaygroundSettings(db, config.image);
-      const images = listSavedPlaygroundImages(db, user.id).map(imagePlaygroundImageFromRow);
+      const images = playgroundImagesPayload(listSavedPlaygroundImages(db, user.id));
       json(res, 200, {
         images,
         galleryMax: settings.galleryMax,
@@ -3083,7 +3446,7 @@ export async function createApp(
         const row = getPlaygroundImageForUser(db, user.id, id);
         if (!row) throw new Error('the generated image could not be read back');
         unlinkImagePlaygroundFiles(pruneUnsavedPlaygroundImages(db, user.id, id));
-        json(res, 201, { image: imagePlaygroundImageFromRow(row) });
+        json(res, 201, { image: playgroundImagePayload(row) });
         return true;
       } catch (error) {
         if (error instanceof ImageGenerationError) {
@@ -3146,7 +3509,7 @@ export async function createApp(
         );
       }
       json(res, 200, {
-        image: imagePlaygroundImageFromRow(result.image.row),
+        image: playgroundImagePayload(result.image.row),
         alreadySaved: result.image.alreadySaved,
       });
       return true;
@@ -3155,14 +3518,16 @@ export async function createApp(
     const playgroundDeleteMatch = /^\/api\/image-playground\/images\/([^/]+)$/.exec(pathname);
     if (playgroundDeleteMatch && req.method === 'DELETE') {
       const user = currentUser(req);
-      const removed = deletePlaygroundImageForUser(
-        db,
+      const deleted = deletePlaygroundImageAndAnnounce(
         user.id,
         decodePart(playgroundDeleteMatch[1]),
       );
-      if (!removed) throw new HttpError(404, 'image not found');
-      unlinkImagePlaygroundFiles([removed.stored_name]);
-      json(res, 200, { ok: true, id: removed.id });
+      if (!deleted) throw new HttpError(404, 'image not found');
+      json(res, 200, {
+        ok: true,
+        id: deleted.row.id,
+        communityGalleryRemoved: deleted.hadContribution,
+      });
       return true;
     }
 
@@ -3435,6 +3800,64 @@ export async function createApp(
 
     if (pathname.startsWith('/api/admin/')) {
       const admin = currentAdmin(req);
+
+      if (pathname === '/api/admin/community-gallery') {
+        if (req.method === 'GET') {
+          json(res, 200, communityGalleryAdminPayload());
+          return true;
+        }
+        if (req.method === 'PATCH') {
+          const body = bodyRecord(await readJson(req, config.maxBodyBytes));
+          const saved = saveCommunityGallerySettings(db, body, admin.id);
+          if (saved.errors.length > 0) throw new HttpError(400, saved.errors.join('; '));
+          broadcastCommunityGallery('settings', saved.settings);
+          json(res, 200, communityGalleryAdminPayload());
+          return true;
+        }
+        throw new HttpError(405, 'method not allowed');
+      }
+
+      const adminCommunityContentMatch =
+        /^\/api\/admin\/community-gallery\/items\/([^/]+)\/content$/.exec(pathname);
+      if (
+        adminCommunityContentMatch &&
+        (req.method === 'GET' || req.method === 'HEAD')
+      ) {
+        const reference = getCommunityContributionForAdmin(
+          db,
+          decodePart(adminCommunityContentMatch[1]),
+        );
+        if (!reference) throw new HttpError(404, 'contribution not found');
+        await sendCommunityGalleryImage(res, reference, req.method, false);
+        return true;
+      }
+
+      const adminCommunityBlockMatch =
+        /^\/api\/admin\/community-gallery\/items\/([^/]+)\/block$/.exec(pathname);
+      if (adminCommunityBlockMatch && req.method === 'POST') {
+        const blocked = blockCommunityGalleryItem(
+          db,
+          admin.id,
+          decodePart(adminCommunityBlockMatch[1]),
+        );
+        if (!blocked) throw new HttpError(404, 'contribution not found');
+        broadcastCommunityGallery('items');
+        json(res, 200, communityGalleryAdminPayload());
+        return true;
+      }
+
+      const adminCommunityReleaseMatch =
+        /^\/api\/admin\/community-gallery\/items\/([^/]+)\/release$/.exec(pathname);
+      if (adminCommunityReleaseMatch && req.method === 'POST') {
+        const result = releaseCommunityGalleryItem(
+          db,
+          decodePart(adminCommunityReleaseMatch[1]),
+        );
+        if (result === 'missing') throw new HttpError(404, 'contribution not found');
+        broadcastCommunityGallery('items');
+        json(res, 200, communityGalleryAdminPayload());
+        return true;
+      }
 
       if (pathname === '/api/admin/image-playground') {
         if (req.method === 'GET') {
@@ -4288,6 +4711,7 @@ export async function createApp(
           throw new HttpError(400, 'cannot delete the last admin');
         }
         const affectedRooms = listRoomIdsForUser(db, target.id);
+        const hadCommunityGalleryContributions = countContributionsForUser(db, target.id) > 0;
         const deleted = deleteUserAccount(db, target.id);
         if (!deleted) throw new HttpError(404, 'user not found');
         const deletedPlaygroundFiles = deleteAllPlaygroundImagesForUser(db, target.id);
@@ -4309,6 +4733,7 @@ export async function createApp(
           userId: target.id,
           username: target.username,
         });
+        if (hadCommunityGalleryContributions) broadcastCommunityGallery('items');
         for (const affectedRoom of affectedRooms) broadcastReadPoint(affectedRoom);
         console.log(
           `admin ${admin.username} deleted ${target.username}; ${deleted.sessionsRemoved} session(s) ended, ${deleted.recoveryCodesRemoved} recovery code(s) removed, ${deleted.channelMembershipsRemoved} channel membership(s) removed, ${deleted.dmMembershipsKept} direct message(s) kept`,
@@ -4343,6 +4768,7 @@ export async function createApp(
         if (role) updateUserRole(db, targetId, role);
         if (displayName !== undefined) updateUserDisplayName(db, targetId, displayName);
         presence.refresh(targetId);
+        if (displayName !== undefined) announceCommunityIdentityChange(targetId);
         const updated = getPublicUser(db, targetId);
         if (!updated) throw new HttpError(404, 'user not found');
         json(res, 200, { user: { ...updated, ...securityFor(targetId) } });
@@ -5056,6 +5482,7 @@ export async function createApp(
             pathname.startsWith('/join/') ||
             pathname === '/directory' ||
             pathname === '/image-playground' ||
+            pathname === '/community-gallery' ||
             pathname === '/ai-setup')
         ) {
           redirect(res, '/setup');
@@ -5095,7 +5522,8 @@ export async function createApp(
           pathname.startsWith('/direct/') ||
           pathname.startsWith('/join/') ||
           pathname === '/directory' ||
-          pathname === '/image-playground'
+          pathname === '/image-playground' ||
+          pathname === '/community-gallery'
         ) {
           sendFile(res, path.join(config.publicDir, 'index.html'));
           return;

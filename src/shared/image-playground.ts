@@ -1,5 +1,7 @@
 /** Public and admin shapes for the private Image Playground feature. */
 
+import type { ImagePlaygroundCommunityState } from './community-gallery.js';
+
 export type ImageGenerationUnavailableReason = 'disabled' | 'not-configured';
 
 export interface ImageWorkflowSettings {
@@ -38,6 +40,8 @@ export interface ImagePlaygroundImage {
   savedAt: string | null;
   expiresAt: string | null;
   imageUrl: string;
+  /** The image's current Community Gallery contribution, when it has one. */
+  community?: ImagePlaygroundCommunityState | null;
 }
 
 export interface ImagePlaygroundBootstrap {
