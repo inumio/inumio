@@ -50,9 +50,9 @@ Download the archive and its checksum from the trusted release channel. Verify t
 checksum before extracting and running anything:
 
 ```bash
-sha256sum -c inumio-0.3.0-rc.2.18-linux-x64.tar.gz.sha256
-tar -xzf inumio-0.3.0-rc.2.18-linux-x64.tar.gz
-cd inumio-0.3.0-rc.2.18-linux-x64
+sha256sum -c inumio-0.3.0-rc.2.19-linux-x64.tar.gz.sha256
+tar -xzf inumio-0.3.0-rc.2.19-linux-x64.tar.gz
+cd inumio-0.3.0-rc.2.19-linux-x64
 sudo ./install.sh
 ```
 
@@ -126,11 +126,11 @@ release installation path.
 
 | Item | Default |
 |---|---|
-| Code | `/opt/inumio/releases/0.3.0-rc.2.18`, with `/opt/inumio/current` pointing at it |
+| Code | `/opt/inumio/releases/0.3.0-rc.2.19`, with `/opt/inumio/current` pointing at it |
 | Service | `/etc/systemd/system/inumio.service` |
 | Configuration | `/etc/inumio/inumio.env` and `/etc/inumio/inumio.json` |
 | Data | `/var/lib/inumio` (SQLite, uploads and optional `ai.env`) |
-| Runtime | `/opt/inumio/releases/0.3.0-rc.2.18/runtime/node` |
+| Runtime | `/opt/inumio/releases/0.3.0-rc.2.19/runtime/node` |
 | Manager command | `/usr/local/bin/inumio` |
 
 The manager command is a small launcher for the bundled installer's host operations. The
@@ -354,7 +354,7 @@ committed checkout with the offline release key:
 ```bash
 npm run package:runtime -- \
   --signing-key /secure/release-key.json \
-  --release-id release-0.3.0-rc.2.18 \
+  --release-id release-0.3.0-rc.2.19 \
   --channel stable \
   --trust-out state/release-trust.json
 ```
@@ -413,7 +413,7 @@ shortest chain of declared direct steps:
 ```bash
 npm run release:path -- \
   --trust /path/to/update-trust.json \
-  --current 0.3.0-rc.2.18 \
+  --current 0.3.0-rc.2.19 \
   --target 0.16.0 \
   /path/to/sealed-0.4.0 /path/to/sealed-0.5.0 ... /path/to/sealed-0.16.0
 ```
