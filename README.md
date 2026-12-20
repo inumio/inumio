@@ -14,25 +14,21 @@ search, notifications and an administration surface are built in.
 
 ## At a glance
 
-![The Inumio workspace: Inumio Lounge with an in-progress conversation and the Inumio assistant](promo/inumio-workspace.jpg)
+![Inumio 0.3.0 highlights: chat first, with optional AI and image generation](promo/01-chat-first.png)
 
-A clean look at the workspace.
+Chat first. AI and images when you want them.
 
-## Visual walk
+## Product highlights
 
-The admin flow runs from first-run setup through AI setup, admin screens and updates. The
-client flow starts at registration and continues through the account and Inumio Intelligence
-features.
+Five annotated slides cover the 0.3.0 release:
 
-| Admin flow — setup to updates | Client flow — registration to AI |
-| --- | --- |
-| [![First-run administrator](promo/admin/01-install-setup-first-administrator.png)](promo/admin/01-install-setup-first-administrator.png) | [![User registration](promo/client/01-user-registration.png)](promo/client/01-user-registration.png) |
-| [![AI setup ready](promo/admin/06-ai-setup-ready.png)](promo/admin/06-ai-setup-ready.png) | [![Gated AI in Ask Inumio](promo/client/05-ai-gated-single-turn.png)](promo/client/05-ai-gated-single-turn.png) |
-| [![Update history](promo/admin/16-update-history.png)](promo/admin/16-update-history.png) | [![Every-message AI in Inumio Lounge](promo/client/06-ai-every-message-conversation.png)](promo/client/06-ai-every-message-conversation.png) |
+1. [Chat first — the stand-alone workspace, with local AI and image generation optional](promo/01-chat-first.png)
+2. [The assistant lives in the room — room memory, per-room modes and Markdown answers](promo/02-assistant-in-the-room.png)
+3. [Project assets, without the cloud — Image Playground and the public workspace gallery](promo/03-project-assets.png)
+4. [No email. No cloud account. People you approve.](promo/04-people-you-approve.png)
+5. [Signed updates, with a way back — feed or manual package, review and restore](promo/05-signed-updates.png)
 
-**The admin flow ends at update history. The client flow starts at registration.**
-
-[Browse the full visual walk →](promo/)
+[Browse the five highlights →](promo/)
 
 ## What is here
 
@@ -45,7 +41,7 @@ This repository is the source tree for the application:
 - `seed/` — custom-emoji fixture images used by the test suite
 - `deploy/` — the development-checkout installer and the release installer
 - `docs/install.md` — the operator installation guide
-- `promo/` — annotated product screenshots and the full visual walk
+- `promo/` — the five-slide 0.3.0 product highlight set
 
 This repository is the public release source. The self-contained Linux release package is
 built from a clean tagged commit of it and published separately; it is not committed here.

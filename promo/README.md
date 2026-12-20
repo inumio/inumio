@@ -1,169 +1,85 @@
-# Inumio promo images
+# Inumio product highlights
 
-Inumio is a self-hosted team chat ideal for a **LAN or private network**: one process, one SQLite
-file, no cloud account, no telemetry, and no email required or used — accounts use
-**one-time recovery codes** instead. Run it on a trusted LAN or behind your TLS proxy; the
-self-contained runtime is suited to **air-gapped installs**, with a **low threat surface**
-and a **stable and robust** operating model. AI is optional and uses the engine you
-configure.
+Five annotated slides for the Inumio 0.3.0 release.
 
-Meet Inumio:
+Inumio is a stand-alone, self-hosted team chat workspace first. It runs as one Node process
+with one SQLite file, has no cloud account, no telemetry and no email requirement, and is
+suited to trusted-LAN, TLS-proxied and air-gapped installs. Local AI and Image Playground
+are optional connections, not dependencies. A medium-sized team fits on 2 vCPU, 2 GB RAM and
+40 GB of storage; a Raspberry Pi release is planned for 2027.
 
-- [Admin flow](#admin-flow)
-  - [Install and first-run setup](#install-and-first-run-setup)
-  - [AI setup](#ai-setup)
-  - [Admin screens and room-based AI config](#admin-screens-and-room-based-ai-config)
-  - [Updating](#updating)
-- [Client flow](#client-flow)
-  - [User registration](#user-registration)
-  - [Account and AI features](#account-and-ai-features)
-- [Using these images in the front-page README](#using-these-images-in-the-front-page-readme)
+No internet connection is needed for the core workspace. Live-update checks and optional web
+search are the only features that reach out; a signed update package can also be installed
+manually.
+
+- [Chat first](#chat-first)
+- [The assistant lives in the room](#the-assistant-lives-in-the-room)
+- [Project assets, without the cloud](#project-assets-without-the-cloud)
+- [People you approve](#people-you-approve)
+- [Signed updates, with a way back](#signed-updates-with-a-way-back)
 - [Credits and illustrative content](#credits-and-illustrative-content)
 
-## Admin flow
+## Chat first
 
-The admin path starts at the first-run setup and ends with the update history. The top-level
-README can embed any of these files independently.
+**Your network. Your team. Your AI. Your images.**
 
-### Install and first-run setup
+The workspace as a chat product first: no AI, image service or internet connection is
+required. Local AI and Image Playground are optional. The same screen carries the
+one-process/SQLite story and the optional-internet benefits.
 
-**01 · First-run administrator**  
-The first-run setup creates the first administrator without an email step.
+![Inumio 0.3.0 — chat first](01-chat-first.png)
 
-![First-run administrator](admin/01-install-setup-first-administrator.png)
+## The assistant lives in the room
 
-**02 · Review and finish**  
-Review the administrator, starter channel and defaults before the one atomic finish.
+**Turn it on per room. It remembers the conversation and answers in Markdown.**
 
-![Review and finish](admin/02-install-setup-review-and-finish.png)
+The assistant reads the room's conversation, answers when mentioned or on every message, and
+renders usable Markdown tables and lists. A local OpenAI-compatible engine keeps AI on the
+same network; a remote provider is optional.
 
-**03 · Setup ready**  
-The workspace is ready. AI stays optional until the admin connects an engine.
+![Inumio 0.3.0 — the assistant lives in the room](02-assistant-in-the-room.png)
 
-![Setup ready](admin/03-install-setup-ready.png)
+## Project assets, without the cloud
 
-### AI setup
+**Work or play. Type a short prompt; Image Playground makes a royalty-free asset.**
 
-**04 · Connect the engine**  
-Point Inumio at an OpenAI-compatible engine on the admin's LAN or secure server. The key is
-write-only and masked in the capture.
+Image Playground is Inumio's built-in image-generation sandbox. A short prompt and an
+optional seed produce a project asset inside the workspace. Saved images stay private until
+the owner shares them; the workspace Community Gallery is public to everyone approved in the
+workspace, with votes and Popular sorting.
 
-![AI setup — connect](admin/04-ai-setup-connect.png)
+![Inumio 0.3.0 — project assets](03-project-assets.png)
 
-**05 · Name the agent**  
-The assistant gets one identity and `@handle`, with optional mention aliases.
+## People you approve
 
-![AI setup — name the agent](admin/05-ai-setup-agent.png)
+**No email. No cloud account. People you approve.**
 
-**06 · AI ready**  
-The engine, agent and vision settings are confirmed. Room-level gating is next.
+Accounts use a name and username, never a required email address. An administrator approves
+the request before sign-in, and recovery uses one-time codes rather than a mail server.
 
-![AI setup — ready](admin/06-ai-setup-ready.png)
+![Inumio 0.3.0 — people you approve](04-people-you-approve.png)
 
-### Admin screens and room-based AI config
+## Signed updates, with a way back
 
-**07 · Admin rooms**  
-The room board the admin uses to create and manage channels and membership.
+**Install from the signed feed or upload a package. Review it, confirm with your password,
+and keep the old release within reach.**
 
-![Admin rooms](admin/07-admin-rooms.png)
+The updater offers the signed feed or a manual signed package, verifies the release, and
+keeps a restore path. An administrator reviews and confirms the update. A failed admission
+restores the previous release automatically.
 
-**08 · Room-based AI config — gated**  
-The Room info modal sets this room's AI to **On / Only when mentioned**. This room-based
-configuration modal is separate from the Admin pages around it.
+![Inumio 0.3.0 — signed updates](05-signed-updates.png)
 
-![Room-based AI config — gated](admin/08-room-based-ai-config-gated.png)
+## Using these images in the front-page README
 
-**09 · Room-based AI config — every message**  
-The Room info modal sets Inumio Lounge to **On / Every message**.
-
-![Room-based AI config — every message](admin/09-room-based-ai-config-every-message.png)
-
-**10 · Admin users**  
-The approval queue and account management.
-
-![Admin users](admin/10-admin-users.png)
-
-**11 · Custom emoji**  
-The admin's custom emoji library and editor.
-
-![Custom emoji](admin/11-admin-emoji.png)
-
-### Updating
-
-**12 · Update overview**  
-Admin → Server is where the update flow starts.
-
-![Update overview](admin/12-update-overview.png)
-
-**13 · Review the update**  
-The verified plan is shown before installation.
-
-![Update review](admin/13-update-review.png)
-
-**14 · Update success**  
-The green success screen after the update completes.
-
-![Update success](admin/14-update-success.png)
-
-**15 · Rollback**  
-The restore-previous-version confirmation and its data-rollback warning.
-
-![Update rollback](admin/15-update-rollback.png)
-
-**16 · Update history**  
-The recorded update, rollback and reinstatement jobs.
-
-![Update history](admin/16-update-history.png)
-
----
-
-**Breakpoint:** the admin flow ends here. The client flow starts with registration.
-
-## Client flow
-
-The client path starts at User Registration, then continues through the account and Inumio
-Intelligence features a member sees.
-
-### User registration
-
-**01 · User registration**  
-The client signs up with a name and username; no email is required.
-
-![User registration](client/01-user-registration.png)
-
-**02 · Recovery codes**  
-Ten one-time recovery codes are generated in the browser. The mockup capture redacts the
-codes.
-
-![Registration recovery codes](client/02-registration-recovery-codes.png)
-
-**03 · Awaiting approval**  
-The account is saved, but no sign-in is possible until an administrator approves it.
-
-![Awaiting approval](client/03-registration-awaiting-approval.png)
-
-### Account and AI features
-
-**04 · User account**  
-The member's profile, status, presence and security controls in My Account.
-
-![User account](client/04-user-account.png)
-
-**05 · Gated single-turn AI**  
-In Ask Inumio, the room is set to **Only when mentioned**. The client addresses `@Inumio`
-and gets one direct answer.
-
-![Gated single-turn AI](client/05-ai-gated-single-turn.png)
-
-**06 · Every-message conversation**  
-In Inumio Lounge, the room is set to **Every message**. Inumio answers ordinary prompts
-without a mention and remembers the conversation; the final answer compares the 90- and
-60-minute plans.
-
-![Every-message conversation](client/06-ai-every-message-conversation.png)
+The top-level README embeds the first slide as the hero image and lists all five highlights.
+Each file can also be embedded independently; all five are 1600 × 1000 PNGs at the repository
+`promo/` root.
 
 ## Credits and illustrative content
 
-These are real Inumio 0.3.0-rc.2.11 screens from an illustrative workspace. The workspace
-name, people, messages and personas are fictional. AI answers are real assistant output
-from that setup.
+These are real Inumio screens from an illustrative workspace on the 0.3.0 line. The
+workspace name, people, messages, avatars, prompts and generated images are fictional. AI
+answers are real assistant output from that setup. The update-wizard base on the
+signed-updates slide is an earlier capture from the 0.3.0 line; its version and check-time
+labels are left as captured.
