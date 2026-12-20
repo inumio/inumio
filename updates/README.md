@@ -14,9 +14,11 @@ The plain-text feed and trust files are published from the public repository at:
 - `https://raw.githubusercontent.com/inumio/inumio/main/updates/stable.json`
 - `https://raw.githubusercontent.com/inumio/inumio/main/updates/update-trust.json`
 
-Release archives also carry this public trust file under `updates/`, so a fresh production
-install can check the official feed with no host configuration. Installing a checked
-release from the browser still requires the one-time root bootstrap.
+Release archives also carry this public trust file under `updates/`. The release installer
+runs the root bootstrap by default, using this file and the official feed, so a fresh
+production install can install signed releases from the browser. The prompt defaults to yes;
+`--disable-updates` leaves the installation check-only. If the feed is unreachable, a signed
+package can still be uploaded manually.
 
 The update packages themselves are attached to the matching GitHub Release under
 `https://github.com/inumio/inumio/releases`. Package downloads redirect to a GitHub

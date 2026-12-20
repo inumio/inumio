@@ -4,9 +4,11 @@ This archive is a self-contained Inumio release for Ubuntu 22.04 or 24.04 LTS on
 It contains the application, the bundled Node runtime, production dependencies, the
 installer, database migrations, the updater bootstrap/controller, and license/notice files.
 
-Start with [INSTALL.md](INSTALL.md). The top-level `install.sh` performs the fresh install;
-the browser then completes first-run setup and prints an admin setup link. Manage the
-workspace and optional AI engine configuration from Admin after installation.
+Start with [INSTALL.md](INSTALL.md). The top-level `install.sh` performs the fresh install
+and, by default, runs the root updater bootstrap so signed releases can be installed from
+the browser; pass `--disable-updates` to install without live updates. The browser then
+completes first-run setup and prints an admin setup link. Manage the workspace and optional
+AI engine configuration from Admin after installation.
 
 Release-specific AI endpoints, credentials, workspace data, build checkouts, signing keys
 and internal deployment notes are intentionally not included. Configure the optional AI

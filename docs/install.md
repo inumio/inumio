@@ -56,8 +56,8 @@ cd inumio-0.3.0-linux-x64
 sudo ./install.sh
 ```
 
-On an interactive terminal the installer asks two network questions before copying
-anything:
+On an interactive terminal the installer asks two network questions and one live-update
+question before copying anything:
 
 1. **Is Inumio already served at a hostname (FQDN) through a reverse proxy?** Answer yes
    only when DNS and the proxy already send that hostname to this server. Enter the public
@@ -72,6 +72,13 @@ anything:
    This binds the HTTP port on all IPv4 interfaces and offers both a `This host` link and
    the `LAN` link. It is unencrypted; use it only on a trusted network. Answer no to stay
    loopback-only and use an SSH tunnel or a later proxy.
+3. **Enable live updates from signed releases?** The default is yes. The installer then
+   runs the root updater bootstrap so administrators can install signed releases from
+   **Admin → Server**. Answer no, or pass `--disable-updates`, to leave the browser
+   installer off. `--enable-updates` skips this question. An unsigned release package
+   cannot enable live updates. The installer does not contact the update feed here; if the
+   feed is unreachable later, an administrator can still upload a signed package through
+   **Update Inumio…**.
 
 The FQDN and direct-LAN routes are alternatives. A TLS proxy publishes a Secure cookie, so
 a direct LAN HTTP link would not be usable for setup; the installer does not advertise it.
@@ -79,7 +86,9 @@ Remote-proxy mode still uses the FQDN only for setup; it binds the port but adve
 direct LAN link. Restrict that port to the proxy's address.
 
 For unattended installation, pass the network choice explicitly; the installer refuses to
-guess when stdin is not a terminal:
+guess when stdin is not a terminal. For a signed release, live updates are then enabled by
+default; pass `--disable-updates` to keep the installation check-only, or
+`--enable-updates` to make the choice explicit:
 
 ```bash
 sudo ./install.sh --url https://chat.example.com                     # FQDN with a local proxy
@@ -97,8 +106,9 @@ host and existing installation, then copies the release to `/opt/inumio`. It inv
 compiled installer with the bundled runtime. On success it prints **Inumio is installed and
 waiting for first-run setup.** followed by every setup link that can use the same one-time
 token, labelled `This host`, `LAN` or `Public`. These are terminal-clickable links when the
-terminal supports it and plain full URLs otherwise. No administrator password is accepted
-or stored.
+terminal supports it and plain full URLs otherwise. Unless live updates were disabled, the
+installer then performs the root updater bootstrap from the signed release. No administrator
+password is accepted or stored.
 
 ### Options
 
@@ -112,10 +122,14 @@ or stored.
 | `--data-dir <path>` | private SQLite/uploads directory. |
 | `--user <name>` | system-mode service account; default is the instance name. |
 | `--allow-http` | permit a non-loopback plain-HTTP public URL. Use only on a trusted network. |
+| `--enable-updates` | enable live signed updates without prompting; this is the default for a signed release. |
+| `--disable-updates` | skip the root updater bootstrap and keep the installation check-only. |
 | `--help` | usage. |
 
-Passing any of `--url`, `--host`, `--lan` or `--allow-http` skips the interactive questions.
-For a remote proxy, use `--host 0.0.0.0 --url https://…`; for a local proxy, omit `--host`.
+Passing any of `--url`, `--host`, `--lan` or `--allow-http` skips the two network questions.
+The live-update question is skipped by `--enable-updates` or `--disable-updates`; without a
+terminal it uses the default (enabled) unless `--disable-updates` is present. For a remote
+proxy, use `--host 0.0.0.0 --url https://…`; for a local proxy, omit `--host`.
 
 The packaged entry point installs only a system service; `--mode user` is not part of the
 release path. Use `inumio --new-setup-link` after installation to recover a pending link.
@@ -126,11 +140,13 @@ release installation path.
 
 | Item | Default |
 |---|---|
-| Code | `/opt/inumio/releases/0.3.0`, with `/opt/inumio/current` pointing at it |
+| Code | signed release tree under `/opt/inumio/releases/`, selected by `/opt/inumio/current` |
 | Service | `/etc/systemd/system/inumio.service` |
 | Configuration | `/etc/inumio/inumio.env` and `/etc/inumio/inumio.json` |
 | Data | `/var/lib/inumio` (SQLite, uploads and optional `ai.env`) |
-| Runtime | `/opt/inumio/releases/0.3.0/runtime/node` |
+| Runtime | `/opt/inumio/current/runtime/node` |
+| Update controller | `/etc/systemd/system/inumio-updater.service` and `/etc/inumio/inumio-updater.json` when live updates are enabled |
+| Update state | `/var/lib/inumio-updater/inumio` (jobs and restore points; when live updates are enabled) |
 | Manager command | `/usr/local/bin/inumio` |
 
 The manager command is a small launcher for the bundled installer's host operations. The
@@ -222,13 +238,25 @@ journalctl -u inumio.service -n 80 --no-pager
 Fix the cause, restart the unit, then issue another link. The installer will not print a
 valid-looking link if health or the pending-state check fails.
 
-## Optional: enable browser updates (root bootstrap)
+## Live updates (root bootstrap)
 
-A fresh production install ships the public trust file for the official signed feed, so an
-administrator can check for new versions, enable periodic checks, and receive in-app
-notifications without any host change. Installing a version from the browser is opt-in
-and requires a one-time root operation. The ordinary fresh install still runs from its
-immutable release directory and does not install updates until this bootstrap runs.
+The release installer enables live updates by default. It asks on a terminal (default yes)
+and then runs the root bootstrap after the base service is healthy; use `--disable-updates`
+to keep the installation check-only, or `--enable-updates` to make the choice explicit. The
+bootstrap verifies the signed current release, installs it under its signed release id, and
+creates the root controller, maintenance unit, socket and protected state directories. The
+installer uses the trust file shipped under `updates/`, the official GitHub feed and its two
+package origins; it does not contact the feed during installation.
+
+Without the bootstrap, Inumio can still check the official feed with the trust file shipped
+under `updates/`, enable periodic checks and notify administrators, but it cannot install a
+release from the browser. If the update feed is unreachable later, a controller-enabled
+installation can still install a signed package uploaded through **Update Inumio…**; version
+checking reports the feed failure, but the upload path remains available.
+
+The manual commands below enable live updates after a check-only install, change the feed, or
+re-run the bootstrap after a failure. If the automatic bootstrap fails, the installer exits
+with the error after creating the base installation and launcher.
 
 Prerequisites:
 
@@ -282,10 +310,10 @@ The public Inumio repository publishes a signed stable feed and its public trust
 - feed: `https://raw.githubusercontent.com/inumio/inumio/main/updates/stable.json`
 - trust: `https://raw.githubusercontent.com/inumio/inumio/main/updates/update-trust.json`
 
-A fresh install already uses this feed with the trust file shipped under `updates/` in the
-release, which is enough for checking and automatic-check notifications. Download the
-trust file and bootstrap the installed release with the feed and GitHub's release-asset
-origins to allow browser installation as well. Use the same options with `--dry-run` first.
+The release installer performs this bootstrap by default with the trust file shipped under
+`updates/` in the release, the official feed and the two release-asset origins. To re-run
+the bootstrap or replace the feed on an existing installation, download the public trust
+file and use these commands; use `--dry-run` first.
 
 ```bash
 curl -fsSL -o /tmp/inumio-update-trust.json \
@@ -307,9 +335,11 @@ release-asset redirect. The feed is refreshed and re-signed with each published 
 and its signed expiry is part of the check; an installation that cannot verify a current
 feed will not treat an expired or rewritten index as a release.
 
-After it succeeds, sign in as an administrator and open **Admin → Server**. If the bootstrap
-omitted `--feed`, **Update Inumio…** accepts a signed package upload but version checking
-stays unavailable; rerun it with `--feed` to add one. With a feed, run the explicit check
+After the bootstrap succeeds, sign in as an administrator and open **Admin → Server**. If the
+bootstrap omitted `--feed`, **Update Inumio…** accepts a signed package upload but version
+checking stays unavailable; rerun it with `--feed` to add one. If the feed is unreachable,
+version checking reports the failure while the signed-package upload path remains available.
+With a feed, run the explicit check
 first and the wizard can download the checked release. Automatic checks
 are off by default; toggling **Check for new versions automatically** runs one check and
 then checks about every six hours (`INUMIO_UPDATE_AUTO_CHECK_HOURS` overrides the
@@ -513,5 +543,6 @@ The service account default is `inumio`; a custom install may use another accoun
   Ubuntu userland, reverse proxy, TLS, DNS and backups remain host responsibilities.
 - This package does not migrate or take over an existing installation.
 - The browser updater requires sealed releases. A package built without `--signing-key`
-  remains unsigned and the root bootstrap refuses it. No release private key is ever
-  accepted from the browser, feed or package.
+  remains unsigned; the release installer leaves live updates off for it, and the root
+  bootstrap refuses it. No release private key is ever accepted from the browser, feed or
+  package.

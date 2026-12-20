@@ -25,8 +25,29 @@ runtime="$here/runtime/node"
 [ -x "$runtime" ] || die "The bundled Node runtime is missing or not executable."
 "$runtime" --version >/dev/null 2>&1 || die "The bundled Node runtime cannot start; this host is missing a required base library."
 
-if [ "${1:-}" = "--help" ]; then
-  exec "$runtime" --disable-warning=ExperimentalWarning "$here/dist/installer/cli.js" --help
+official_feed="https://raw.githubusercontent.com/inumio/inumio/main/updates/stable.json"
+official_github="https://github.com"
+official_release_assets="https://release-assets.githubusercontent.com"
+
+show_help=0
+for arg in "$@"; do
+  if [ "$arg" = "--help" ]; then
+    show_help=1
+  fi
+done
+
+if [ "$show_help" = 1 ]; then
+  "$runtime" --disable-warning=ExperimentalWarning "$here/dist/installer/cli.js" --help
+  printf '%s\n' \
+    '' \
+    'Live update options:' \
+    '  --enable-updates     Enable live updates without prompting (the default)' \
+    '  --disable-updates    Install without the root update controller' \
+    '' \
+    'A signed release enables live updates by default. Without a terminal, the default' \
+    'is used unless --disable-updates is given. If the update feed is unreachable, an' \
+    'administrator can still upload a signed package from Admin -> Server.'
+  exit 0
 fi
 
 for arg in "$@"; do
@@ -71,6 +92,21 @@ fi
 # (--url, --host, --lan or --allow-http) skip the questions.
 network_prompt "$@"
 
+# Decide whether to enable browser updates and remove the two install-only flags from
+# the arguments passed to the compiled installer. A signed release asks on a terminal;
+# the default is enabled.
+updates_prompt "$here" "$@"
+
+instance="inumio"
+prev=""
+for arg in "${UPDATE_ARGS[@]}"; do
+  if [ "$prev" = "--instance" ]; then instance="$arg"; fi
+  case "$arg" in
+    --instance=*) instance="${arg#--instance=}" ;;
+  esac
+  prev="$arg"
+done
+
 install -d -m 755 "$release_root" "$release_root/releases"
 staging="$(mktemp -d "$release_root/releases/.${version}.XXXXXX")"
 trap 'rm -rf "$staging"' EXIT
@@ -83,7 +119,7 @@ trap - EXIT
 
 # The compiled installer creates the account, data directory, unit, pending setup and
 # the one-time link. It runs under the bundled runtime, so the host still needs no Node.
-"$release_dir/runtime/node" --disable-warning=ExperimentalWarning "$release_dir/dist/installer/cli.js" "${NETWORK_ARGS[@]}" "$@"
+"$release_dir/runtime/node" --disable-warning=ExperimentalWarning "$release_dir/dist/installer/cli.js" "${NETWORK_ARGS[@]}" "${UPDATE_ARGS[@]}"
 
 if [ ! -e "$release_root/current" ] && [ ! -L "$release_root/current" ]; then
   ln -s "$release_dir" "$release_root/current"
@@ -97,3 +133,40 @@ exec "$release/runtime/node" --disable-warning=ExperimentalWarning "$release/dis
 EOF
 chmod 755 "$launcher_tmp"
 mv -f "$launcher_tmp" /usr/local/bin/inumio
+
+if [ "$UPDATES_ENABLED" = 1 ]; then
+  if ! health_url="$("$release_dir/runtime/node" -e '
+    const fs = require("node:fs");
+    const manifest = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    let host = String(manifest.host ?? "127.0.0.1");
+    if (host === "0.0.0.0") host = "127.0.0.1";
+    if (host === "::") host = "::1";
+    if (host.includes(":")) host = `[${host}]`;
+    process.stdout.write(`http://${host}:${manifest.port}`);
+  ' "/etc/inumio/$instance.json")"; then
+    printf '%s\n' 'Live updates could not be enabled: the installer manifest could not be read.' >&2
+    exit 1
+  fi
+  printf '\nEnabling live updates...\n'
+  if ! "$release_dir/runtime/node" --disable-warning=ExperimentalWarning \
+    "$release_dir/dist/updater/bootstrap-main.js" \
+    --instance "$instance" \
+    --trust "$release_dir/updates/update-trust.json" \
+    --feed "$official_feed" \
+    --asset-origin "$official_github" \
+    --asset-origin "$official_release_assets" \
+    --health-url "$health_url"; then
+    printf '%s\n' 'Live updates could not be enabled. The base installation and launcher are in place.' >&2
+    printf '%s\n' 'Inspect the error above, then rerun the root bootstrap described in INSTALL.md.' >&2
+    exit 1
+  fi
+  printf '%s\n' 'Live updates: enabled.'
+  printf '%s\n' 'If the update feed is unreachable, upload a signed package from Admin -> Server.'
+else
+  if [ "$UPDATES_AVAILABLE" = 1 ]; then
+    printf '%s\n' 'Live updates: disabled. Check-only update notifications remain available; browser installation is off.'
+    printf '%s\n' 'Run the root bootstrap from INSTALL.md to enable browser installation later.'
+  else
+    printf '%s\n' 'Live updates: unavailable (this release package cannot run the updater bootstrap).'
+  fi
+fi

@@ -1,6 +1,6 @@
 # shellcheck shell=bash
-# Shared network-mode questions for the development and release install entry points.
-# Sets NETWORK_ARGS for the compiled installer. It never installs anything itself.
+# Shared installer questions for the development and release install entry points.
+# They only choose arguments; they never install or start anything.
 
 network_prompt() {
   NETWORK_ARGS=()
@@ -59,6 +59,71 @@ network_prompt() {
         *) NETWORK_ARGS+=(--lan) ;;
       esac
       ;;
+  esac
+  return 0
+}
+
+# Choose whether the release installer runs the root updater bootstrap.
+# Usage: updates_prompt <release-dir> [installer arguments...]
+# Sets UPDATE_ARGS (the compiled installer's arguments with update options removed),
+# UPDATES_AVAILABLE (1 when this archive can be bootstrapped) and UPDATES_ENABLED.
+# The default is enabled: a signed release asks on a terminal and otherwise enables.
+updates_prompt() {
+  local release_dir="$1"
+  shift
+  UPDATE_ARGS=()
+  local enable=0
+  local disable=0
+  local arg
+  for arg in "$@"; do
+    case "$arg" in
+      --enable-updates) enable=1 ;;
+      --disable-updates) disable=1 ;;
+      --enable-updates=*|--disable-updates=*)
+        printf '%s\n' '--enable-updates and --disable-updates do not take a value.' >&2
+        return 1
+        ;;
+      *) UPDATE_ARGS+=("$arg") ;;
+    esac
+  done
+  if [ "$enable" = 1 ] && [ "$disable" = 1 ]; then
+    printf '%s\n' '--enable-updates and --disable-updates cannot be combined.' >&2
+    return 1
+  fi
+  UPDATES_AVAILABLE=0
+  if [ -f "$release_dir/inumio-release.json" ] &&
+     [ -f "$release_dir/updates/update-trust.json" ] &&
+     [ -x "$release_dir/runtime/node" ] &&
+     [ -f "$release_dir/dist/updater/bootstrap-main.js" ]; then
+    UPDATES_AVAILABLE=1
+  fi
+  if [ "$UPDATES_AVAILABLE" = 0 ]; then
+    UPDATES_ENABLED=0
+    if [ "$enable" = 1 ]; then
+      printf '%s\n' 'Live updates require a signed release package with the updater bootstrap; this archive is not one.' >&2
+      return 1
+    fi
+    return 0
+  fi
+  if [ "$enable" = 1 ]; then
+    UPDATES_ENABLED=1
+    return 0
+  fi
+  if [ "$disable" = 1 ]; then
+    UPDATES_ENABLED=0
+    return 0
+  fi
+  if [ ! -t 0 ]; then
+    UPDATES_ENABLED=1
+    return 0
+  fi
+  local answer
+  printf '%s\n' 'Live signed updates are installed from Admin -> Server. If the feed is unreachable, a signed package can still be uploaded.' >&2
+  printf '%s' 'Enable live updates from signed releases? [Y/n] ' >&2
+  read -r answer || answer=''
+  case "$answer" in
+    [nN]*) UPDATES_ENABLED=0 ;;
+    *) UPDATES_ENABLED=1 ;;
   esac
   return 0
 }

@@ -52,6 +52,35 @@ function rootPlan(argv: string[] = [], overrides: Partial<InstallerContext> = {}
   return resolveInstallPlan(parseInstallerArgs(argv, ctx.uid), ctx);
 }
 
+function updateReleaseFixture(signed = true): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inumio-updates-'));
+  fs.mkdirSync(path.join(dir, 'updates'));
+  fs.mkdirSync(path.join(dir, 'runtime'));
+  fs.mkdirSync(path.join(dir, 'dist', 'updater'), { recursive: true });
+  if (signed) fs.writeFileSync(path.join(dir, 'inumio-release.json'), '{}\n');
+  fs.writeFileSync(path.join(dir, 'updates', 'update-trust.json'), '{}\n');
+  fs.writeFileSync(path.join(dir, 'dist', 'updater', 'bootstrap-main.js'), '//\n');
+  fs.writeFileSync(path.join(dir, 'runtime', 'node'), '#!/bin/sh\nexit 0\n');
+  fs.chmodSync(path.join(dir, 'runtime', 'node'), 0o755);
+  return dir;
+}
+
+function updatePromptRunner(releaseDir: string): string {
+  const runner = path.join(releaseDir, 'run-updates-prompt.sh');
+  const text = [
+    'set -euo pipefail',
+    '. "$1"',
+    'release_dir="$2"',
+    'shift 2',
+    'updates_prompt "$release_dir" "$@"',
+    'printf \'ENABLED:%s\\n\' "$UPDATES_ENABLED"',
+    'printf \'AVAILABLE:%s\\n\' "$UPDATES_AVAILABLE"',
+    'printf \'ARGS:%s\\n\' "${UPDATE_ARGS[*]}"',
+  ].join('\n');
+  fs.writeFileSync(runner, text);
+  return runner;
+}
+
 test('parseInstallerArgs selects safe defaults and rejects contradictions', () => {
   const user = parseInstallerArgs([], 1000);
   assert.equal(user.action, 'install');
@@ -153,6 +182,94 @@ test('the network questions give the expected arguments at a terminal', (t) => {
   const local = ask('n\nn\n');
   assert.equal(local.status, 0);
   assert.match(local.output, /ARGS:\s*$/m);
+});
+
+test('the live-update choice defaults on, accepts opt-out flags, and filters CLI arguments', (t) => {
+  const dir = updateReleaseFixture();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const runner = updatePromptRunner(dir);
+  const helper = path.join(repoRoot, 'deploy', 'network-prompt.sh');
+  const run = (args: string[], input = '') =>
+    spawnSync('bash', [runner, helper, dir, ...args], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      input,
+    });
+
+  const unattended = run([]);
+  assert.equal(unattended.status, 0);
+  assert.match(unattended.stdout, /^ENABLED:1\r?$/m);
+  assert.match(unattended.stdout, /^AVAILABLE:1\r?$/m);
+
+  const disabled = run(['--disable-updates', '--url', 'https://chat.example.com']);
+  assert.equal(disabled.status, 0);
+  assert.match(disabled.stdout, /^ENABLED:0\r?$/m);
+  assert.match(disabled.stdout, /^ARGS:--url https:\/\/chat\.example\.com\r?$/m);
+
+  const enabled = run(['--enable-updates']);
+  assert.equal(enabled.status, 0);
+  assert.match(enabled.stdout, /^ENABLED:1\r?$/m);
+  assert.match(enabled.stdout, /^ARGS:\r?$/m);
+
+  const conflict = run(['--enable-updates', '--disable-updates']);
+  assert.equal(conflict.status, 1);
+  assert.match(`${conflict.stdout}${conflict.stderr}`, /cannot be combined/);
+
+  const valued = run(['--enable-updates=yes']);
+  assert.equal(valued.status, 1);
+  assert.match(`${valued.stdout}${valued.stderr}`, /do not take a value/);
+});
+
+test('an unsigned release cannot enable live updates', (t) => {
+  const dir = updateReleaseFixture(false);
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const runner = updatePromptRunner(dir);
+  const helper = path.join(repoRoot, 'deploy', 'network-prompt.sh');
+  const run = (args: string[]) =>
+    spawnSync('bash', [runner, helper, dir, ...args], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      input: '',
+    });
+
+  const unattended = run([]);
+  assert.equal(unattended.status, 0);
+  assert.match(unattended.stdout, /^ENABLED:0\r?$/m);
+  assert.match(unattended.stdout, /^AVAILABLE:0\r?$/m);
+
+  const requested = run(['--enable-updates']);
+  assert.equal(requested.status, 1);
+  assert.match(`${requested.stdout}${requested.stderr}`, /require a signed release/);
+});
+
+test('the live-update question defaults to yes at a terminal', (t) => {
+  const available = spawnSync('sh', ['-c', 'command -v script'], { encoding: 'utf8' });
+  if (available.status !== 0) {
+    t.skip('script(1) is not available to allocate a pseudo-terminal');
+    return;
+  }
+  const dir = updateReleaseFixture();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const runner = updatePromptRunner(dir);
+  const helper = path.join(repoRoot, 'deploy', 'network-prompt.sh');
+  const ask = (input: string): { status: number | null; output: string } => {
+    const command = `bash ${JSON.stringify(runner)} ${JSON.stringify(helper)} ${JSON.stringify(dir)}`;
+    const result = spawnSync('script', ['-qec', command, '/dev/null'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      input,
+      timeout: 5000,
+    });
+    return { status: result.status, output: `${result.stdout ?? ''}${result.stderr ?? ''}` };
+  };
+
+  const accepted = ask('\n');
+  assert.equal(accepted.status, 0);
+  assert.match(accepted.output, /ENABLED:1\r?$/m);
+  assert.match(accepted.output, /Enable live updates from signed releases\? \[Y\/n\]/);
+  const refused = ask('n\n');
+  assert.equal(refused.status, 0);
+  assert.match(refused.output, /ENABLED:0\r?$/m);
 });
 
 test('the development install entry point requires a network choice without a terminal', (t) => {
@@ -386,6 +503,17 @@ test('the packaged release entry point is executable and syntactically valid', (
   assert.equal((stats.mode & 0o111) !== 0, true);
   const syntax = spawnSync('bash', ['-n', entry], { encoding: 'utf8' });
   assert.equal(syntax.status, 0, syntax.stderr);
+});
+
+test('the packaged release installer wires the live-update prompt and root bootstrap', () => {
+  const entry = path.join(repoRoot, 'deploy', 'release', 'install.sh');
+  const source = fs.readFileSync(entry, 'utf8');
+  assert.match(source, /updates_prompt "\$here" "\$@"/);
+  assert.match(source, /bootstrap-main\.js/);
+  assert.match(source, /--enable-updates/);
+  assert.match(source, /--disable-updates/);
+  assert.match(source, /--feed "\$official_feed"/);
+  assert.match(source, /--health-url "\$health_url"/);
 });
 
 test('the development install entry point is executable and syntactically valid', () => {
