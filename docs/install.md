@@ -50,9 +50,9 @@ Download the archive and its checksum from the trusted release channel. Verify t
 checksum before extracting and running anything:
 
 ```bash
-sha256sum -c inumio-0.3.0-rc.2.30-linux-x64.tar.gz.sha256
-tar -xzf inumio-0.3.0-rc.2.30-linux-x64.tar.gz
-cd inumio-0.3.0-rc.2.30-linux-x64
+sha256sum -c inumio-0.3.0-linux-x64.tar.gz.sha256
+tar -xzf inumio-0.3.0-linux-x64.tar.gz
+cd inumio-0.3.0-linux-x64
 sudo ./install.sh
 ```
 
@@ -126,11 +126,11 @@ release installation path.
 
 | Item | Default |
 |---|---|
-| Code | `/opt/inumio/releases/0.3.0-rc.2.30`, with `/opt/inumio/current` pointing at it |
+| Code | `/opt/inumio/releases/0.3.0`, with `/opt/inumio/current` pointing at it |
 | Service | `/etc/systemd/system/inumio.service` |
 | Configuration | `/etc/inumio/inumio.env` and `/etc/inumio/inumio.json` |
 | Data | `/var/lib/inumio` (SQLite, uploads and optional `ai.env`) |
-| Runtime | `/opt/inumio/releases/0.3.0-rc.2.30/runtime/node` |
+| Runtime | `/opt/inumio/releases/0.3.0/runtime/node` |
 | Manager command | `/usr/local/bin/inumio` |
 
 The manager command is a small launcher for the bundled installer's host operations. The
@@ -355,7 +355,7 @@ committed checkout with the offline release key:
 ```bash
 npm run package:runtime -- \
   --signing-key /secure/release-key.json \
-  --release-id release-0.3.0-rc.2.30 \
+  --release-id release-0.3.0 \
   --channel stable \
   --trust-out state/release-trust.json
 ```
@@ -414,7 +414,7 @@ shortest chain of declared direct steps:
 ```bash
 npm run release:path -- \
   --trust /path/to/update-trust.json \
-  --current 0.3.0-rc.2.30 \
+  --current 0.3.0 \
   --target 0.16.0 \
   /path/to/sealed-0.4.0 /path/to/sealed-0.5.0 ... /path/to/sealed-0.16.0
 ```
@@ -490,7 +490,7 @@ are carried by a new Inumio release; host Ubuntu updates remain the operator's w
 installer leaves automatic update checks off; an administrator can opt in from
 **Admin → Server**, and checking alone never downloads or installs an update.
 
-This candidate is fresh-install only. It refuses an existing target and does not adopt an
+This release is fresh-install only. It refuses an existing target and does not adopt an
 old checkout, an old service or an existing data directory. It has no
 automatic uninstall. To remove it manually, first stop and disable the service, then remove
 `/etc/systemd/system/inumio.service`, `/etc/inumio`, `/opt/inumio`,
@@ -511,8 +511,7 @@ The service account default is `inumio`; a custom install may use another accoun
   `inumio --new-setup-link` if it may have been copied into a log or chat.
 - The archive carries Node and the runtime dependencies, not the operating system. The base
   Ubuntu userland, reverse proxy, TLS, DNS and backups remain host responsibilities.
-- This package does not migrate or take over an existing installation and is not itself a
-  production-cutover claim.
+- This package does not migrate or take over an existing installation.
 - The browser updater requires sealed releases. A package built without `--signing-key`
   remains unsigned and the root bootstrap refuses it. No release private key is ever
   accepted from the browser, feed or package.

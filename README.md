@@ -9,8 +9,8 @@ with a **low threat surface** and a **stable and robust** operating model. AI is
 uses the engine you configure. Channels, direct messages, presence, read receipts, files,
 search, notifications and an administration surface are built in.
 
-**Version:** `0.3.0-rc.2.30` (release candidate).
-**Status:** fresh-install candidate, not a production-cutover claim.
+**Version:** `0.3.0`.
+**Status:** stable release; supported installs remain fresh-install only.
 
 ## At a glance
 
@@ -155,7 +155,7 @@ service, and prints a one-time browser setup link. No default administrator pass
 created.
 
 Read [docs/install.md](docs/install.md) before installing. It covers requirements, the
-network choices, the setup flow, service operation, and the limits of this candidate.
+network choices, the setup flow, service operation, and the limits of this release.
 The supported release is fresh-install only.
 
 ## Security and data
