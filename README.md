@@ -14,21 +14,26 @@ search, notifications and an administration surface are built in.
 
 ## At a glance
 
-![Inumio 0.3.0 highlights: chat first, with optional AI and image generation](promo/01-chat-first.png)
+**Chat first** — the stand-alone workspace, with local AI and image generation optional.
 
-Chat first. AI and images when you want them.
+![Inumio 0.3.0 — chat first](promo/01-chat-first.png)
 
-## Product highlights
+**The assistant lives in the room** — room memory, per-room modes and Markdown answers.
 
-Five annotated slides cover the 0.3.0 release:
+![Inumio 0.3.0 — the assistant lives in the room](promo/02-assistant-in-the-room.png)
 
-1. [Chat first — the stand-alone workspace, with local AI and image generation optional](promo/01-chat-first.png)
-2. [The assistant lives in the room — room memory, per-room modes and Markdown answers](promo/02-assistant-in-the-room.png)
-3. [Project assets, without the cloud — Image Playground and the public workspace gallery](promo/03-project-assets.png)
-4. [No email. No cloud account. People you approve.](promo/04-people-you-approve.png)
-5. [Signed updates, with a way back — feed or manual package, review and restore](promo/05-signed-updates.png)
+**Project assets, without the cloud** — Image Playground and the public workspace gallery.
 
-[Browse the five highlights →](promo/)
+![Inumio 0.3.0 — project assets](promo/03-project-assets.png)
+
+**No email. No cloud account. People you approve** — approval before sign-in and one-time
+recovery codes.
+
+![Inumio 0.3.0 — people you approve](promo/04-people-you-approve.png)
+
+**Signed updates, with a way back** — feed or manual package, review and restore.
+
+![Inumio 0.3.0 — signed updates](promo/05-signed-updates.png)
 
 ## What is here
 
@@ -69,14 +74,6 @@ npm run dev
 ```
 
 The process listens on `127.0.0.1:3300` by default. Set `HOST` and `PORT` to change that.
-
-## Markdown in chat
-
-Messages from people and the assistant render Markdown: headings, emphasis, lists, task
-items, blockquotes, fenced code, links and tables with aligned columns. Raw HTML stays
-text, and only `http:`, `https:` and `mailto:` targets become links. An administrator can
-turn parsing off under **Admin → Chat → Markdown**; messages then show their literal
-characters, while bare web addresses stay clickable.
 
 ## Assistant and optional services
 
