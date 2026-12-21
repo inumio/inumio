@@ -1,7 +1,7 @@
 # Inumio
 
 Inumio is a self-hosted chat server and web client ideal for a LAN or private network. Your
-data stays on your equipment, not in a cloud in some datacenter. It requires very  little
+data stays on your equipment, not someone else’s infrastructure. It requires very  little
 hardware. Load tested with 200 concurrent active members resulted in a peak 48% utilization 
 of a 2 vCPU / 2 GB RAM / 40GB SSD virtual machine. Run it on a server, your desktop, and old 
 laptop- pretty much anything. We'll ship for Raspberry Pi support in 2027.
