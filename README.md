@@ -1,16 +1,19 @@
 # Inumio
 
-Inumio is a self-hosted chat server and web client ideal for a **LAN or private network**. It runs
-as one Node process with SQLite storage, a small browser client, and WebSocket updates. There
-is no cloud account, no telemetry, and no email required or used for account access —
-accounts use **one-time recovery codes** instead. Run it on your secure server, a trusted LAN,
-or behind your TLS proxy; the self-contained release is suited to **air-gapped installs**,
-with a **low threat surface** and a **stable and robust** operating model. AI is optional and
-uses the engine you configure. Channels, direct messages, presence, read receipts, files,
-search, notifications and an administration surface are built in.
+Inumio is a self-hosted chat server and web client ideal for a LAN or private network. Your
+data stays on your equipment, not in a cloud in some datacenter. It requires very  little
+hardware. Load tested with 200 concurrent active members resulted in a peak 48% utilization 
+of a 2 vCPU / 2 GB RAM / 40GB SSD virtual machine. Run it on a server, your desktop, and old 
+laptop- pretty much anything. We'll ship for Raspberry Pi support in 2027.
+
+There is no cloud account, no telemetry, and no email required or used for account access —
+Lost Passwords use **one-time recovery codes** instead of email. The self-contained release 
+is suited to **air-gapped installs** compatible with a **low threat surface** and a **stable and robust** 
+operating model. AI is optional and uses the engine you configure. Channels, direct messages, 
+presence, read receipts, files, search, notifications and an administration surface are built in.
 
 **Version:** `0.3.0`.
-**Status:** stable release; supported installs remain fresh-install only.
+**Status:** stable release
 
 ## At a glance
 
