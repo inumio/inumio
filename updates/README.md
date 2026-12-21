@@ -6,12 +6,17 @@ This directory is the signed update index for the browser updater.
   its GitHub Release package URL, and the signed package identity. It is refreshed and
   re-signed with each published release, so a feed that is no longer maintained will
   eventually expire and stop being usable.
+- **`stable-linux-arm64.json`** is the same stable channel for arm64 hosts (Raspberry Pi
+  4/5 and other aarch64 machines). It has its own package sequence starting at 1 and only
+  ever lists `linux-arm64` packages. A server picks the feed matching its CPU
+  architecture; x86_64 hosts keep using `stable.json`.
 - **`update-trust.json`** contains the public release and feed keys used by the root
   bootstrap. Keep it paired with the release it belongs to; it is safe to commit.
 
 The plain-text feed and trust files are published from the public repository at:
 
 - `https://raw.githubusercontent.com/inumio/inumio/main/updates/stable.json`
+- `https://raw.githubusercontent.com/inumio/inumio/main/updates/stable-linux-arm64.json`
 - `https://raw.githubusercontent.com/inumio/inumio/main/updates/update-trust.json`
 
 Release archives also carry this public trust file under `updates/`. The release installer

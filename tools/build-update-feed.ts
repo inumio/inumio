@@ -27,6 +27,7 @@ interface Args {
   releaseTrust?: string;
   sequence?: number;
   channel: string;
+  target?: 'linux-x64' | 'linux-arm64';
   publishedAt?: Date;
   expiresAt?: Date;
   output?: string;
@@ -42,13 +43,14 @@ function usage(): string {
 Usage:
   npm run feed:build -- --feed-key <feed-key.json> --release-trust <trust.json> \\
     --sequence <n> (--release <package.tar.gz> <https-url>)... --output <feed.json> \\
-    [--channel stable] [--published-at <iso>] [--expires-at <iso>] [--trust-out <trust.json>] \\
+    [--channel stable] [--target <linux-x64|linux-arm64>] [--published-at <iso>] [--expires-at <iso>] [--trust-out <trust.json>] \\
     [--allow-loopback-http]
 
 Each package is extracted and verified against the release trust before its signed
 manifest supplies version/releaseId/directFrom/notes. The package URL is pinned in the
 feed with the outer archive size and SHA-256. The feed is signed only by the supplied
-offline feed key; release private keys are never read or accepted here.`;
+offline feed key; release private keys are never read or accepted here. All packages in
+one feed must share one target architecture; --target pins the expected one explicitly.`;
 }
 
 function parse(argv: string[]): Args {
@@ -89,6 +91,12 @@ function parse(argv: string[]): Args {
       if (!Number.isSafeInteger(sequence) || sequence < 0) throw new Error('--sequence must be a non-negative integer');
       args.sequence = sequence;
     } else if (arg === '--channel') args.channel = value;
+    else if (arg === '--target') {
+      if (value !== 'linux-x64' && value !== 'linux-arm64') {
+        throw new Error('--target must be linux-x64 or linux-arm64');
+      }
+      args.target = value;
+    }
     else if (arg === '--published-at') args.publishedAt = date(value, '--published-at');
     else if (arg === '--expires-at') args.expiresAt = date(value, '--expires-at');
     else if (arg === '--output') args.output = path.resolve(value);
@@ -164,6 +172,7 @@ async function main(): Promise<void> {
   }
   const releases: UpdateRelease[] = [];
   const seenVersions = new Set<string>();
+  let feedArch: string | undefined;
   for (const input of args.releases) {
     const url = packageUrl(input.url, args.allowLoopbackHttp);
     const stats = fs.lstatSync(input.archive);
@@ -177,6 +186,18 @@ async function main(): Promise<void> {
       const manifest = extracted.manifest;
       if (manifest.channel !== args.channel) {
         throw new Error(`package ${manifest.version} belongs to channel ${manifest.channel}`);
+      }
+      const expectedArch = args.target === undefined ? undefined : args.target === 'linux-arm64' ? 'arm64' : 'x64';
+      if (expectedArch !== undefined && manifest.platform.arch !== expectedArch) {
+        throw new Error(
+          `package ${manifest.version} is built for ${manifest.platform.arch}, but this feed targets ${args.target}`,
+        );
+      }
+      if (feedArch === undefined) feedArch = manifest.platform.arch;
+      else if (manifest.platform.arch !== feedArch) {
+        throw new Error(
+          `this feed mixes ${feedArch} and ${manifest.platform.arch} packages; publish one feed per target`,
+        );
       }
       if (seenVersions.has(manifest.version)) throw new Error(`package version ${manifest.version} appears more than once`);
       seenVersions.add(manifest.version);

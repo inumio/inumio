@@ -137,6 +137,7 @@ npm run build            # compile the server/client and copy generated assets
 npm run typecheck
 npm test                 # runs the local secret-pattern check first
 npm run package:runtime  # build the Linux x64 release package from a clean tag into ignored release/
+npm run package:runtime:arm64 -- --skip-smoke  # cross-package the arm64 (Raspberry Pi) release
 ```
 
 `npm test` runs entirely locally and does not require a browser. The release packaging
@@ -146,9 +147,10 @@ download.
 ## Installation
 
 The supported deployment path is the self-contained release archive on Ubuntu 22.04 or
-24.04 LTS, x86_64, with systemd. The installer asks about the network mode, installs the
-service, and prints a one-time browser setup link. No default administrator password is
-created.
+24.04 LTS (x86_64), or Raspberry Pi OS / Debian 12 or 13 (arm64, 64-bit), with systemd.
+The installer asks about the network mode, installs the service, and prints a one-time
+browser setup link. No default administrator password is created. On a 2 GB Raspberry Pi 4
+pass `--max-heap 768` to the installer.
 
 Read [docs/install.md](docs/install.md) before installing. It covers requirements, the
 network choices, the setup flow, service operation, and the limits of this release.

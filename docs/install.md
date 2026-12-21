@@ -1,6 +1,6 @@
 # Install Inumio
 
-This is the operator path for a **new** Ubuntu systemd host. The release archive carries
+This is the operator path for a **new** Ubuntu or Raspberry Pi OS systemd host. The release archive carries
 the application, its production dependencies and its own Node runtime. The server needs no
 Node, npm, compiler, package-registry access or network while installing.
 
@@ -9,10 +9,12 @@ migrate an existing Inumio installation. The product name is **Inumio**.
 
 ## Requirements
 
-- Ubuntu 22.04 or 24.04 LTS, x86_64, with systemd running.
+- Ubuntu 22.04 or 24.04 LTS on x86_64, or Raspberry Pi OS / Debian 12 or 13 on arm64
+  (aarch64, 64-bit), with systemd running. The archive name says which one it is:
+  `inumio-<version>-linux-x64.tar.gz` or `inumio-<version>-linux-arm64.tar.gz`.
 - Root for installation. The service itself runs as an unprivileged account.
-- The normal Ubuntu base libraries. The archive checks that its bundled Node runtime can
-  start; unsupported architectures and releases are refused.
+- The normal distribution base libraries (glibc 2.35 or newer). The archive checks that its
+  bundled Node runtime can start; unsupported architectures and releases are refused.
 - A browser on another machine for first-run setup. The server can be headless.
 - For an FQDN: a working DNS name and an operator-managed reverse proxy with TLS, either on
   this host or on another reachable host. The installer only uses the URL to form setup
@@ -21,7 +23,7 @@ migrate an existing Inumio installation. The product name is **Inumio**.
   interfaces and is unencrypted.
 
 The archive does not carry glibc, libstdc++, systemd, the kernel, nginx or certificates.
-Those remain part of Ubuntu and the host.
+Those remain part of the distribution and the host.
 
 ## Hardware starting points
 
@@ -33,6 +35,7 @@ on their separate hosts. They are not installer refusals and are not a measured 
 | Minimum, pilot | 1 vCPU | 1 GB plus swap | 20 GB SSD | A handful of users, mostly text |
 | Balanced | 2 vCPU | 2 GB | 40 GB SSD | Normal small team; practical starting point |
 | Recommended | 2–4 vCPU | 4 GB | 80–100 GB SSD | Production headroom, image activity and growth |
+| Raspberry Pi 4 (2 GB) or Pi 5, arm64 | 4 cores | 2 GB+ with swap | USB SSD | Small team; pass `--max-heap 768` on 2 GB boards |
 
 Inumio is one Node process with SQLite, so vertical scaling and RAM matter more than
 adding cores. The installed runtime is roughly 200 MB; Ubuntu itself needs several
@@ -50,10 +53,20 @@ Download the archive and its checksum from the trusted release channel. Verify t
 checksum before extracting and running anything:
 
 ```bash
-sha256sum -c inumio-0.3.0-linux-x64.tar.gz.sha256
-tar -xzf inumio-0.3.0-linux-x64.tar.gz
-cd inumio-0.3.0-linux-x64
+sha256sum -c inumio-0.3.1-linux-x64.tar.gz.sha256
+tar -xzf inumio-0.3.1-linux-x64.tar.gz
+cd inumio-0.3.1-linux-x64
 sudo ./install.sh
+```
+
+On a 64-bit Raspberry Pi (or any arm64 host) use the arm64 archive instead, and on a 2 GB
+board cap the server heap so the OS keeps room:
+
+```bash
+sha256sum -c inumio-0.3.1-linux-arm64.tar.gz.sha256
+tar -xzf inumio-0.3.1-linux-arm64.tar.gz
+cd inumio-0.3.1-linux-arm64
+sudo ./install.sh --lan --max-heap 768
 ```
 
 On an interactive terminal the installer asks two network questions and one live-update
@@ -122,6 +135,7 @@ password is accepted or stored.
 | `--data-dir <path>` | private SQLite/uploads directory. |
 | `--user <name>` | system-mode service account; default is the instance name. |
 | `--allow-http` | permit a non-loopback plain-HTTP public URL. Use only on a trusted network. |
+| `--max-heap <MB>` | cap the server heap via `NODE_OPTIONS=--max-old-space-size`. Use `768` on 2 GB hosts such as a Raspberry Pi 4; default is no cap. |
 | `--enable-updates` | enable live signed updates without prompting; this is the default for a signed release. |
 | `--disable-updates` | skip the root updater bootstrap and keep the installation check-only. |
 | `--help` | usage. |
@@ -305,9 +319,12 @@ The bootstrap:
 
 ### Official GitHub feed
 
-The public Inumio repository publishes a signed stable feed and its public trust file:
+The public Inumio repository publishes a signed stable feed and its public trust file.
+There is one feed per CPU architecture; the installer and the server pick the right one
+automatically:
 
-- feed: `https://raw.githubusercontent.com/inumio/inumio/main/updates/stable.json`
+- x86_64 feed: `https://raw.githubusercontent.com/inumio/inumio/main/updates/stable.json`
+- arm64 feed: `https://raw.githubusercontent.com/inumio/inumio/main/updates/stable-linux-arm64.json`
 - trust: `https://raw.githubusercontent.com/inumio/inumio/main/updates/update-trust.json`
 
 The release installer performs this bootstrap by default with the trust file shipped under
@@ -530,9 +547,10 @@ The service account default is `inumio`; a custom install may use another accoun
 
 ## Limits and safety notes
 
-- Supported target: fresh Ubuntu 22.04 or 24.04 LTS, x86_64, systemd. Docker, Kubernetes,
-  arm64, musl, macOS/Windows services, package repositories and unattended upgrades are out
-  of scope.
+- Supported target: fresh Ubuntu 22.04 or 24.04 LTS on x86_64, or Raspberry Pi OS / Debian
+  12 or 13 on arm64 (aarch64, 64-bit), with systemd. Docker, Kubernetes, musl, 32-bit ARM
+  (armv7l), macOS/Windows services, package repositories and unattended upgrades are out of
+  scope.
 - No default password, demo channel or copied installation data. The public URL is used only
   for the setup link; room invite links use the browser's own origin.
 - A plain-HTTP public URL is refused unless `--allow-http` is explicit. `--lan` is the
@@ -540,7 +558,7 @@ The service account default is `inumio`; a custom install may use another accoun
 - The setup credential is a bearer secret. Treat terminal output like a password; use
   `inumio --new-setup-link` if it may have been copied into a log or chat.
 - The archive carries Node and the runtime dependencies, not the operating system. The base
-  Ubuntu userland, reverse proxy, TLS, DNS and backups remain host responsibilities.
+  distribution userland, reverse proxy, TLS, DNS and backups remain host responsibilities.
 - This package does not migrate or take over an existing installation.
 - The browser updater requires sealed releases. A package built without `--signing-key`
   remains unsigned; the release installer leaves live updates off for it, and the root

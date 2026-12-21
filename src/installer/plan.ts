@@ -21,6 +21,7 @@ export interface ParsedInstallerArgs {
   serviceUser: string | undefined;
   allowHttp: boolean;
   lan: boolean;
+  maxHeapMb: number | undefined;
   provided: string[];
 }
 
@@ -57,6 +58,8 @@ export interface InstallPlan {
   envFile: string;
   unitFile: string;
   manifestFile: string;
+  /** Optional V8 old-space cap in MB, written as NODE_OPTIONS to the environment file. */
+  maxHeapMb: number | undefined;
   environment: string;
   unit: string;
 }
@@ -83,6 +86,8 @@ Install options:
   --data-dir <path>     private data directory (default: mode-specific)
   --user <name>         service account in system mode (default: instance)
   --allow-http          allow a non-loopback plain-HTTP public URL
+  --max-heap <MB>       cap the server heap (NODE_OPTIONS); use 768 on 2 GB hosts
+                        such as a Raspberry Pi 4 (default: no cap)
 
 Without a network option, an interactive terminal asks about an FQDN, whether its
 reverse proxy is on this host, and LAN access. Without a terminal, pass --url, --lan
@@ -107,9 +112,10 @@ const FLAGS_WITH_VALUES = new Set([
   'url',
   'data-dir',
   'user',
+  'max-heap',
 ]);
 const BOOLEAN_FLAGS = new Set(['new-setup-link', 'allow-http', 'help', 'lan']);
-const INSTALL_ONLY_FLAGS = new Set(['host', 'port', 'url', 'data-dir', 'user', 'allow-http', 'lan']);
+const INSTALL_ONLY_FLAGS = new Set(['host', 'port', 'url', 'data-dir', 'user', 'allow-http', 'lan', 'max-heap']);
 const INSTANCE_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
 const USER_PATTERN = /^[a-z_][a-z0-9_-]{0,31}$/;
 const HOST_PATTERN = /^[A-Za-z0-9:._-]+$/;
@@ -146,6 +152,15 @@ function parsePort(value: string): number {
   return port;
 }
 
+function parseMaxHeapMb(value: string): number {
+  if (!/^\d+$/.test(value)) throw new InstallerError('--max-heap must be an integer from 128 to 262144 (MB)');
+  const mb = Number(value);
+  if (!Number.isSafeInteger(mb) || mb < 128 || mb > 262_144) {
+    throw new InstallerError('--max-heap must be an integer from 128 to 262144 (MB)');
+  }
+  return mb;
+}
+
 /** Parse flags without touching the host. Defaults that depend on uid are resolved here. */
 export function parseInstallerArgs(argv: string[], uid: number): ParsedInstallerArgs {
   const flags = new Map<string, string | boolean>();
@@ -180,6 +195,7 @@ export function parseInstallerArgs(argv: string[], uid: number): ParsedInstaller
       serviceUser: undefined,
       allowHttp: false,
       lan: false,
+      maxHeapMb: undefined,
       provided: [...flags.keys()],
     };
   }
@@ -213,6 +229,8 @@ export function parseInstallerArgs(argv: string[], uid: number): ParsedInstaller
       '--user must be a valid account name: lowercase letters, digits, underscore and dash',
     );
   }
+  const maxHeapMb =
+    typeof flags.get('max-heap') === 'string' ? parseMaxHeapMb(flags.get('max-heap') as string) : undefined;
   if (flags.has('lan') && ['host', 'url', 'allow-http'].some((name) => flags.has(name))) {
     throw new InstallerError('--lan cannot be combined with --host, --url or --allow-http');
   }
@@ -235,6 +253,7 @@ export function parseInstallerArgs(argv: string[], uid: number): ParsedInstaller
     serviceUser,
     allowHttp: flags.has('allow-http'),
     lan: flags.has('lan'),
+    maxHeapMb,
     provided: [...flags.keys()],
   };
 }
@@ -396,6 +415,7 @@ export function resolveInstallPlan(
     envFile,
     unitFile,
     manifestFile,
+    maxHeapMb: args.maxHeapMb,
     environment: '',
     unit: '',
   };
@@ -447,6 +467,9 @@ export function renderEnvironment(plan: InstallPlan): string {
     'INUMIO_RESTART_MODE="exit"',
     `INUMIO_COOKIE_SECURE=${plan.publicUrl.startsWith('https://') ? '"1"' : '"0"'}`,
   ];
+  if (plan.maxHeapMb !== undefined) {
+    lines.push(`NODE_OPTIONS=${environmentValue(`--max-old-space-size=${plan.maxHeapMb}`)}`);
+  }
   return `${lines.join('\n')}\n`;
 }
 
@@ -540,6 +563,7 @@ export function manifestsAgree(existing: InstallerManifest, plan: InstallPlan): 
     'envFile',
     'unitFile',
     'manifestFile',
+    'maxHeapMb',
   ] as const;
   const different = fields.filter(
     (field) => String(existing[field]) !== String(plan[field as keyof InstallPlan]),
@@ -553,4 +577,3 @@ export function manifestsAgree(existing: InstallerManifest, plan: InstallPlan): 
 export function setupLinkFor(publicUrl: string, token: string): string {
   return `${publicUrl.replace(/\/+$/, '')}/setup#token=${encodeURIComponent(token)}`;
 }
-

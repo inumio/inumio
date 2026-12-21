@@ -813,6 +813,7 @@ function planFromManifest(manifest: InstallerManifest): InstallPlan {
     uploadsDir: manifest.uploadsDir,
     aiEnvFile: manifest.aiEnvFile,
     envFile: manifest.envFile,
+    maxHeapMb: manifest.maxHeapMb,
     unitFile: manifest.unitFile,
     manifestFile: manifest.manifestFile,
     environment: '',

@@ -13,7 +13,16 @@ die() {
 }
 
 [ "$(uname -s)" = "Linux" ] || die "This release supports Linux only."
-[ "$(uname -m)" = "x86_64" ] || die "This release supports x86_64 only; this host is $(uname -m)."
+# The archive declares its CPU target; check it before anything runs the bundled
+# runtime, which cannot execute on the wrong architecture.
+[ -f BUILD-INFO.json ] || die "BUILD-INFO.json is missing; the archive is incomplete."
+build_target="$(sed -n 's/.*"target"[[:space:]]*:[[:space:]]*"\(linux-[a-z0-9]*\)".*/\1/p' BUILD-INFO.json | head -n 1)"
+case "$build_target" in
+  linux-x64) expected_arch=x86_64 ;;
+  linux-arm64) expected_arch=aarch64 ;;
+  *) die "This release declares an unsupported build target: ${build_target:-none}." ;;
+esac
+[ "$(uname -m)" = "$expected_arch" ] || die "This release is built for $expected_arch; this host is $(uname -m)."
 command -v sha256sum >/dev/null 2>&1 || die "sha256sum is required to verify the release."
 [ -f SHA256SUMS ] || die "SHA256SUMS is missing; the archive is incomplete."
 sha256sum -c --quiet SHA256SUMS || die "The release files do not match SHA256SUMS."
@@ -25,7 +34,11 @@ runtime="$here/runtime/node"
 [ -x "$runtime" ] || die "The bundled Node runtime is missing or not executable."
 "$runtime" --version >/dev/null 2>&1 || die "The bundled Node runtime cannot start; this host is missing a required base library."
 
-official_feed="https://raw.githubusercontent.com/inumio/inumio/main/updates/stable.json"
+if [ "$expected_arch" = "aarch64" ]; then
+  official_feed="https://raw.githubusercontent.com/inumio/inumio/main/updates/stable-linux-arm64.json"
+else
+  official_feed="https://raw.githubusercontent.com/inumio/inumio/main/updates/stable.json"
+fi
 official_github="https://github.com"
 official_release_assets="https://release-assets.githubusercontent.com"
 
@@ -43,6 +56,10 @@ if [ "$show_help" = 1 ]; then
     'Live update options:' \
     '  --enable-updates     Enable live updates without prompting (the default)' \
     '  --disable-updates    Install without the root update controller' \
+    '' \
+    'Resource options:' \
+    '  --max-heap <MB>      Cap the server heap; use 768 on 2 GB hosts such as a' \
+    '                       Raspberry Pi 4 (default: no cap)' \
     '' \
     'A signed release enables live updates by default. Without a terminal, the default' \
     'is used unless --disable-updates is given. If the update feed is unreachable, an' \
@@ -63,13 +80,31 @@ command -v systemctl >/dev/null 2>&1 || die "systemctl was not found."
 if [ -r /etc/os-release ]; then
   # shellcheck disable=SC1091
   . /etc/os-release
-  if [ "${ID:-}" != "ubuntu" ]; then
-    die "This release is supported on Ubuntu 22.04 or 24.04 LTS; this host is ${PRETTY_NAME:-unknown}."
+  if [ "$expected_arch" = "aarch64" ]; then
+    case "${ID:-}" in
+      raspbian|debian)
+        case "${VERSION_ID:-}" in
+          12|13) ;;
+          *) echo "Warning: the arm64 release is validated on Raspberry Pi OS and Debian 12 and 13; this is ${VERSION_ID:-an unknown release}." >&2 ;;
+        esac
+        ;;
+      ubuntu)
+        case "${VERSION_ID:-}" in
+          22.04|24.04) ;;
+          *) echo "Warning: Inumio is validated on Ubuntu 22.04 and 24.04; this is ${VERSION_ID:-an unknown Ubuntu release}." >&2 ;;
+        esac
+        ;;
+      *) die "The arm64 release is supported on Raspberry Pi OS / Debian 12 or 13 and Ubuntu 22.04 or 24.04 LTS; this host is ${PRETTY_NAME:-unknown}." ;;
+    esac
+  else
+    if [ "${ID:-}" != "ubuntu" ]; then
+      die "This x86_64 release is supported on Ubuntu 22.04 or 24.04 LTS; this host is ${PRETTY_NAME:-unknown}."
+    fi
+    case "${VERSION_ID:-}" in
+      22.04|24.04) ;;
+      *) echo "Warning: Inumio is validated on Ubuntu 22.04 and 24.04; this is ${VERSION_ID:-an unknown Ubuntu release}." >&2 ;;
+    esac
   fi
-  case "${VERSION_ID:-}" in
-    22.04|24.04) ;;
-    *) echo "Warning: Inumio 0.3.0 is validated on Ubuntu 22.04 and 24.04; this is ${VERSION_ID:-an unknown Ubuntu release}." >&2 ;;
-  esac
 fi
 
 version="$("$runtime" -e 'const p=require(process.argv[1]); if (p.name !== "inumio") process.exit(2); process.stdout.write(String(p.version));' "$here/package.json")" || die "The package identity is invalid."

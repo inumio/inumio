@@ -1,8 +1,11 @@
 # Inumio release
 
-This archive is a self-contained Inumio release for Ubuntu 22.04 or 24.04 LTS on x86_64.
-It contains the application, the bundled Node runtime, production dependencies, the
+This archive is a self-contained Inumio release. The x86_64 archive supports Ubuntu 22.04
+or 24.04 LTS; the arm64 archive supports Raspberry Pi OS / Debian 12 or 13 (aarch64,
+64-bit). `BUILD-INFO.json` names the target and `install.sh` refuses the wrong one. It
+contains the application, the bundled Node runtime, production dependencies, the
 installer, database migrations, the updater bootstrap/controller, and license/notice files.
+On a small host such as a 2 GB Raspberry Pi 4, pass `--max-heap 768` to `install.sh`.
 
 Start with [INSTALL.md](INSTALL.md). The top-level `install.sh` performs the fresh install
 and, by default, runs the root updater bootstrap so signed releases can be installed from

@@ -12,6 +12,17 @@ export const RELEASE_MANIFEST_KIND = 'inumio.release-manifest';
 export const RELEASE_MANIFEST_FORMAT = 1;
 export const RELEASE_MANIFEST_FILE = 'inumio-release.json';
 
+/** The CPU architectures a sealed release manifest may declare. */
+export type ReleaseArch = 'x64' | 'arm64';
+
+/** The release architecture of the running host, or undefined when unsupported. */
+export function hostReleaseArch(): ReleaseArch | undefined {
+  if (process.platform !== 'linux') return undefined;
+  if (process.arch === 'x64') return 'x64';
+  if (process.arch === 'arm64') return 'arm64';
+  return undefined;
+}
+
 const MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
 const MAX_FILES = 200_000;
 const MAX_PATH_LENGTH = 4096;
@@ -63,7 +74,7 @@ export interface ReleaseManifest {
   channel: string;
   publishedAt: string;
   sourceCommit?: string;
-  platform: { os: 'linux'; arch: 'x64' };
+  platform: { os: 'linux'; arch: ReleaseArch };
   runtime: { node: string };
   schemaVersion: number;
   migrations: ReleaseMigration[];
@@ -297,7 +308,7 @@ export function parseReleaseManifest(payload: unknown): ReleaseManifest {
     throw new ReleaseError('manifest_invalid', 'the release source commit is invalid');
   }
   const platform = record(value.platform, 'release platform');
-  if (platform.os !== 'linux' || platform.arch !== 'x64') {
+  if (platform.os !== 'linux' || (platform.arch !== 'x64' && platform.arch !== 'arm64')) {
     throw new ReleaseError('manifest_invalid', 'this release is not for a supported platform');
   }
   const runtime = record(value.runtime, 'release runtime');
@@ -345,7 +356,7 @@ export function parseReleaseManifest(payload: unknown): ReleaseManifest {
     channel: value.channel,
     publishedAt: value.publishedAt,
     ...(value.sourceCommit === undefined ? {} : { sourceCommit: value.sourceCommit as string }),
-    platform: { os: 'linux', arch: 'x64' },
+    platform: { os: 'linux', arch: platform.arch as ReleaseArch },
     runtime: { node: runtime.node },
     schemaVersion: migrations.schemaVersion,
     migrations: migrations.migrations,

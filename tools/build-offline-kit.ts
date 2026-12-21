@@ -80,6 +80,7 @@ interface VerifiedPackage {
   directFrom: string[];
   bytes: number;
   sha256: string;
+  arch: string;
   notes?: string;
 }
 
@@ -98,6 +99,7 @@ async function verifyPackage(archive: string, releaseKeys: UpdateTrustedKey[]): 
       releaseId: extracted.manifest.releaseId,
       channel: extracted.manifest.channel,
       directFrom: [...extracted.manifest.upgrade.directFrom],
+      arch: extracted.manifest.platform.arch,
       bytes: stats.size,
       sha256: extracted.archiveSha256,
       ...(extracted.manifest.notes === undefined ? {} : { notes: extracted.manifest.notes }),
@@ -137,6 +139,10 @@ async function main(): Promise<void> {
   for (const archive of args.releases) packages.push(await verifyPackage(archive, releaseKeys));
   const versions = new Set(packages.map((item) => item.version));
   if (versions.size !== packages.length) throw new Error('two packages declare the same version');
+  const arches = new Set(packages.map((item) => item.arch));
+  if (arches.size !== 1) {
+    throw new Error('a kit mixes packages for different CPU architectures; build one kit per platform');
+  }
   const plan = planUpgradePath(
     packages.map((item) => ({
       version: item.version,

@@ -191,12 +191,35 @@ test('the release role, signature and platform are enforced locally', async () =
   }
 });
 
+test('the manifest platform accepts x64 and arm64 and rejects other platforms', async () => {
+  const fixture = await makeTree();
+  try {
+    const arm = parseReleaseManifest({
+      ...fixture.payload,
+      platform: { os: 'linux', arch: 'arm64' },
+    });
+    assert.equal(arm.platform.arch, 'arm64');
+    const x64 = parseReleaseManifest({ ...fixture.payload, platform: { os: 'linux', arch: 'x64' } });
+    assert.equal(x64.platform.arch, 'x64');
+    assert.throws(
+      () => parseReleaseManifest({ ...fixture.payload, platform: { os: 'linux', arch: 'armv7l' } }),
+      /supported platform/,
+    );
+    assert.throws(
+      () => parseReleaseManifest({ ...fixture.payload, platform: { os: 'darwin', arch: 'x64' } }),
+      /supported platform/,
+    );
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
 test('manifest validation rejects mismatched migrations, unsafe links, self-upgrade and unsorted content', async () => {
   const fixture = await makeTree();
   try {
     const valid = fixture.payload;
     assert.throws(() => parseReleaseManifest({ ...valid, schemaVersion: 2 }), /does not match its migrations/);
-    assert.throws(
+  assert.throws(
       () =>
         parseReleaseManifest({
           ...valid,

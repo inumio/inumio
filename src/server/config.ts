@@ -42,6 +42,15 @@ export interface ImagePlaygroundConfig {
 export const OFFICIAL_UPDATE_FEED_URL =
   'https://raw.githubusercontent.com/inumio/inumio/main/updates/stable.json';
 
+/** The stable-channel feed carrying linux-arm64 packages (Raspberry Pi 4/5, arm64 hosts). */
+export const OFFICIAL_UPDATE_FEED_URL_ARM64 =
+  'https://raw.githubusercontent.com/inumio/inumio/main/updates/stable-linux-arm64.json';
+
+/** The official feed matching the running CPU architecture. */
+export function officialFeedUrlFor(arch: string): string {
+  return arch === 'arm64' ? OFFICIAL_UPDATE_FEED_URL_ARM64 : OFFICIAL_UPDATE_FEED_URL;
+}
+
 export const OFFICIAL_UPDATE_TRUST_FILE = path.join(repoRoot, 'updates', 'update-trust.json');
 
 export interface UpdateConfig {
@@ -265,7 +274,7 @@ function loadUpdateConfig(nodeEnv: string, dbPath: string): UpdateConfig {
   let feedUrl: string | undefined;
   let configError: string | undefined;
   if (source !== 'none') {
-    feedUrl = rawFeed ?? OFFICIAL_UPDATE_FEED_URL;
+    feedUrl = rawFeed ?? officialFeedUrlFor(process.arch);
     try {
       validateUpdateFeedUrl(feedUrl, production);
     } catch {

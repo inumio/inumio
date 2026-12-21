@@ -89,9 +89,13 @@ test('package argument parsing requires signing intent and an immutable release 
     directFrom: [],
     uploadsMayChange: false,
     configurationMayChange: false,
+    skipSmoke: false,
     help: false,
   });
   assert.equal(parsePackageArgs(['--help']).help, true);
+  assert.equal(parsePackageArgs(['--skip-smoke']).skipSmoke, true);
+  assert.equal(parsePackageArgs(['--target', 'linux-arm64']).target, 'linux-arm64');
+  assert.throws(() => parsePackageArgs(['--target', 'linux-armv7l']), /must be linux-x64 or linux-arm64/);
   const signed = parsePackageArgs([
     '--signing-key', '/tmp/release-key.json',
     '--release-id', 'release-1',

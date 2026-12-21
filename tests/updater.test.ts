@@ -9,6 +9,8 @@ import {
   configuredAssetOrigins,
   loadConfig,
   OFFICIAL_UPDATE_FEED_URL,
+  OFFICIAL_UPDATE_FEED_URL_ARM64,
+  officialFeedUrlFor,
   OFFICIAL_UPDATE_TRUST_FILE,
 } from '../src/server/config.js';
 import { compareSemver } from '../src/server/version.js';
@@ -581,6 +583,13 @@ test('a signed feed can bind a package archive without losing URL or identity ch
       pattern,
     );
   }
+});
+
+test('the official feed URL follows the CPU architecture', () => {
+  assert.equal(officialFeedUrlFor('x64'), OFFICIAL_UPDATE_FEED_URL);
+  assert.equal(officialFeedUrlFor('arm64'), OFFICIAL_UPDATE_FEED_URL_ARM64);
+  assert.equal(officialFeedUrlFor('arm64'), 'https://raw.githubusercontent.com/inumio/inumio/main/updates/stable-linux-arm64.json');
+  assert.notEqual(OFFICIAL_UPDATE_FEED_URL_ARM64, OFFICIAL_UPDATE_FEED_URL);
 });
 
 test('a fresh production install can check the published official feed', () => {

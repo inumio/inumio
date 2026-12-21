@@ -116,6 +116,27 @@ test('parseInstallerArgs selects safe defaults and rejects contradictions', () =
 });
 
 
+test('--max-heap caps the server heap in the environment file', () => {
+  assert.equal(parseInstallerArgs([], 1000).maxHeapMb, undefined);
+  assert.equal(parseInstallerArgs(['--max-heap', '768'], 1000).maxHeapMb, 768);
+  assert.equal(parseInstallerArgs(['--max-heap=1536'], 1000).maxHeapMb, 1536);
+  assert.throws(() => parseInstallerArgs(['--max-heap', '64'], 1000), /128 to 262144/);
+  assert.throws(() => parseInstallerArgs(['--max-heap', 'abc'], 1000), /128 to 262144/);
+  assert.throws(() => parseInstallerArgs(['--new-setup-link', '--max-heap', '768'], 1000), /only accepts/);
+  assert.match(INSTALLER_USAGE, /--max-heap/);
+
+  const plan = rootPlan(['--max-heap', '768']);
+  assert.equal(plan.maxHeapMb, 768);
+  assert.match(plan.environment, /NODE_OPTIONS="--max-old-space-size=768"/);
+  assert.equal(rootPlan([]).environment.includes('NODE_OPTIONS'), false);
+
+  const manifest = manifestFor(plan, { createdAt: 'x', updatedAt: 'x' });
+  assert.equal(manifest.maxHeapMb, 768);
+  assert.equal(manifestsAgree(manifest, plan), undefined);
+  assert.match(manifestsAgree(manifest, rootPlan([])) ?? '', /maxHeapMb/);
+  assert.match(manifestsAgree(manifestFor(rootPlan([]), { createdAt: 'x', updatedAt: 'x' }), plan) ?? '', /maxHeapMb/);
+});
+
 test('LAN mode binds IPv4 interfaces and uses the detected address for the public link', () => {
   assert.equal(rootPlan(['--lan']).host, '0.0.0.0');
   const plan = rootPlan(['--lan'], { lanAddresses: ['192.0.2.10', '198.51.100.20'] });

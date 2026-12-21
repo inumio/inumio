@@ -15,6 +15,7 @@ import {
   type ReleaseContentEntry,
   type ReleaseManifest,
   type ReleaseMigration,
+  type ReleaseArch,
 } from './release.js';
 import { keyIdForPublicKey, signUpdateEnvelope } from './signing.js';
 
@@ -149,6 +150,18 @@ export function sealReleaseTree(root: string, options: SealReleaseOptions): Seal
       throw new ReleaseSealError('BUILD-INFO.json names a different version');
     }
   }
+  // The sealed manifest's platform comes from the build target. A tree without
+  // BUILD-INFO.json keeps the historical x64 identity; a tree with one must name a
+  // supported target so an arm64 tree can never be sealed as x64 by omission.
+  let arch: ReleaseArch = 'x64';
+  if (buildInfo) {
+    if (buildInfo.target === 'linux-arm64') arch = 'arm64';
+    else if (buildInfo.target !== 'linux-x64') {
+      throw new ReleaseSealError(
+        'BUILD-INFO.json must declare a supported target (linux-x64 or linux-arm64)',
+      );
+    }
+  }
   let runtimeNode = options.runtimeNode?.replace(/^v/, '');
   if (buildInfo && typeof buildInfo.nodeVersion === 'string') {
     const buildNode = buildInfo.nodeVersion.replace(/^v/, '');
@@ -183,7 +196,7 @@ export function sealReleaseTree(root: string, options: SealReleaseOptions): Seal
     channel: options.channel,
     publishedAt,
     ...(sourceCommit === undefined ? {} : { sourceCommit }),
-    platform: { os: 'linux', arch: 'x64' },
+    platform: { os: 'linux', arch },
     runtime: { node: runtimeNode },
     schemaVersion: migrations.schemaVersion,
     migrations: migrations.migrations,

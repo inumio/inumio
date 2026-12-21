@@ -68,6 +68,7 @@ test('sealing signs the complete tree, infers build facts and writes no key mate
     });
     assert.equal(sealed.manifest.version, '0.4.0');
     assert.equal(sealed.manifest.schemaVersion, 2);
+    assert.deepEqual(sealed.manifest.platform, { os: 'linux', arch: 'x64' });
     assert.deepEqual(sealed.manifest.migrations.map((item) => item.version), [1, 2]);
     assert.equal(sealed.manifest.runtime.node, '22.23.2');
     assert.equal(sealed.manifest.sourceCommit, 'abcdef1234567');
@@ -134,13 +135,69 @@ test('sealing refuses contradictory BUILD-INFO facts and an invalid upgrade sour
     );
     fs.writeFileSync(
       path.join(root, 'BUILD-INFO.json'),
-      JSON.stringify({ name: 'inumio', version: '0.4.0', commit: 'abcdef1234567', nodeVersion: '22.23.2' }),
+      JSON.stringify({
+        name: 'inumio',
+        version: '0.4.0',
+        commit: 'abcdef1234567',
+        nodeVersion: '22.23.2',
+        target: 'linux-x64',
+      }),
     );
     assert.throws(
       () => sealReleaseTree(root, { releaseId: 'self', channel: 'stable', upgradeDirectFrom: ['0.4.0'], signer }),
       /from itself/,
     );
     assert.equal(fs.existsSync(path.join(root, RELEASE_MANIFEST_FILE)), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('the sealed manifest platform comes from the build target', () => {
+  const root = tree();
+  const key = signingKey();
+  const signer = { keyId: key.keyId, privateKey: key.privateKey };
+  try {
+    fs.writeFileSync(
+      path.join(root, 'BUILD-INFO.json'),
+      JSON.stringify({
+        name: 'inumio',
+        version: '0.4.0',
+        commit: 'abcdef1234567',
+        nodeVersion: '22.23.2',
+        target: 'linux-arm64',
+      }),
+    );
+    const sealed = sealReleaseTree(root, {
+      releaseId: 'release-0.4.0-arm64',
+      channel: 'stable',
+      upgradeDirectFrom: ['0.3.0'],
+      signer,
+    });
+    assert.deepEqual(sealed.manifest.platform, { os: 'linux', arch: 'arm64' });
+    fs.rmSync(path.join(root, RELEASE_MANIFEST_FILE));
+    fs.writeFileSync(
+      path.join(root, 'BUILD-INFO.json'),
+      JSON.stringify({
+        name: 'inumio',
+        version: '0.4.0',
+        commit: 'abcdef1234567',
+        nodeVersion: '22.23.2',
+        target: 'linux-ppc64',
+      }),
+    );
+    assert.throws(
+      () => sealReleaseTree(root, { releaseId: 'bad-target', channel: 'stable', signer }),
+      (error: unknown) => error instanceof ReleaseSealError && /supported target/.test(error.message),
+    );
+    fs.writeFileSync(
+      path.join(root, 'BUILD-INFO.json'),
+      JSON.stringify({ name: 'inumio', version: '0.4.0', commit: 'abcdef1234567', nodeVersion: '22.23.2' }),
+    );
+    assert.throws(
+      () => sealReleaseTree(root, { releaseId: 'no-target', channel: 'stable', signer }),
+      (error: unknown) => error instanceof ReleaseSealError && /supported target/.test(error.message),
+    );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

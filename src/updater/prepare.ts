@@ -6,7 +6,7 @@ import { checkMigrations } from '../server/db.js';
 import { compareSemver } from '../server/version.js';
 import type { UpdateTrustedKey } from '../shared/updater.js';
 import { extractReleasePackage } from './archive.js';
-import type { ReleaseManifest } from './release.js';
+import { hostReleaseArch, type ReleaseArch, type ReleaseManifest } from './release.js';
 
 export interface PreparedRelease {
   preparationId: string;
@@ -21,6 +21,11 @@ export interface ReleasePlan {
   pendingMigrations: number[];
   blockers: string[];
   warnings: string[];
+}
+
+/** Host CPU names as an operator would recognize them from `uname -m`. */
+function archLabel(arch: ReleaseArch): string {
+  return arch === 'x64' ? 'x86_64' : 'aarch64';
 }
 
 function lstat(file: string): fs.Stats | undefined {
@@ -106,8 +111,13 @@ export function planPreparedRelease(input: {
       `Release ${manifest.version} does not declare a direct upgrade from ${input.currentVersion}.`,
     );
   }
-  if (process.platform !== 'linux' || process.arch !== 'x64') {
-    blockers.push('This release can only be installed on Linux x86_64.');
+  const hostArch = hostReleaseArch();
+  if (!hostArch) {
+    blockers.push('This release can only be installed on Linux x86_64 or aarch64.');
+  } else if (hostArch !== manifest.platform.arch) {
+    blockers.push(
+      `This package is built for Linux ${archLabel(manifest.platform.arch)}; this host is Linux ${archLabel(hostArch)}.`,
+    );
   }
   let pendingMigrations: number[] = [];
   try {

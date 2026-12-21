@@ -24,13 +24,50 @@ export { verifyReleaseHygiene } from './lib/release-hygiene.js';
  */
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const NODE_VERSION = '22.23.2';
-const NODE_TARBALL = `node-v${NODE_VERSION}-linux-x64.tar.gz`;
-const NODE_SHA256 = 'b294a556e639d64338823920e5866c21c02741742d2e1529ee1a225c1ec9252a';
-const NODE_URL = `https://nodejs.org/dist/v${NODE_VERSION}/${NODE_TARBALL}`;
-const NODE_RELEASE = `node-v${NODE_VERSION}-linux-x64`;
 const GLIBC_FLOOR = [2, 35] as const;
-const TARGET = 'linux-x64';
 const RELEASE_DIR = path.join(root, 'release');
+
+/** The CPU architectures this packager can build a self-contained release for. */
+export type ReleaseTarget = 'linux-x64' | 'linux-arm64';
+
+interface TargetSpec {
+  nodeTarball: string;
+  nodeSha256: string;
+  nodeUrl: string;
+  nodeRelease: string;
+  /** npm --cpu value that selects this target's optional native packages. */
+  npmCpu: 'x64' | 'arm64';
+  /** readelf -h Machine line for this architecture. */
+  machine: RegExp;
+  /** the argon2 prebuilds directory kept for this target. */
+  argon2Prebuild: 'linux-x64' | 'linux-arm64';
+  /** @img packages that must be present for sharp on this target. */
+  requiredImgPackages: string[];
+}
+
+const TARGETS: Record<ReleaseTarget, TargetSpec> = {
+  'linux-x64': {
+    nodeTarball: `node-v${NODE_VERSION}-linux-x64.tar.gz`,
+    nodeSha256: 'b294a556e639d64338823920e5866c21c02741742d2e1529ee1a225c1ec9252a',
+    nodeUrl: `https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.gz`,
+    nodeRelease: `node-v${NODE_VERSION}-linux-x64`,
+    npmCpu: 'x64',
+    machine: /Machine:\s+Advanced Micro Devices X86-64/,
+    argon2Prebuild: 'linux-x64',
+    requiredImgPackages: ['@img/sharp-linux-x64', '@img/sharp-libvips-linux-x64'],
+  },
+  'linux-arm64': {
+    nodeTarball: `node-v${NODE_VERSION}-linux-arm64.tar.gz`,
+    // Pinned from the official https://nodejs.org/dist/v22.23.2/SHASUMS256.txt
+    nodeSha256: '013b59cfd2819703a6f4a14ab891fc46fc2a4e3f5bcd92de3fb4929b43e35b30',
+    nodeUrl: `https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-arm64.tar.gz`,
+    nodeRelease: `node-v${NODE_VERSION}-linux-arm64`,
+    npmCpu: 'arm64',
+    machine: /Machine:\s+AArch64/,
+    argon2Prebuild: 'linux-arm64',
+    requiredImgPackages: ['@img/sharp-linux-arm64', '@img/sharp-libvips-linux-arm64'],
+  },
+};
 
 interface PackageJson {
   name?: string;
@@ -90,16 +127,16 @@ async function sha256(file: string): Promise<string> {
   });
 }
 
-async function downloadNode(cacheDir: string): Promise<string> {
+async function downloadNode(cacheDir: string, spec: TargetSpec): Promise<string> {
   fs.mkdirSync(cacheDir, { recursive: true });
-  const file = path.join(cacheDir, NODE_TARBALL);
-  if (fs.existsSync(file) && (await sha256(file)) === NODE_SHA256) return file;
-  const response = await fetch(NODE_URL);
+  const file = path.join(cacheDir, spec.nodeTarball);
+  if (fs.existsSync(file) && (await sha256(file)) === spec.nodeSha256) return file;
+  const response = await fetch(spec.nodeUrl);
   if (!response.ok) throw new Error(`could not download Node: ${response.status} ${response.statusText}`);
   const bytes = Buffer.from(await response.arrayBuffer());
   fs.writeFileSync(file, bytes);
   const actual = await sha256(file);
-  if (actual !== NODE_SHA256) throw new Error(`Node download digest mismatch: ${actual}`);
+  if (actual !== spec.nodeSha256) throw new Error(`Node download digest mismatch: ${actual}`);
   return file;
 }
 
@@ -157,7 +194,7 @@ function licenseName(value: unknown): string {
   return 'see package licence files';
 }
 
-function thirdPartyNotices(stage: string, nodeModules: string): string {
+function thirdPartyNotices(stage: string, nodeModules: string, target: ReleaseTarget): string {
   const packages = packageDirs(nodeModules)
     .map((directory) => {
       try {
@@ -192,7 +229,7 @@ function thirdPartyNotices(stage: string, nodeModules: string): string {
     '|---|---|---|',
     ...packages.map((pkg) => `| ${pkg.name} | ${pkg.version} | ${pkg.license} |`),
     '',
-    `Generated at build time for ${TARGET}; see BUILD-INFO.json for the source commit.`,
+    `Generated at build time for ${target}; see BUILD-INFO.json for the source commit.`,
     '',
   ];
   fs.writeFileSync(path.join(stage, 'THIRD-PARTY-NOTICES.md'), lines.join('\n'));
@@ -254,7 +291,7 @@ function normalizeNodeModuleSymlinks(nodeModules: string): void {
   }
 }
 
-function copyInstalledDeps(depsDir: string, stage: string): void {
+function copyInstalledDeps(depsDir: string, stage: string, spec: TargetSpec): void {
   const nodeModules = path.join(stage, 'node_modules');
   normalizeNodeModuleSymlinks(path.join(depsDir, 'node_modules'));
   fs.cpSync(path.join(depsDir, 'node_modules'), nodeModules, {
@@ -266,16 +303,16 @@ function copyInstalledDeps(depsDir: string, stage: string): void {
   const argon2 = path.join(nodeModules, 'argon2', 'prebuilds');
   if (fs.existsSync(argon2)) {
     for (const platform of fs.readdirSync(argon2)) {
-      if (platform !== 'linux-x64') fs.rmSync(path.join(argon2, platform), { recursive: true, force: true });
+      if (platform !== spec.argon2Prebuild) fs.rmSync(path.join(argon2, platform), { recursive: true, force: true });
     }
-    fs.rmSync(path.join(argon2, 'linux-x64', 'argon2.musl.node'), { force: true });
+    fs.rmSync(path.join(argon2, spec.argon2Prebuild, 'argon2.musl.node'), { force: true });
   }
   for (const wasm of ['sharp-wasm32']) {
     fs.rmSync(path.join(nodeModules, '@img', wasm), { recursive: true, force: true });
   }
 }
 
-function checkNativeArchitectures(stage: string): void {
+function checkNativeArchitectures(stage: string, spec: TargetSpec, target: ReleaseTarget): void {
   const native = [
     path.join(stage, 'runtime', 'node'),
     ...walkFiles(path.join(stage, 'node_modules')).filter(
@@ -285,8 +322,8 @@ function checkNativeArchitectures(stage: string): void {
   for (const file of native) {
     const info = spawnSync('readelf', ['-h', file], { encoding: 'utf8' });
     if (info.status !== 0) fail(`could not inspect native binary ${path.relative(stage, file)}`);
-    if (!/Machine:\s+Advanced Micro Devices X86-64/.test(info.stdout)) {
-      fail(`${path.relative(stage, file)} is not an x86-64 ELF binary`);
+    if (!spec.machine.test(info.stdout)) {
+      fail(`${path.relative(stage, file)} is not a ${target} ELF binary`);
     }
   }
 }
@@ -439,7 +476,7 @@ function requirePublicSource(version: string): void {
   if (tag !== `v${version}`) fail(`the public release tag is ${tag || '(missing)'}, expected v${version}`);
 }
 
-function verifyNoForbiddenEntries(stage: string, packageJson: PackageJson): void {
+function verifyNoForbiddenEntries(stage: string, packageJson: PackageJson, spec: TargetSpec): void {
   for (const forbidden of ['.git', 'state', 'uploads', 'tests', 'tools', 'src', '.npm-cache']) {
     if (fs.existsSync(path.join(stage, forbidden))) fail(`release contains forbidden path: ${forbidden}`);
   }
@@ -451,7 +488,7 @@ function verifyNoForbiddenEntries(stage: string, packageJson: PackageJson): void
       fail(`release contains dev dependency: ${dev}`);
     }
   }
-  for (const required of ['sharp', 'argon2', 'ws', '@img/sharp-linux-x64', '@img/sharp-libvips-linux-x64']) {
+  for (const required of ['sharp', 'argon2', 'ws', ...spec.requiredImgPackages]) {
     if (!fs.existsSync(path.join(stage, 'node_modules', ...required.split('/')))) {
       fail(`release is missing runtime dependency: ${required}`);
     }
@@ -469,6 +506,8 @@ export interface PackageArgs {
   notesFile?: string;
   publishedAt?: Date;
   trustOut?: string;
+  target?: ReleaseTarget;
+  skipSmoke: boolean;
   help: boolean;
 }
 
@@ -478,6 +517,7 @@ export function parsePackageArgs(argv: string[]): PackageArgs {
     directFrom: [],
     uploadsMayChange: false,
     configurationMayChange: false,
+    skipSmoke: false,
     help: false,
   };
   let channelSpecified = false;
@@ -485,6 +525,10 @@ export function parsePackageArgs(argv: string[]): PackageArgs {
     const arg = argv[index] ?? '';
     if (arg === '--help') {
       args.help = true;
+      continue;
+    }
+    if (arg === '--skip-smoke') {
+      args.skipSmoke = true;
       continue;
     }
     if (arg === '--uploads-may-change') {
@@ -504,6 +548,12 @@ export function parsePackageArgs(argv: string[]): PackageArgs {
       args.channel = value;
       channelSpecified = true;
     } else if (arg === '--from') args.directFrom.push(value);
+    else if (arg === '--target') {
+      if (value !== 'linux-x64' && value !== 'linux-arm64') {
+        fail('--target must be linux-x64 or linux-arm64');
+      }
+      args.target = value;
+    }
     else if (arg === '--notes') args.notesFile = path.resolve(value);
     else if (arg === '--trust-out') args.trustOut = path.resolve(value);
     else if (arg === '--published-at') {
@@ -540,7 +590,7 @@ export interface PackageReleaseOptions {
 
 export async function runPackageRelease(args: PackageArgs, options: PackageReleaseOptions = {}): Promise<void> {
   if (args.help) {
-    console.log(`Usage: npm run package:runtime -- [sealing options]\n\n  --signing-key <key.json>  offline Ed25519 release key (owner-only file)\n  --release-id <id>         signed immutable release identity (required with a key)\n  --channel <name>          update channel (default stable)\n  --from <version>          direct upgrade source; repeatable\n  --uploads-may-change      declare upload data changes\n  --configuration-may-change declare configuration changes\n  --notes <file>            release notes file\n  --published-at <iso>      publication timestamp\n  --trust-out <file>        write the release public-key trust file\n\nWithout --signing-key the package is built unsigned and cannot be installed by the updater. Publishable packages require an exported public source and exact version tag.`);
+    console.log(`Usage: npm run package:runtime -- [sealing options]\n\n  --target <triple>         linux-x64 (default) or linux-arm64\n  --skip-smoke              allow packaging when the target runtime cannot execute here\n  --signing-key <key.json>  offline Ed25519 release key (owner-only file)\n  --release-id <id>         signed immutable release identity (required with a key)\n  --channel <name>          update channel (default stable)\n  --from <version>          direct upgrade source; repeatable\n  --uploads-may-change      declare upload data changes\n  --configuration-may-change declare configuration changes\n  --notes <file>            release notes file\n  --published-at <iso>      publication timestamp\n  --trust-out <file>        write the release public-key trust file\n\nWithout --signing-key the package is built unsigned and cannot be installed by the updater. linux-arm64 packages target Raspberry Pi OS 12/13 and Ubuntu 22.04/24.04 (glibc >= 2.35). --skip-smoke skips the runtime smoke test when cross-packaging without qemu/binfmt; verify /api/health on the target host after install. Publishable packages require an exported public source and exact version tag.`);
     return;
   }
   const packageJson = readPackage();
@@ -554,7 +604,9 @@ export async function runPackageRelease(args: PackageArgs, options: PackageRelea
   const notes = args.notesFile ? fs.readFileSync(args.notesFile, 'utf8') : undefined;
   cleanWorkingTree();
   if (!options.development) requirePublicSource(version);
-  const basename = `inumio-${version}-${TARGET}`;
+  const target = args.target ?? 'linux-x64';
+  const spec = TARGETS[target];
+  const basename = `inumio-${version}-${target}`;
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'inumio-release-'));
   let succeeded = false;
   try {
@@ -568,12 +620,14 @@ export async function runPackageRelease(args: PackageArgs, options: PackageRelea
       NODE_ENV: 'production',
       npm_config_cache: path.join(root, '.npm-cache'),
     };
-    run('npm', ['ci', '--omit=dev', '--no-audit', '--no-fund'], { cwd: deps, env: npmEnv });
+    // Pin the dependency resolution to the target platform so cross-packaging from an
+    // x86_64 host still installs the arm64 sharp/argon2 prebuilds, not the host's.
+    run('npm', ['ci', '--omit=dev', '--no-audit', '--no-fund', '--os=linux', `--cpu=${spec.npmCpu}`], { cwd: deps, env: npmEnv });
     run('npm', ['run', 'build'], { env: npmEnv });
-    const nodeTarball = await downloadNode(path.join(root, 'state', 'release-cache'));
+    const nodeTarball = await downloadNode(path.join(root, 'state', 'release-cache'), spec);
     const extracted = path.join(work, 'node');
     fs.mkdirSync(extracted);
-    run('tar', ['-xzf', nodeTarball, '-C', extracted, `${NODE_RELEASE}/bin/node`, `${NODE_RELEASE}/LICENSE`]);
+    run('tar', ['-xzf', nodeTarball, '-C', extracted, `${spec.nodeRelease}/bin/node`, `${spec.nodeRelease}/LICENSE`]);
 
     const stage = path.join(work, basename);
     fs.mkdirSync(stage);
@@ -585,7 +639,7 @@ export async function runPackageRelease(args: PackageArgs, options: PackageRelea
       path.join(root, 'updates', 'update-trust.json'),
       path.join(stage, 'updates', 'update-trust.json'),
     );
-    copyInstalledDeps(deps, stage);
+    copyInstalledDeps(deps, stage, spec);
     for (const file of ['package.json', 'package-lock.json']) {
       fs.copyFileSync(path.join(root, file), path.join(stage, file));
     }
@@ -596,9 +650,9 @@ export async function runPackageRelease(args: PackageArgs, options: PackageRelea
     }
     const runtimeDir = path.join(stage, 'runtime');
     fs.mkdirSync(runtimeDir);
-    fs.copyFileSync(path.join(extracted, NODE_RELEASE, 'bin', 'node'), path.join(runtimeDir, 'node'));
+    fs.copyFileSync(path.join(extracted, spec.nodeRelease, 'bin', 'node'), path.join(runtimeDir, 'node'));
     fs.chmodSync(path.join(runtimeDir, 'node'), 0o755);
-    fs.copyFileSync(path.join(extracted, NODE_RELEASE, 'LICENSE'), path.join(runtimeDir, 'LICENSE'));
+    fs.copyFileSync(path.join(extracted, spec.nodeRelease, 'LICENSE'), path.join(runtimeDir, 'LICENSE'));
     fs.copyFileSync(path.join(root, 'deploy', 'release', 'install.sh'), path.join(stage, 'install.sh'));
     fs.chmodSync(path.join(stage, 'install.sh'), 0o755);
     fs.copyFileSync(path.join(root, 'deploy', 'network-prompt.sh'), path.join(stage, 'network-prompt.sh'));
@@ -608,23 +662,41 @@ export async function runPackageRelease(args: PackageArgs, options: PackageRelea
     const shippedPackage = JSON.parse(fs.readFileSync(shippedPackagePath, 'utf8')) as Record<string, unknown>;
     shippedPackage.scripts = { start: 'node --disable-warning=ExperimentalWarning dist/server/index.js' };
     fs.writeFileSync(shippedPackagePath, `${JSON.stringify(shippedPackage, null, 2)}\n`);
-    const noticeSummary = thirdPartyNotices(stage, path.join(stage, 'node_modules'));
+    const noticeSummary = thirdPartyNotices(stage, path.join(stage, 'node_modules'), target);
     verifySymlinks(stage);
-    verifyNoForbiddenEntries(stage, packageJson);
+    verifyNoForbiddenEntries(stage, packageJson, spec);
     verifyReleaseHygiene(stage, options.releasePatterns ?? PUBLIC_RELEASE_PATTERNS);
-    checkNativeArchitectures(stage);
+    checkNativeArchitectures(stage, spec, target);
     const glibc = checkGlibcFloor(stage);
 
-    const nodeVersion = run(path.join(stage, 'runtime', 'node'), ['--version']).trim();
+    let nodeVersion: string;
+    let smokeSkipped = false;
+    try {
+      nodeVersion = run(path.join(stage, 'runtime', 'node'), ['--version']).trim();
+    } catch {
+      if (!args.skipSmoke) {
+        fail(
+          `the bundled ${target} runtime cannot execute on this ${process.arch} build host. ` +
+            'Install qemu-user-static with binfmt support, build on matching hardware, or pass --skip-smoke ' +
+            'to defer the runtime smoke test to the target host.',
+        );
+      }
+      nodeVersion = `v${NODE_VERSION}`;
+      smokeSkipped = true;
+    }
     if (nodeVersion !== `v${NODE_VERSION}`) fail(`bundled Node reported ${nodeVersion}`);
-    await smokeTest(stage, version, work);
+    if (smokeSkipped) {
+      console.log(`smoke: skipped (--skip-smoke; ${target} runtime not executable here); verify /api/health on the target host after install`);
+    } else {
+      await smokeTest(stage, version, work);
+    }
 
     const buildInfo: BuildInfo = {
       name: 'inumio',
       ...(options.development ? { development: true } : {}),
       version,
       commit: run('git', ['rev-parse', 'HEAD']).trim(),
-      target: TARGET,
+      target,
       nodeVersion: NODE_VERSION,
       glibcFloor: glibc,
       builtAt: new Date().toISOString(),
@@ -668,6 +740,7 @@ export async function runPackageRelease(args: PackageArgs, options: PackageRelea
     const digest = await sha256(archive);
     fs.writeFileSync(`${archive}.sha256`, `${digest}  ${path.basename(archive)}\n`);
     console.log(`artifact: ${archive}`);
+    console.log(`target:   ${target}`);
     console.log(`sha256:   ${digest}`);
     console.log(`node:     ${nodeVersion}; glibc floor: ${glibc}; notices: ${noticeSummary}`);
     if (sealed) {

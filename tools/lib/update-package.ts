@@ -31,10 +31,14 @@ export interface UpdatePackageFixture {
   };
 }
 
-/** Build a signed Linux x86_64 update package for browser-walk evidence. */
-export function buildUpdatePackage(currentVersion: string, version = '99.0.0'): UpdatePackageFixture {
+/** Build a signed Linux update package for browser-walk evidence. */
+export function buildUpdatePackage(
+  currentVersion: string,
+  version = '99.0.0',
+  target: 'linux-x64' | 'linux-arm64' = 'linux-x64',
+): UpdatePackageFixture {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'inumio-browser-update-'));
-  const treeName = `inumio-${version}-linux-x64`;
+  const treeName = `inumio-${version}-${target}`;
   const tree = path.join(base, treeName);
   fs.mkdirSync(path.join(tree, 'runtime'), { recursive: true });
   fs.mkdirSync(path.join(tree, 'dist', 'updater'), { recursive: true });
@@ -46,7 +50,7 @@ export function buildUpdatePackage(currentVersion: string, version = '99.0.0'): 
   fs.writeFileSync(path.join(tree, 'dist', 'updater', 'runner.js'), '// runner\n');
   fs.writeFileSync(
     path.join(tree, 'BUILD-INFO.json'),
-    `${JSON.stringify({ name: 'inumio', version, nodeVersion: '22.23.2', commit: 'abcdef1234567', target: 'linux-x64' })}\n`,
+    `${JSON.stringify({ name: 'inumio', version, nodeVersion: '22.23.2', commit: 'abcdef1234567', target })}\n`,
   );
   const pair = crypto.generateKeyPairSync('ed25519');
   const trusted: UpdateTrustedKey = {
@@ -198,7 +202,11 @@ export interface UpdatePackageChainFixture {
 }
 
 /** Build a signed chain of releases, each declaring the previous version directly. */
-export function buildUpdatePackageChain(currentVersion: string, versions: string[]): UpdatePackageChainFixture {
+export function buildUpdatePackageChain(
+  currentVersion: string,
+  versions: string[],
+  target: 'linux-x64' | 'linux-arm64' = 'linux-x64',
+): UpdatePackageChainFixture {
   if (versions.length === 0) throw new Error('a release chain needs at least one version');
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'inumio-browser-chain-'));
   const pair = crypto.generateKeyPairSync('ed25519');
@@ -210,7 +218,7 @@ export function buildUpdatePackageChain(currentVersion: string, versions: string
   const releases: UpdatePackageReleaseFixture[] = [];
   let previous = currentVersion;
   for (const version of versions) {
-    const treeName = `inumio-${version}-linux-x64`;
+    const treeName = `inumio-${version}-${target}`;
     const tree = path.join(base, treeName);
     fs.mkdirSync(path.join(tree, 'runtime'), { recursive: true });
     fs.mkdirSync(path.join(tree, 'dist', 'updater'), { recursive: true });
@@ -222,7 +230,7 @@ export function buildUpdatePackageChain(currentVersion: string, versions: string
     fs.writeFileSync(path.join(tree, 'dist', 'updater', 'runner.js'), '// runner\n');
     fs.writeFileSync(
       path.join(tree, 'BUILD-INFO.json'),
-      `${JSON.stringify({ name: 'inumio', version, nodeVersion: '22.23.2', commit: 'abcdef1234567', target: 'linux-x64' })}\n`,
+      `${JSON.stringify({ name: 'inumio', version, nodeVersion: '22.23.2', commit: 'abcdef1234567', target })}\n`,
     );
     sealReleaseTree(tree, {
       releaseId: `release-${version}`,
