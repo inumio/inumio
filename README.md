@@ -38,22 +38,6 @@ recovery codes.
 
 ![Inumio 0.3.0 — signed updates](promo/05-signed-updates.png)
 
-## What is here
-
-This repository is the source tree for the application:
-
-- `src/` — server, browser client, shared logic, installer, and assistant integration
-- `public/` — the browser shell, stylesheet, standard emoji, sounds, and brand assets
-- `migrations/` — numbered SQLite migrations, applied at boot
-- `tests/` — the automated suite
-- `seed/` — custom-emoji fixture images used by the test suite
-- `deploy/` — the development-checkout installer and the release installer
-- `docs/install.md` — the operator installation guide
-- `promo/` — the five-slide 0.3.0 product highlight set
-
-This repository is the public release source. The self-contained Linux release package is
-built from a clean tagged commit of it and published separately; it is not committed here.
-The same signed source feeds the optional browser updater.
 
 ## Run from source
 
@@ -80,12 +64,10 @@ The process listens on `127.0.0.1:3300` by default. Set `HOST` and `PORT` to cha
 
 ## Assistant and optional services
 
-The assistant is off by default. No AI engine or image-service endpoint is prefilled.
 Configure an OpenAI-compatible engine and, if wanted, a web-search provider from
 **Admin → AI**. For a source checkout, the same values can be
 supplied through `state/ai.env`; [docs/ai-env.example](docs/ai-env.example) lists the
-variables. Keep that file private, mode 600, and out of version control. Never commit real
-provider keys.
+variables. Keep that file private, mode 600, and out of version control. 
 
 The chat server itself does not need an AI service. Vision, web search, and the assistant
 remain disabled until explicitly configured.
@@ -97,23 +79,16 @@ random seed), generate, and press **Save** to keep an image in your private gall
 admin tab also shows the bundled ComfyUI workflow, model, and generation settings, and sets
 the per-user gallery limit.
 
-Images are never generated from chat messages, `/ai` commands, or assistant tools. The
-assistant cannot create images; it can still read images when vision is enabled. Each
-gallery is private to its owner. Saved images can also be **shared** to the Community
+Each gallery is private to its owner. Saved images can also be **shared** to the Community
 Gallery from the private gallery: sharing publishes a reference to the saved image (not a
 copy) and shows its image, prompt, seed, current display name and avatar, and the share
-date to every approved member. Each card has a thumbs-up/thumbs-down statistics row with
-counts; one member holds one vote per image, and the tallies stay with the image when it is
-unshared or taken down, so they remain on the private card and add up again after a
-re-share. A share requires confirmation the first time. Owners can
-remove their own image from the Community Gallery without deleting the private file, or
-delete it permanently; an administrator can take an image down and block re-sharing
-without touching the owner's private gallery. The framed-picture icon opens the Community
-Gallery page, with server-stored Shuffle, Newest, Oldest and Popular sorting, an unread
-hint, and live updates. **Admin → Image Playground** has a separate Community Gallery group for
-availability, member sharing, the default sort, the 1–500 published-image limit, and a
-moderation list that can allow sharing again. The feature is on by default and nothing is
-published until an owner shares it.
+date to every approved member. 
+
+The framed-picture icon opens the Community Gallery page, with server-stored Shuffle, Newest, 
+Oldest and Popular sorting, an unread hint, and live updates. **Admin → Image Playground** has a 
+separate Community Gallery group for availability, member sharing, the default sort, the 
+1–500 published-image limit, and a moderation list that can allow sharing again. The feature 
+is on by default and nothing is published until an owner shares it.
 
 ## Signed updates and rollback
 
@@ -129,23 +104,6 @@ Automatic checks are off by default; an administrator can enable periodic signed
 checks, and Inumio then notifies administrators in the app when a newer release is
 available. Checking never downloads or installs anything: the administrator still
 reviews the release and confirms the update.
-
-Release packages are built only from this clean tagged source with
-`npm run package:runtime` and an offline release key.
-
-## Build, test, and package
-
-```bash
-npm run build            # compile the server/client and copy generated assets
-npm run typecheck
-npm test                 # runs the local secret-pattern check first
-npm run package:runtime  # build the Linux x64 release package from a clean tag into ignored release/
-npm run package:runtime:arm64 -- --skip-smoke  # cross-package the arm64 (Raspberry Pi) release
-```
-
-`npm test` runs entirely locally and does not require a browser. The release packaging
-step needs the pinned Node runtime tarball, from its local cache or the official Node
-download.
 
 ## Installation
 
@@ -172,7 +130,6 @@ opening a public issue with exploit details.
 
 ## Project links
 
-- Company: <https://www.inumio.net>
 - Infrastructure and hosting: <https://www.inum.io>
 
 ## License
