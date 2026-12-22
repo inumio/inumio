@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import http from 'node:http';
 import test from 'node:test';
 import { createTestApp, destroyTestApp, login, makeUser, request } from './helpers.js';
+import { repoRoot } from '../src/server/config.js';
 import {
   buildWorkflowGraph,
   defaultWorkflowTemplate,
@@ -984,4 +987,17 @@ test('the admin routes keep the editor honest end to end', async (t) => {
   const memberRead = await request(context, '/api/admin/image-playground', { cookie: memberSession.cookie });
   assert.equal(memberRead.status, 403);
   assert.equal(suggestLabel('RealVisXL_V5.0_fp16.safetensors'), 'RealVisXL V5.0 fp16');
+});
+
+test('the checkpoint list opens wide and narrows only on typed text', () => {
+  const client = fs.readFileSync(path.join(repoRoot, 'src/client/app.ts'), 'utf8');
+  // The name sitting in the box marks the entry in use; it must not filter the list, or an
+  // administrator opening the dropdown sees one model and concludes the rest are missing.
+  assert.match(client, /const query = wfCheckpointQuery\.trim\(\)\.toLowerCase\(\);/);
+  assert.doesNotMatch(client, /const query = typed\.toLowerCase\(\);/);
+  assert.match(client, /addEventListener\('focus', openCheckpointList\)/);
+  assert.match(client, /addEventListener\('click', openCheckpointList\)/);
+  assert.match(client, /wfCheckpointQuery = adminImageCheckpoint\.value;/);
+  assert.match(client, /function openCheckpointList\(\): void \{\n\s*wfCheckpointQuery = '';/);
+  assert.match(client, /function closeCheckpointList\(\): void \{\n\s*wfCheckpointQuery = '';/);
 });

@@ -13761,6 +13761,8 @@ let wfTesting = false;
 let wfErrors: string[] = [];
 let wfCheckpointMatches: string[] = [];
 let wfCheckpointActive = -1;
+/** Only what the administrator has typed since the list opened. The saved name sitting in the box is not a filter. */
+let wfCheckpointQuery = '';
 
 const adminImageWorkflowFields: Array<HTMLInputElement | HTMLTextAreaElement> = [
   adminImageWorkflowName,
@@ -14036,7 +14038,7 @@ function renderCheckpointOptions(open: boolean): void {
   const payload = state.adminImagePlayground;
   const list = payload?.resources?.checkpoints ?? [];
   const typed = adminImageCheckpoint.value.trim();
-  const query = typed.toLowerCase();
+  const query = wfCheckpointQuery.trim().toLowerCase();
   wfCheckpointMatches = list
     .filter((name) => query === '' || name.toLowerCase().includes(query))
     .slice(0, 80);
@@ -14075,6 +14077,19 @@ function renderCheckpointOptions(open: boolean): void {
   adminImageCheckpoint.setAttribute('aria-expanded', open ? 'true' : 'false');
 }
 
+/** Opening the list shows every checkpoint this ComfyUI offers; only typing narrows it. */
+function openCheckpointList(): void {
+  wfCheckpointQuery = '';
+  wfCheckpointActive = -1;
+  renderCheckpointOptions(true);
+}
+
+function closeCheckpointList(): void {
+  wfCheckpointQuery = '';
+  wfCheckpointActive = -1;
+  renderCheckpointOptions(false);
+}
+
 function moveCheckpointSelection(direction: number): void {
   if (wfCheckpointMatches.length === 0) return;
   const next = wfCheckpointActive + direction;
@@ -14087,8 +14102,7 @@ function moveCheckpointSelection(direction: number): void {
 
 async function chooseAdminCheckpoint(name: string): Promise<void> {
   adminImageCheckpoint.value = name;
-  wfCheckpointActive = -1;
-  renderCheckpointOptions(false);
+  closeCheckpointList();
   markWorkflowDirty();
   await inspectAdminCheckpoint(name);
 }
@@ -14448,6 +14462,7 @@ function resetAdminImageWorkflowEditor(): void {
   wfErrors = [];
   wfCheckpointMatches = [];
   wfCheckpointActive = -1;
+  wfCheckpointQuery = '';
   adminImageWorkflow.replaceChildren();
   adminImageWorkflowName.value = '';
   adminImageCheckpoint.value = '';
@@ -16572,15 +16587,16 @@ for (const input of [adminImageWidth, adminImageHeight] as const) {
 bindNumberSlider(adminImageSteps, adminImageStepsRange, markWorkflowDirty);
 bindNumberSlider(adminImageCfg, adminImageCfgRange, markWorkflowDirty);
 bindNumberSlider(adminImageDenoise, adminImageDenoiseRange, markWorkflowDirty);
-adminImageCheckpoint.addEventListener('focus', () => renderCheckpointOptions(true));
-adminImageCheckpoint.addEventListener('click', () => renderCheckpointOptions(true));
+adminImageCheckpoint.addEventListener('focus', openCheckpointList);
+adminImageCheckpoint.addEventListener('click', openCheckpointList);
 adminImageCheckpoint.addEventListener('input', () => {
+  wfCheckpointQuery = adminImageCheckpoint.value;
   wfCheckpointActive = -1;
   renderCheckpointOptions(true);
 });
 adminImageCheckpoint.addEventListener('blur', () => {
-  renderCheckpointOptions(false);
   const typed = adminImageCheckpoint.value.trim();
+  closeCheckpointList();
   if (typed !== '' && typed !== wfShape?.name) void inspectAdminCheckpoint(typed);
 });
 adminImageCheckpoint.addEventListener('keydown', (event) => {
@@ -16596,10 +16612,10 @@ adminImageCheckpoint.addEventListener('keydown', (event) => {
       event.preventDefault();
       void chooseAdminCheckpoint(picked);
     } else {
-      renderCheckpointOptions(false);
+      closeCheckpointList();
     }
   } else if (event.key === 'Escape') {
-    renderCheckpointOptions(false);
+    closeCheckpointList();
   }
 });
 adminImageRefreshModels.addEventListener('click', () => void refreshAdminImageModels());
