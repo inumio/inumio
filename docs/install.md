@@ -5,7 +5,7 @@ the application, its production dependencies and its own Node runtime. The serve
 Node, npm, compiler, package-registry access or network while installing.
 
 This guide does not configure a reverse proxy, TLS, DNS or a firewall, and it does not
-migrate an existing Inumio installation. The product name is **Inumio**.
+migrate an existing Inumio installation.
 
 ## Requirements
 
@@ -73,7 +73,7 @@ On an interactive terminal the installer asks two network questions and one live
 question before copying anything:
 
 1. **Is Inumio already served at a hostname (FQDN) through a reverse proxy?** Answer yes
-   only when DNS and the proxy already send that hostname to this server. Enter the public
+   only when DNS and the proxy are setup and resolving your domain name. Enter the public
    origin, for example `https://chat.example.com`. The installer then asks whether that
    proxy is on this same server:
    - **Same host:** Inumio stays on loopback and the setup output offers the FQDN link.
