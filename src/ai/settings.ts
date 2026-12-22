@@ -128,7 +128,7 @@ export const SETTINGS: ReadonlyArray<SettingDef> = [
 
     str('AI_Bot_Display_Name', IDENTITY, AI_BOT_DISPLAY_NAME, 'Label used for mention matching. The live value is read from the bot user; this is the fallback and the label /ai status prints.'),
     str('AI_Bot_Mention_Aliases', IDENTITY, '', 'Comma-separated extra names that trigger a reply. Text-matched only.', 'alias1, alias2'),
-    str('AI_Bot_Avatar_Url', IDENTITY, '', 'Stamped on every reply. Prefer uploading an avatar on the user account.', 'https://…/avatar.png'),
+    str('AI_Bot_Avatar_Url', IDENTITY, '', 'Root-relative same-origin path stamped on every reply, for example /api/users/…/avatar. Prefer uploading an avatar on the user account.', '/api/users/…/avatar'),
     str('AI_Bot_Alias', IDENTITY, '', 'Per-message display-name alias. Empty leaves the account name alone.'),
 
     bool('AI_MCP_Enabled', ADVANCED, false, 'Serve the MCP endpoint at /mcp: JSON-RPC 2.0 over POST, one tool (ai_status), no completion spent. Off until an operator turns it on.'),

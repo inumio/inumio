@@ -1,6 +1,7 @@
 import type { DB } from '../server/db.js';
 import type { AiConfig } from '../server/config.js';
 import { getAppTimezone, saveAppTimezone } from '../server/app-timezone.js';
+import { isSafeRenderPath } from '../shared/render-url.js';
 import { isValidTimezone } from '../shared/timezone.js';
 import { ENV_BACKED, SEARCH_PROVIDERS, SETTINGS_BY_ID, defaultSettings } from './settings.js';
 import { agentHandleFromName, parseBotMentionAliases } from '../shared/ai-agent.js';
@@ -19,9 +20,17 @@ function storedAiOverrides(db: DB): AiSettingOverrides {
   if (!row) return {};
   try {
     const parsed = JSON.parse(row.value) as unknown;
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as AiSettingOverrides)
-      : {};
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const overrides = parsed as AiSettingOverrides;
+    // The client renders only same-origin avatar paths. Drop a legacy absolute
+    // URL so a stored setting cannot reach replies after this contract changes.
+    if (overrides.AI_Bot_Avatar_Url !== undefined) {
+      const rawAvatar = overrides.AI_Bot_Avatar_Url;
+      const avatar = typeof rawAvatar === 'string' ? rawAvatar.trim() : '';
+      if (avatar && isSafeRenderPath(avatar)) overrides.AI_Bot_Avatar_Url = avatar;
+      else delete overrides.AI_Bot_Avatar_Url;
+    }
+    return overrides;
   } catch {
     return {};
   }
@@ -171,7 +180,7 @@ const NUMBER_RANGES: Record<string, { min: number; max: number; float?: boolean 
   AI_Search_Tool_Max_Loops: { min: 1, max: 5 },
 };
 
-const URL_SETTINGS = new Set(['AI_Base_URL', 'AI_Bot_Avatar_Url']);
+const ABSOLUTE_URL_SETTINGS = new Set(['AI_Base_URL']);
 const QUIET_HOURS = /^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/;
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
 
@@ -230,6 +239,14 @@ function validateValue(
     }
     return { ok: true, value };
   }
+  if (id === 'AI_Bot_Avatar_Url') {
+    const value = raw.trim();
+    if (value.length > 1000) return { ok: false, error: 'AI_Bot_Avatar_Url is too long' };
+    if (value.length > 0 && !isSafeRenderPath(value)) {
+      return { ok: false, error: 'AI_Bot_Avatar_Url must be a same-origin path starting with /' };
+    }
+    return { ok: true, value };
+  }
   if (id === 'AI_Bot_Mention_Aliases') {
     const parsed = parseBotMentionAliases(raw);
     if (parsed.errors.length > 0) {
@@ -247,7 +264,7 @@ function validateValue(
       return { ok: false, error: `${id} must be between ${range.min} and ${range.max}` };
     }
   }
-  if (URL_SETTINGS.has(id) && raw.length > 0) {
+  if (ABSOLUTE_URL_SETTINGS.has(id) && raw.length > 0) {
     try {
       const url = new URL(raw);
       if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('protocol');

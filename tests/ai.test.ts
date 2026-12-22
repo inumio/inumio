@@ -34,7 +34,7 @@ import {
 import { allowRate, resetRateLimits } from '../src/ai/rate.js';
 import { withEngineSlot } from '../src/ai/queue.js';
 import { validateAiField } from '../src/ai/validate.js';
-import { runtimeAiConfig } from '../src/ai/store.js';
+import { getAiSettingOverrides, runtimeAiConfig, saveAiSettings } from '../src/ai/store.js';
 import type { Message } from '../src/shared/types.js';
 
 test('the settings surface keeps the app contract', async () => {
@@ -2208,7 +2208,12 @@ test('AI_Bot_Alias is carried on the bot reply without changing the bot account'
   await request(context, '/api/admin/ai/settings', {
     method: 'PATCH',
     cookie: session.cookie,
-    body: { values: { AI_Bot_Alias: 'Acme', AI_Bot_Avatar_Url: 'https://example.test/avatar.png' } },
+    body: {
+      values: {
+        AI_Bot_Alias: 'Acme',
+        AI_Bot_Avatar_Url: '/api/users/inumio/avatar?v=1',
+      },
+    },
   });
   const asked = await request(context, '/api/ai/ask', {
     method: 'POST',
@@ -2219,7 +2224,44 @@ test('AI_Bot_Alias is carried on the bot reply without changing the bot account'
   const messages = (asked.body as { messages: Message[] }).messages;
   assert.equal(messages[1]?.author.username, 'inumio');
   assert.equal(messages[1]?.alias, 'Acme');
-  assert.equal(messages[1]?.avatarUrl, 'https://example.test/avatar.png');
+  assert.equal(messages[1]?.avatarUrl, '/api/users/inumio/avatar?v=1');
+});
+
+
+test('AI_Bot_Avatar_Url must stay on the same-origin render contract', async (t) => {
+  const context = await createTestApp();
+  t.after(() => destroyTestApp(context));
+  const admin = await makeUser(context, 'admin', { role: 'admin' });
+
+  const valid = saveAiSettings(
+    context.app.db,
+    { AI_Bot_Avatar_Url: '/api/users/inumio/avatar?v=2' },
+    admin.id,
+  );
+  assert.deepEqual(valid.errors, []);
+  assert.equal(
+    getAiSettingOverrides(context.app.db).AI_Bot_Avatar_Url,
+    '/api/users/inumio/avatar?v=2',
+  );
+
+  for (const value of [
+    'https://example.test/avatar.png',
+    '//example.test/avatar.png',
+    '/\\example.test/avatar.png',
+    '/\t/example.test/avatar.png',
+    'javascript:alert(1)',
+    'blob:https://chat.example.test/uuid',
+  ]) {
+    const rejected = saveAiSettings(context.app.db, { AI_Bot_Avatar_Url: value }, admin.id);
+    assert.ok(rejected.errors.length > 0, JSON.stringify(value));
+    assert.match(rejected.errors.join(' '), /same-origin path/);
+  }
+
+  // A legacy absolute URL is ignored before any reply or admin read sees it.
+  context.app.db
+    .prepare("UPDATE app_settings SET value = ? WHERE key = 'ai'")
+    .run(JSON.stringify({ AI_Bot_Avatar_Url: 'https://example.test/avatar.png' }));
+  assert.equal(getAiSettingOverrides(context.app.db).AI_Bot_Avatar_Url, undefined);
 });
 
 
