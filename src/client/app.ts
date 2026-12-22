@@ -1233,11 +1233,24 @@ function lockSvg(): SVGSVGElement {
   return svg;
 }
 
+/**
+ * Only same-origin server paths and local blob: previews may reach a src or
+ * href. The server builds every rendered URL from a fixed path prefix, so a
+ * scheme (javascript:, http:, //host) inside one of these fields is a server
+ * regression or a hostile frame, and renders as if the value were absent.
+ */
+function safeRenderUrl(value: string | null | undefined): string | undefined {
+  if (!value) return undefined;
+  if (value.startsWith('blob:')) return value;
+  if (value.startsWith('/') && !value.startsWith('//') && !value.startsWith('/\\')) return value;
+  return undefined;
+}
+
 /** Custom icon when one exists, otherwise the measured stock letter. */
 function applyRoomAvatar(element: HTMLElement, room: Room, text: string): void {
   element.replaceChildren();
   const user = room.kind === 'dm' ? room.otherUser : null;
-  const avatarUrl = user ? user.avatarUrl ?? null : room.iconUrl;
+  const avatarUrl = safeRenderUrl(user ? user.avatarUrl ?? null : room.iconUrl);
   const hasImage = Boolean(avatarUrl);
   element.classList.toggle('has-icon', hasImage);
   element.style.backgroundColor = hasImage ? 'transparent' : roomColor(room);
@@ -1300,14 +1313,15 @@ function renderAvatar(
   text: string,
   color: string,
 ): void {
+  const safeUrl = safeRenderUrl(avatarUrl);
   const existingDots = [...element.querySelectorAll('.presence-dot')];
   element.replaceChildren();
   element.style.backgroundColor = color;
-  element.classList.toggle('has-avatar-image', Boolean(avatarUrl));
-  element.classList.toggle('has-icon', Boolean(avatarUrl));
-  if (avatarUrl) {
+  element.classList.toggle('has-avatar-image', Boolean(safeUrl));
+  element.classList.toggle('has-icon', Boolean(safeUrl));
+  if (safeUrl) {
     const image = document.createElement('img');
-    image.src = avatarUrl;
+    image.src = safeUrl;
     image.alt = '';
     image.loading = 'lazy';
     element.append(image);
@@ -1686,11 +1700,12 @@ async function signOut(): Promise<void> {
 }
 
 function updateUserPill(user: PublicUser): void {  userMark.replaceChildren();
-  const hasAvatar = Boolean(user.avatarUrl);
+  const avatarUrl = safeRenderUrl(user.avatarUrl);
+  const hasAvatar = Boolean(avatarUrl);
   userMenuButton.classList.toggle('has-avatar', hasAvatar);
-  if (user.avatarUrl) {
+  if (avatarUrl) {
     const image = document.createElement('img');
-    image.src = user.avatarUrl;
+    image.src = avatarUrl;
     image.alt = '';
     userMark.append(image);
   } else {
@@ -2367,7 +2382,7 @@ function renderImagePlaygroundResult(): void {
     imagePlaygroundResultImage.onload = () => {
       imagePlaygroundResultImage.onerror = null;
     };
-    imagePlaygroundResultImage.src = image.imageUrl;
+    imagePlaygroundResultImage.src = safeRenderUrl(image.imageUrl) ?? '';
     imagePlaygroundResultImage.alt = `Generated image: ${image.prompt.slice(0, 180)}`;
   }
   imagePlaygroundResultPrompt.textContent = image.prompt;
@@ -2477,7 +2492,7 @@ function makeImagePlaygroundCard(
   open.setAttribute('aria-label', `Open image with seed ${image.seed}`);
   open.setAttribute('aria-haspopup', 'dialog');
   const img = document.createElement('img');
-  img.src = image.imageUrl;
+  img.src = safeRenderUrl(image.imageUrl) ?? '';
   img.alt = `Generated image: ${image.prompt.slice(0, 180)}`;
   img.loading = 'lazy';
   img.decoding = 'async';
@@ -2511,7 +2526,8 @@ function makeImagePlaygroundCard(
   );
   const download = document.createElement('a');
   download.className = 'image-playground-card-download';
-  download.href = `${image.imageUrl}?download=1`;
+  const downloadUrl = safeRenderUrl(image.imageUrl);
+  if (downloadUrl) download.href = `${downloadUrl}?download=1`;
   download.download = image.filename;
   download.title = `Download ${image.filename}`;
   download.setAttribute('aria-label', `Download image with seed ${image.seed}`);
@@ -2845,7 +2861,7 @@ function openImagePlaygroundPruneDialog(
     imagePlaygroundPruneImage.onload = () => {
       imagePlaygroundPruneImage.hidden = false;
     };
-    imagePlaygroundPruneImage.src = oldest.imageUrl;
+    imagePlaygroundPruneImage.src = safeRenderUrl(oldest.imageUrl) ?? '';
     imagePlaygroundPruneImage.alt = `Oldest saved image: ${oldest.prompt.slice(0, 160)}`;
     const prefix = plural ? `Oldest of the ${plan.pruneCount}` : 'Oldest saved image';
     imagePlaygroundPruneOldest.textContent = `${prefix}: ${oldest.prompt} · saved ${formatDate(oldest.savedAt ?? oldest.createdAt)}`;
@@ -3183,7 +3199,7 @@ function makeCommunityGalleryCard(card: CommunityGalleryCard): HTMLElement {
   open.setAttribute('aria-haspopup', 'dialog');
   const media = h('div', 'community-gallery-card-media');
   const img = document.createElement('img');
-  img.src = card.imageUrl;
+  img.src = safeRenderUrl(card.imageUrl) ?? '';
   img.alt = `Shared image by ${card.contributor.displayName}: ${card.prompt.slice(0, 180)}`;
   img.loading = 'lazy';
   img.decoding = 'async';
@@ -3252,7 +3268,8 @@ function makeCommunityGalleryCard(card: CommunityGalleryCard): HTMLElement {
   );
   const download = document.createElement('a');
   download.className = 'community-gallery-card-download';
-  download.href = card.downloadUrl;
+  const downloadUrl = safeRenderUrl(card.downloadUrl);
+  if (downloadUrl) download.href = downloadUrl;
   download.download = '';
   download.title = `Download image by ${card.contributor.displayName}`;
   download.setAttribute(
@@ -3697,7 +3714,7 @@ function openCommunityShareFlow(image: ImagePlaygroundImage, trigger: HTMLButton
   communityShareImage.onload = () => {
     communityShareImage.hidden = false;
   };
-  communityShareImage.src = image.imageUrl;
+  communityShareImage.src = safeRenderUrl(image.imageUrl) ?? '';
   communityShareImage.alt = `Image to share: ${image.prompt.slice(0, 180)}`;
   communityShareImageNote.textContent = `${image.width} × ${image.height} image`;
   communitySharePrompt.textContent = image.prompt;
@@ -3797,7 +3814,7 @@ function openCommunityGalleryRemoveDialog(
   communityRemoveImage.onload = () => {
     communityRemoveImage.hidden = false;
   };
-  communityRemoveImage.src = card.imageUrl;
+  communityRemoveImage.src = safeRenderUrl(card.imageUrl) ?? '';
   communityRemoveImage.alt = `Image by ${card.contributor.displayName}`;
   if (card.viewer.isOwner) {
     communityRemoveTitle.textContent = 'Remove from Community Gallery?';
@@ -3939,7 +3956,7 @@ function makeAdminBlockedRow(item: CommunityGalleryAdminItem): HTMLElement {
   row.setAttribute('role', 'listitem');
   const img = document.createElement('img');
   img.className = 'community-admin-blocked-image';
-  img.src = item.imageUrl;
+  img.src = safeRenderUrl(item.imageUrl) ?? '';
   img.alt = `Blocked image: ${item.prompt.slice(0, 120)}`;
   img.loading = 'lazy';
   img.decoding = 'async';
@@ -4190,7 +4207,7 @@ function makeEmojiElement(entry: EmojiEntry): HTMLElement {
   if (entry.kind === 'custom') {
     const image = document.createElement('img');
     image.className = 'emoji emoji-custom';
-    image.src = entry.custom.url;
+    image.src = safeRenderUrl(entry.custom.url) ?? '';
     image.alt = `:${entry.shortcode}:`;
     image.title = `:${entry.shortcode}:`;
     image.loading = 'lazy';
@@ -4397,6 +4414,7 @@ function formatBytes(size: number): string {
 
 function makeAttachmentElement(attachment: MessageAttachment): HTMLElement {
   const wrapper = h('div', 'message-attachment-wrap');
+  const url = safeRenderUrl(attachment.url);
   const media = state.media;
   const embeddable = attachment.size <= media.maxEmbedBytes;
   const embeddedImage = isPreviewableImage(attachment.mime) && media.allowImages && embeddable;
@@ -4404,7 +4422,7 @@ function makeAttachmentElement(attachment: MessageAttachment): HTMLElement {
   const headerRow = h('div', 'attachment-head-row');
   const header = document.createElement('a');
   header.className = 'attachment-head';
-  header.href = attachment.url;
+  if (url) header.href = url;
   header.target = '_blank';
   header.rel = 'noopener';
   header.title = attachment.filename;
@@ -4417,7 +4435,7 @@ function makeAttachmentElement(attachment: MessageAttachment): HTMLElement {
   if (embeddedImage || embeddedVideo) {
     const download = document.createElement('a');
     download.className = 'attachment-download';
-    download.href = `${attachment.url}?download=1`;
+    if (url) download.href = `${url}?download=1`;
     download.download = attachment.filename;
     download.title = `Download ${attachment.filename}`;
     download.setAttribute('aria-label', `Download ${attachment.filename}`);
@@ -4440,7 +4458,7 @@ function makeAttachmentElement(attachment: MessageAttachment): HTMLElement {
     trigger.setAttribute('aria-label', `Open image: ${attachment.filename}`);
     trigger.setAttribute('aria-haspopup', 'dialog');
     const image = document.createElement('img');
-    image.src = attachment.url;
+    image.src = url ?? '';
     image.alt = attachment.filename;
     image.loading = 'lazy';
     image.draggable = false;
@@ -4450,7 +4468,7 @@ function makeAttachmentElement(attachment: MessageAttachment): HTMLElement {
   } else if (embeddedVideo) {
     const video = document.createElement('video');
     video.className = 'message-attachment video';
-    video.src = attachment.url;
+    video.src = url ?? '';
     video.controls = true;
     video.preload = 'metadata';
     wrapper.append(video);
@@ -7631,11 +7649,12 @@ function renderFilesList(): void {
       syncFileRows();
     });
 
+    const fileUrl = safeRenderUrl(file.url);
     const main = h('div', 'files-row-main');
     const thumb = h('div', 'files-thumb');
     if (channelFileKind(file) === 'image') {
       const image = document.createElement('img');
-      image.src = file.url;
+      image.src = fileUrl ?? '';
       image.alt = '';
       image.loading = 'lazy';
       thumb.append(image);
@@ -7646,7 +7665,7 @@ function renderFilesList(): void {
     const copy = h('div', 'files-row-copy');
     const name = document.createElement('a');
     name.className = 'files-name';
-    name.href = file.url;
+    if (fileUrl) name.href = fileUrl;
     name.target = '_blank';
     name.rel = 'noopener';
     name.title = file.filename;
@@ -7672,7 +7691,7 @@ function renderFilesList(): void {
 
     const open = document.createElement('a');
     open.className = 'files-open';
-    open.href = file.url;
+    if (fileUrl) open.href = fileUrl;
     open.target = '_blank';
     open.rel = 'noopener';
     open.title = `Open ${file.filename}`;
@@ -8023,9 +8042,10 @@ function renderPruneAuthors(): void {
     if (index === pruneActiveIndex) option.classList.add('active');
 
     const avatar = h('span', 'prune-user-avatar');
-    if (author.avatarUrl) {
+    const authorAvatarUrl = safeRenderUrl(author.avatarUrl);
+    if (authorAvatarUrl) {
       const image = document.createElement('img');
-      image.src = author.avatarUrl;
+      image.src = authorAvatarUrl;
       image.alt = '';
       avatar.append(image);
       avatar.classList.add('has-avatar-image');
@@ -8904,10 +8924,15 @@ function openImageViewer(
   imageViewerReleasePointers();
   imageViewerStage.classList.remove('can-pan');
 
+  const url = safeRenderUrl(attachment.url);
+  const downloadUrl =
+    safeRenderUrl(attachment.downloadUrl) ?? (url ? `${url}?download=1` : undefined);
   imageViewerTitle.textContent = attachment.filename;
-  imageViewerOriginal.href = attachment.url;
+  if (url) imageViewerOriginal.href = url;
+  else imageViewerOriginal.removeAttribute('href');
   imageViewerOriginal.title = `Open ${attachment.filename} in a new tab`;
-  imageViewerDownload.href = attachment.downloadUrl ?? `${attachment.url}?download=1`;
+  if (downloadUrl) imageViewerDownload.href = downloadUrl;
+  else imageViewerDownload.removeAttribute('href');
   imageViewerDownload.download = attachment.filename;
   imageViewerDownload.title = `Download ${attachment.filename}`;
   imageViewerDownload.setAttribute('aria-label', `Download ${attachment.filename}`);
@@ -8929,7 +8954,7 @@ function openImageViewer(
 
   imageViewerImage.onload = () => imageViewerHandleLoad(token);
   imageViewerImage.onerror = () => imageViewerHandleError(token);
-  imageViewerImage.src = attachment.url;
+  imageViewerImage.src = url ?? '';
 }
 
 function closeImageViewer(options: { restoreFocus?: boolean } = {}): void {
@@ -10100,7 +10125,7 @@ function renderComposerAttachment(): void {
   composer.classList.add('has-attachment');
   if (isPreviewableImage(upload.mime)) {
     const image = document.createElement('img');
-    image.src = upload.url;
+    image.src = safeRenderUrl(upload.url) ?? '';
     image.alt = '';
     composerAttachment.append(image);
   }
@@ -12862,19 +12887,21 @@ function setAdminEmojiStatus(message: string, error = false): void {
 
 function renderAdminEmojiPreview(): void {
   adminEmojiPreview.replaceChildren();
-  if (adminEmojiSelectedFile && adminEmojiPreviewUrl) {
+  const previewUrl = safeRenderUrl(adminEmojiPreviewUrl);
+  if (adminEmojiSelectedFile && previewUrl) {
     const image = document.createElement('img');
     image.className = 'emoji';
-    image.src = adminEmojiPreviewUrl;
+    image.src = previewUrl;
     image.alt = 'Selected emoji preview';
     adminEmojiPreview.append(image);
     return;
   }
   const editing = state.adminEditingEmoji;
-  if (editing) {
+  const editingUrl = safeRenderUrl(editing?.url);
+  if (editing && editingUrl) {
     const image = document.createElement('img');
     image.className = 'emoji';
-    image.src = editing.url;
+    image.src = editingUrl;
     image.alt = `:${editing.name}:`;
     adminEmojiPreview.append(image);
     return;
@@ -12974,7 +13001,7 @@ function renderAdminEmoji(): void {
     } else {
       const image = document.createElement('img');
       image.className = 'emoji';
-      image.src = emoji.url;
+      image.src = safeRenderUrl(emoji.url) ?? '';
       image.alt = `:${emoji.name}:`;
       preview.append(image);
     }

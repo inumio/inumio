@@ -173,6 +173,12 @@ test('shortcode parsing respects boundaries and resolves known names', () => {
 
 test('custom emoji names and aliases are normalised and validated', () => {
   assert.equal(normalizeEmojiName(':CatJam:'), 'catjam');
+  // A colon run followed by another character once made /:+$/ backtrack
+  // quadratically on header-sized input; the scan must stay linear.
+  const colonRun = `${':'.repeat(50_000)}x`;
+  const startedAt = performance.now();
+  assert.equal(normalizeEmojiName(colonRun), 'x');
+  assert.ok(performance.now() - startedAt < 1_000, 'colon trimming stayed linear');
   assert.equal(emojiNameProblem('catjam'), null);
   assert.match(emojiNameProblem('') ?? '', /required/);
   assert.match(emojiNameProblem('cat jam') ?? '', /only letters/);

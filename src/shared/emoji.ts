@@ -324,7 +324,14 @@ export function emojiTokenBeforeCaret(
 
 /** Strip the presentation colons a person may type, then lowercase for comparison. */
 export function normalizeEmojiName(value: string): string {
-  return value.trim().replace(/^:+/, '').replace(/:+$/, '').toLowerCase();
+  // A linear scan, not a /:+$/ regex: this runs on raw request headers, where a
+  // long colon run followed by any other character makes the regex backtrack.
+  const trimmed = value.trim();
+  let start = 0;
+  let end = trimmed.length;
+  while (trimmed.charCodeAt(start) === 58) start += 1; // ':'
+  while (end > start && trimmed.charCodeAt(end - 1) === 58) end -= 1;
+  return trimmed.slice(start, end).toLowerCase();
 }
 
 /** A problem message, or null when the name is usable. */
