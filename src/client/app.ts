@@ -16615,7 +16615,14 @@ adminImageCheckpoint.addEventListener('keydown', (event) => {
       closeCheckpointList();
     }
   } else if (event.key === 'Escape') {
+    const listWasOpen = !adminImageCheckpointMenu.hidden;
     closeCheckpointList();
+    // While the list is open, Escape belongs to the list. Without this the same keypress
+    // reaches the document handler and closes the whole admin modal behind it.
+    if (listWasOpen) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
   }
 });
 adminImageRefreshModels.addEventListener('click', () => void refreshAdminImageModels());

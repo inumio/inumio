@@ -1000,4 +1000,8 @@ test('the checkpoint list opens wide and narrows only on typed text', () => {
   assert.match(client, /wfCheckpointQuery = adminImageCheckpoint\.value;/);
   assert.match(client, /function openCheckpointList\(\): void \{\n\s*wfCheckpointQuery = '';/);
   assert.match(client, /function closeCheckpointList\(\): void \{\n\s*wfCheckpointQuery = '';/);
+  // Escape closes the open list and stops there; the same keypress must not close the admin
+  // modal behind it and strand the administrator outside a form they were still filling in.
+  assert.match(client, /const listWasOpen = !adminImageCheckpointMenu\.hidden;/);
+  assert.match(client, /if \(listWasOpen\) \{\n\s*event\.preventDefault\(\);\n\s*event\.stopPropagation\(\);/);
 });
