@@ -87,6 +87,7 @@ import {
 } from '../shared/emoji.js';
 import { isJoined } from './room-join.js';
 import { landingRoom } from './landing.js';
+import { safeRenderUrl } from './safe-url.js';
 import {
   IMAGE_VIEWER_MAX_SCALE,
   IMAGE_VIEWER_ZOOM_STEP,
@@ -1231,19 +1232,6 @@ function lockSvg(): SVGSVGElement {
   shackle.setAttribute('d', 'M8 11V8a4 4 0 0 1 8 0v3');
   svg.append(body, shackle);
   return svg;
-}
-
-/**
- * Only same-origin server paths and local blob: previews may reach a src or
- * href. The server builds every rendered URL from a fixed path prefix, so a
- * scheme (javascript:, http:, //host) inside one of these fields is a server
- * regression or a hostile frame, and renders as if the value were absent.
- */
-function safeRenderUrl(value: string | null | undefined): string | undefined {
-  if (!value) return undefined;
-  if (value.startsWith('blob:')) return value;
-  if (value.startsWith('/') && !value.startsWith('//') && !value.startsWith('/\\')) return value;
-  return undefined;
 }
 
 /** Custom icon when one exists, otherwise the measured stock letter. */
@@ -6124,10 +6112,11 @@ function renderRoomInfoIcon(): void {
   const canEdit = data.canEdit;
   clearIconPreview();
   roomIconPreview.replaceChildren();
-  roomIconPreview.style.backgroundColor = room.iconUrl ? 'transparent' : roomColor(room);
-  if (room.iconUrl) {
+  const iconUrl = safeRenderUrl(room.iconUrl);
+  roomIconPreview.style.backgroundColor = iconUrl ? 'transparent' : roomColor(room);
+  if (iconUrl) {
     const image = document.createElement('img');
-    image.src = room.iconUrl;
+    image.src = iconUrl;
     image.alt = `${room.displayName} icon`;
     roomIconPreview.append(image);
   } else {
