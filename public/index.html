@@ -201,6 +201,61 @@
                         </div>
                         <button class="admin-submit image-playground-generate" id="image-playground-generate" type="submit">Generate</button>
                       </div>
+                      <details class="image-playground-advanced" id="image-playground-advanced" hidden>
+                        <summary class="image-playground-advanced-summary">
+                          <span class="image-playground-advanced-title">Fine-tune this image</span>
+                          <span class="image-playground-advanced-state" id="image-playground-advanced-state">Admin defaults</span>
+                          <svg class="ai-section-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>
+                        </summary>
+                        <p class="image-playground-help" id="image-playground-advanced-note"></p>
+                        <div class="image-playground-advanced-grid">
+                          <div class="image-playground-advanced-field">
+                            <span class="image-playground-label">Size</span>
+                            <div class="wf-chips" id="image-playground-resolutions" role="group" aria-label="Resolution presets"></div>
+                            <div class="wf-size">
+                              <input class="image-playground-number" id="image-playground-width" type="number" step="8" inputmode="numeric" aria-label="Width in pixels">
+                              <span class="wf-size-x" aria-hidden="true">×</span>
+                              <input class="image-playground-number" id="image-playground-height" type="number" step="8" inputmode="numeric" aria-label="Height in pixels">
+                            </div>
+                          </div>
+                          <div class="image-playground-advanced-field">
+                            <label class="image-playground-label" for="image-playground-steps">Steps</label>
+                            <div class="wf-range">
+                              <input class="wf-slider" id="image-playground-steps-range" type="range" step="1">
+                              <input class="image-playground-number" id="image-playground-steps" type="number" step="1" inputmode="numeric">
+                            </div>
+                          </div>
+                          <div class="image-playground-advanced-field">
+                            <label class="image-playground-label" for="image-playground-cfg">CFG</label>
+                            <div class="wf-range">
+                              <input class="wf-slider" id="image-playground-cfg-range" type="range" step="0.5">
+                              <input class="image-playground-number" id="image-playground-cfg" type="number" step="0.1" inputmode="decimal">
+                            </div>
+                          </div>
+                          <div class="image-playground-advanced-field">
+                            <label class="image-playground-label" for="image-playground-denoise">Denoise</label>
+                            <div class="wf-range">
+                              <input class="wf-slider" id="image-playground-denoise-range" type="range" step="0.01">
+                              <input class="image-playground-number" id="image-playground-denoise" type="number" step="0.01" inputmode="decimal">
+                            </div>
+                          </div>
+                          <div class="image-playground-advanced-field">
+                            <label class="image-playground-label" for="image-playground-sampler">Sampler</label>
+                            <select class="image-playground-number" id="image-playground-sampler"></select>
+                          </div>
+                          <div class="image-playground-advanced-field">
+                            <label class="image-playground-label" for="image-playground-scheduler">Scheduler</label>
+                            <select class="image-playground-number" id="image-playground-scheduler"></select>
+                          </div>
+                          <div class="image-playground-advanced-field image-playground-advanced-wide">
+                            <label class="image-playground-label" for="image-playground-negative">Negative prompt</label>
+                            <textarea class="image-playground-number image-playground-negative" id="image-playground-negative" rows="2" spellcheck="false"></textarea>
+                          </div>
+                        </div>
+                        <div class="wf-inline-actions">
+                          <button class="admin-action secondary" id="image-playground-advanced-reset" type="button">Reset to defaults</button>
+                        </div>
+                      </details>
                     </form>
                     <p class="image-playground-status" id="image-playground-status" role="status" aria-live="polite" hidden></p>
                     <section class="image-playground-result" id="image-playground-result" aria-label="Generated image" hidden>
@@ -681,7 +736,7 @@
 
             <div class="ai-field">
               <label for="admin-image-url">ComfyUI service URL <span class="ai-badge empty" id="admin-image-url-badge">Not checked</span></label>
-              <p class="ai-help">The base URL of your ComfyUI instance. The workflow and model below are fixed by this build.</p>
+              <p class="ai-help">The base URL of your ComfyUI instance. The workflow below is read from that server.</p>
               <input class="admin-input" id="admin-image-url" type="url" placeholder="http://127.0.0.1:8188" autocomplete="off" spellcheck="false">
             </div>
 
@@ -697,10 +752,123 @@
               <div class="image-admin-workflow-head">
                 <div>
                   <h3 class="ai-settings-title" id="admin-image-workflow-heading">Workflow and model</h3>
-                  <p class="ai-settings-subtitle">Read-only settings supplied by the bundled ComfyUI workflow.</p>
+                  <p class="ai-settings-subtitle">Choose the checkpoint and tune the knobs. Everyone generates with these settings.</p>
+                </div>
+                <div class="image-admin-actions">
+                  <button class="admin-action secondary" id="admin-image-refresh" type="button">Refresh models</button>
+                  <button class="admin-action secondary" id="admin-image-test" type="button">Test generation</button>
+                  <button class="admin-submit" id="admin-image-workflow-save" type="button">Save workflow</button>
                 </div>
               </div>
-              <dl class="image-admin-workflow-grid" id="admin-image-workflow"></dl>
+
+              <p class="admin-note image-admin-status" id="admin-image-workflow-status" role="status" aria-live="polite"></p>
+              <div class="wf-issues" id="admin-image-workflow-issues" hidden></div>
+
+              <div class="ai-field">
+                <label for="admin-image-checkpoint">
+                  Checkpoint
+                  <span class="ai-badge empty" id="admin-image-shape-badge">Shape unknown</span>
+                </label>
+                <p class="ai-help">Read from your ComfyUI's models folder. Type to filter, or open the list to browse.</p>
+                <div class="wf-combo" id="admin-image-checkpoint-combo">
+                  <input class="admin-input" id="admin-image-checkpoint" type="text" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="admin-image-checkpoint-menu" aria-autocomplete="list">
+                  <span class="wf-combo-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"></path></svg></span>
+                  <div class="wf-combo-menu" id="admin-image-checkpoint-menu" role="listbox" hidden></div>
+                </div>
+                <p class="wf-note" id="admin-image-checkpoint-note"></p>
+              </div>
+
+              <div class="wf-recommend" id="admin-image-recommend" hidden>
+                <p class="wf-recommend-text" id="admin-image-recommend-text"></p>
+                <div class="wf-recommend-actions">
+                  <button class="admin-action secondary" id="admin-image-shape-reread" type="button">Re-read shape</button>
+                  <button class="admin-submit secondary" id="admin-image-recommend-apply" type="button">Apply recommended</button>
+                </div>
+              </div>
+
+              <div class="wf-grid">
+                <div class="ai-field wf-field-size">
+                  <label for="admin-image-width">Size</label>
+                  <div class="wf-chips" id="admin-image-resolutions" role="group" aria-label="Resolution presets"></div>
+                  <div class="wf-size">
+                    <input class="admin-input" id="admin-image-width" type="number" step="8" inputmode="numeric">
+                    <span class="wf-size-x" aria-hidden="true">×</span>
+                    <input class="admin-input" id="admin-image-height" type="number" step="8" inputmode="numeric">
+                  </div>
+                  <p class="wf-note" id="admin-image-size-note"></p>
+                </div>
+                <div class="ai-field">
+                  <label for="admin-image-steps">Steps</label>
+                  <div class="wf-range">
+                    <input class="wf-slider" id="admin-image-steps-range" type="range" step="1">
+                    <input class="admin-input" id="admin-image-steps" type="number" step="1" inputmode="numeric">
+                  </div>
+                </div>
+                <div class="ai-field">
+                  <label for="admin-image-cfg">CFG</label>
+                  <div class="wf-range">
+                    <input class="wf-slider" id="admin-image-cfg-range" type="range" step="0.5">
+                    <input class="admin-input" id="admin-image-cfg" type="number" step="0.1" inputmode="decimal">
+                  </div>
+                </div>
+                <div class="ai-field">
+                  <label for="admin-image-denoise">Denoise</label>
+                  <div class="wf-range">
+                    <input class="wf-slider" id="admin-image-denoise-range" type="range" step="0.01">
+                    <input class="admin-input" id="admin-image-denoise" type="number" step="0.01" inputmode="decimal">
+                  </div>
+                  <p class="ai-help">Keep at 1 for text-to-image.</p>
+                </div>
+                <div class="ai-field">
+                  <label for="admin-image-sampler">Sampler</label>
+                  <select class="admin-input" id="admin-image-sampler"></select>
+                </div>
+                <div class="ai-field">
+                  <label for="admin-image-scheduler">Scheduler</label>
+                  <select class="admin-input" id="admin-image-scheduler"></select>
+                </div>
+                <div class="ai-field">
+                  <label for="admin-image-vae">VAE</label>
+                  <select class="admin-input" id="admin-image-vae"></select>
+                  <p class="ai-help">“Built-in” uses the checkpoint's own VAE.</p>
+                </div>
+                <div class="ai-field" id="admin-image-clipskip-field">
+                  <label for="admin-image-clipskip">Clip skip</label>
+                  <input class="admin-input" id="admin-image-clipskip" type="number" min="0" step="1" inputmode="numeric">
+                  <p class="ai-help">SD 1.5 models usually use 2. SDXL models usually use 0.</p>
+                </div>
+              </div>
+
+              <div class="ai-field">
+                <label for="admin-image-negative">Negative prompt</label>
+                <textarea class="admin-input wf-negative" id="admin-image-negative" rows="3" spellcheck="false"></textarea>
+                <div class="wf-inline-actions">
+                  <button class="admin-action secondary" id="admin-image-negative-reset" type="button">Reset to the usual negative prompt</button>
+                </div>
+              </div>
+
+              <details class="ai-section wf-advanced">
+                <summary class="ai-section-summary">
+                  <span class="ai-section-title">Advanced and identity</span>
+                  <svg class="ai-section-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>
+                </summary>
+                <div class="ai-section-body wf-grid">
+                  <div class="ai-field">
+                    <label for="admin-image-workflow-name">Configuration name</label>
+                    <p class="ai-help">Shown under every generated image.</p>
+                    <input class="admin-input" id="admin-image-workflow-name" type="text" maxlength="120" autocomplete="off">
+                  </div>
+                  <div class="ai-field">
+                    <label for="admin-image-timeout">Generation timeout (seconds)</label>
+                    <input class="admin-input" id="admin-image-timeout" type="number" min="10" max="900" step="1" inputmode="numeric">
+                  </div>
+                  <div class="ai-field">
+                    <label for="admin-image-graph">ComfyUI graph</label>
+                    <select class="admin-input" id="admin-image-graph"></select>
+                  </div>
+                  <dl class="image-admin-workflow-grid" id="admin-image-workflow"></dl>
+                </div>
+              </details>
             </section>
 
             <section class="image-admin-workflow community-admin-group" aria-labelledby="admin-community-heading">

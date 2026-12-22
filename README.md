@@ -75,9 +75,18 @@ remain disabled until explicitly configured.
 Image generation is separate from chat and is off by default. Configure the ComfyUI service
 and turn generation on in **Admin → Image Playground**. The camera icon beside the Directory
 globe opens the Image Playground: enter a prompt, optionally set a seed (leave it empty for a
-random seed), generate, and press **Save** to keep an image in your private gallery. The
-admin tab also shows the bundled ComfyUI workflow, model, and generation settings, and sets
-the per-user gallery limit.
+random seed), generate, and press **Save** to keep an image in your private gallery.
+
+The admin tab edits the one saved workflow rather than showing a fixed one: refresh the
+checkpoint, VAE, sampler and scheduler lists from ComfyUI, choose a checkpoint and read its
+model family and native size, apply the suggested settings for that family, pick a resolution,
+and set steps, CFG, denoise, clip skip, negative prompt and timeout. **Test generation** runs
+one image with the saved configuration and stores nothing. Members see an **Advanced** panel
+with the same knobs bounded by what the administrator configured; their choices are remembered
+in their own browser and can be reset. Only Stable Diffusion 1.5 and SDXL checkpoints can
+generate — a Flux or SD 3 checkpoint is listed and explained, not silently attempted. The tab
+also sets the per-user private gallery limit. See
+[docs/image-workflows.md](docs/image-workflows.md).
 
 Each gallery is private to its owner. Saved images can also be **shared** to the Community
 Gallery from the private gallery: sharing publishes a reference to the saved image (not a

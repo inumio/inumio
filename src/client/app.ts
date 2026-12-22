@@ -110,10 +110,20 @@ import type {
   ImagePlaygroundBootstrap,
   ImagePlaygroundGallery,
   ImagePlaygroundImage,
+  ImagePlaygroundOptions,
   ImagePlaygroundSavePlan,
   ImagePlaygroundSaveResponse,
+  ImageResolutionPreset,
   ImageServiceCheck,
+  ImageWorkflowLimits,
+  ImageWorkflowOverrides,
+  ImageWorkflowProfile,
   ImageWorkflowSettings,
+  ImageWorkflowTestResult,
+  CheckpointShape,
+  ComfyResources,
+  ModelFamily,
+  RecommendedSettings,
 } from '../shared/image-playground.js';
 import {
   COMMUNITY_GALLERY_SORTS,
@@ -527,6 +537,22 @@ const imagePlaygroundForm = $<HTMLFormElement>('#image-playground-form');
 const imagePlaygroundPrompt = $<HTMLTextAreaElement>('#image-playground-prompt');
 const imagePlaygroundCounter = $<HTMLSpanElement>('#image-playground-counter');
 const imagePlaygroundSeed = $<HTMLInputElement>('#image-playground-seed');
+const imagePlaygroundAdvanced = $<HTMLDetailsElement>('#image-playground-advanced');
+const imagePlaygroundAdvancedState = $<HTMLSpanElement>('#image-playground-advanced-state');
+const imagePlaygroundAdvancedNote = $<HTMLParagraphElement>('#image-playground-advanced-note');
+const imagePlaygroundAdvancedReset = $<HTMLButtonElement>('#image-playground-advanced-reset');
+const imagePlaygroundResolutions = $<HTMLDivElement>('#image-playground-resolutions');
+const imagePlaygroundWidth = $<HTMLInputElement>('#image-playground-width');
+const imagePlaygroundHeight = $<HTMLInputElement>('#image-playground-height');
+const imagePlaygroundSteps = $<HTMLInputElement>('#image-playground-steps');
+const imagePlaygroundStepsRange = $<HTMLInputElement>('#image-playground-steps-range');
+const imagePlaygroundCfg = $<HTMLInputElement>('#image-playground-cfg');
+const imagePlaygroundCfgRange = $<HTMLInputElement>('#image-playground-cfg-range');
+const imagePlaygroundDenoise = $<HTMLInputElement>('#image-playground-denoise');
+const imagePlaygroundDenoiseRange = $<HTMLInputElement>('#image-playground-denoise-range');
+const imagePlaygroundSampler = $<HTMLSelectElement>('#image-playground-sampler');
+const imagePlaygroundScheduler = $<HTMLSelectElement>('#image-playground-scheduler');
+const imagePlaygroundNegative = $<HTMLTextAreaElement>('#image-playground-negative');
 const imagePlaygroundGenerate = $<HTMLButtonElement>('#image-playground-generate');
 const imagePlaygroundStatus = $<HTMLParagraphElement>('#image-playground-status');
 const imagePlaygroundResult = $<HTMLElement>('#image-playground-result');
@@ -750,6 +776,39 @@ const adminImageGalleryMax = $<HTMLInputElement>('#admin-image-gallery-max');
 const adminImageCheckButton = $<HTMLButtonElement>('#admin-image-check');
 const adminImageSave = $<HTMLButtonElement>('#admin-image-save');
 const adminImageWorkflow = $<HTMLDListElement>('#admin-image-workflow');
+const adminImageRefreshModels = $<HTMLButtonElement>('#admin-image-refresh');
+const adminImageTestButton = $<HTMLButtonElement>('#admin-image-test');
+const adminImageWorkflowSave = $<HTMLButtonElement>('#admin-image-workflow-save');
+const adminImageWorkflowStatus = $<HTMLParagraphElement>('#admin-image-workflow-status');
+const adminImageWorkflowIssues = $<HTMLDivElement>('#admin-image-workflow-issues');
+const adminImageCheckpoint = $<HTMLInputElement>('#admin-image-checkpoint');
+const adminImageCheckpointMenu = $<HTMLDivElement>('#admin-image-checkpoint-menu');
+const adminImageCheckpointNote = $<HTMLParagraphElement>('#admin-image-checkpoint-note');
+const adminImageShapeBadge = $<HTMLSpanElement>('#admin-image-shape-badge');
+const adminImageRecommend = $<HTMLDivElement>('#admin-image-recommend');
+const adminImageRecommendText = $<HTMLParagraphElement>('#admin-image-recommend-text');
+const adminImageShapeReread = $<HTMLButtonElement>('#admin-image-shape-reread');
+const adminImageRecommendApply = $<HTMLButtonElement>('#admin-image-recommend-apply');
+const adminImageResolutions = $<HTMLDivElement>('#admin-image-resolutions');
+const adminImageWidth = $<HTMLInputElement>('#admin-image-width');
+const adminImageHeight = $<HTMLInputElement>('#admin-image-height');
+const adminImageSizeNote = $<HTMLParagraphElement>('#admin-image-size-note');
+const adminImageSteps = $<HTMLInputElement>('#admin-image-steps');
+const adminImageStepsRange = $<HTMLInputElement>('#admin-image-steps-range');
+const adminImageCfg = $<HTMLInputElement>('#admin-image-cfg');
+const adminImageCfgRange = $<HTMLInputElement>('#admin-image-cfg-range');
+const adminImageDenoise = $<HTMLInputElement>('#admin-image-denoise');
+const adminImageDenoiseRange = $<HTMLInputElement>('#admin-image-denoise-range');
+const adminImageSampler = $<HTMLSelectElement>('#admin-image-sampler');
+const adminImageScheduler = $<HTMLSelectElement>('#admin-image-scheduler');
+const adminImageVae = $<HTMLSelectElement>('#admin-image-vae');
+const adminImageClipSkip = $<HTMLInputElement>('#admin-image-clipskip');
+const adminImageClipSkipHelp = $<HTMLParagraphElement>('#admin-image-clipskip-field .ai-help');
+const adminImageNegative = $<HTMLTextAreaElement>('#admin-image-negative');
+const adminImageNegativeReset = $<HTMLButtonElement>('#admin-image-negative-reset');
+const adminImageWorkflowName = $<HTMLInputElement>('#admin-image-workflow-name');
+const adminImageTimeout = $<HTMLInputElement>('#admin-image-timeout');
+const adminImageGraph = $<HTMLSelectElement>('#admin-image-graph');
 const adminImageStatus = $<HTMLParagraphElement>('#admin-image-status');
 const adminCommunityEnabled = $<HTMLInputElement>('#admin-community-enabled');
 const adminCommunityMembers = $<HTMLInputElement>('#admin-community-members');
@@ -2225,6 +2284,349 @@ function updateImagePlaygroundChrome(): void {
   imagePlaygroundPane.hidden = !open;
 }
 
+/* ------------------------------------------------- image workflow knobs */
+
+/** Names for what a checkpoint turned out to be, kept in step with the server's own words. */
+const WORKFLOW_FAMILY_LABELS: Record<ModelFamily, string> = {
+  sdxl: 'SDXL',
+  sd15: 'SD 1.5',
+  sd2: 'SD 2.x',
+  flux: 'Flux',
+  sd3: 'SD3',
+  unknown: 'Unknown',
+};
+
+const WORKFLOW_VAE_DEFAULT = "Built-in (the checkpoint's own VAE)";
+
+/** Give a number box the bounds the server computed, so the browser helps before the server refuses. */
+function setNumberBounds(input: HTMLInputElement, min: number, max: number, step: number): void {
+  input.min = String(min);
+  input.max = String(max);
+  input.step = String(step);
+}
+
+/** Keep a slider and the number box beside it showing the same value. */
+function syncNumberSlider(number: HTMLInputElement, slider: HTMLInputElement): void {
+  slider.min = number.min;
+  slider.max = number.max;
+  slider.step = number.step;
+  if (number.value !== '') slider.value = number.value;
+}
+
+/** Wire a slider to its number box in both directions, reporting every change. */
+function bindNumberSlider(
+  number: HTMLInputElement,
+  slider: HTMLInputElement,
+  onChange: () => void,
+): void {
+  slider.addEventListener('input', () => {
+    number.value = slider.value;
+    onChange();
+  });
+  number.addEventListener('input', () => {
+    if (number.value !== '') slider.value = number.value;
+    onChange();
+  });
+}
+
+/**
+ * Fill a select from the server's own list. A saved value the list no longer offers stays
+ * visible and marked: an empty dropdown would silently drop a working configuration.
+ */
+function fillWorkflowSelect(
+  select: HTMLSelectElement,
+  values: string[],
+  current: string,
+  extra?: { value: string; label: string },
+): void {
+  select.replaceChildren();
+  if (extra) {
+    const option = document.createElement('option');
+    option.value = extra.value;
+    option.textContent = extra.label;
+    select.append(option);
+  }
+  if (current) {
+    const option = document.createElement('option');
+    option.value = current;
+    option.textContent = values.includes(current)
+      ? current
+      : `${current} — saved, not offered by this ComfyUI`;
+    select.append(option);
+  }
+  for (const value of values) {
+    if (value === current) continue;
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = value;
+    select.append(option);
+  }
+  select.value = current;
+}
+
+/** Ratio chips that set a width/height pair, marked active while the pair matches one. */
+function renderResolutionChips(
+  container: HTMLDivElement,
+  presets: ImageResolutionPreset[],
+  width: HTMLInputElement,
+  height: HTMLInputElement,
+  onPick: () => void,
+): void {
+  container.replaceChildren();
+  for (const preset of presets) {
+    const active = Number(width.value) === preset.width && Number(height.value) === preset.height;
+    const chip = h('button', 'wf-chip');
+    chip.type = 'button';
+    chip.setAttribute('aria-pressed', active ? 'true' : 'false');
+    if (active) chip.classList.add('is-active');
+    chip.append(h('span', 'wf-chip-size', `${preset.width} × ${preset.height}`));
+    if (preset.label) chip.append(h('span', 'wf-chip-ratio', preset.label));
+    chip.title = `${preset.label || 'Preset'} — ${preset.width} × ${preset.height}`;
+    chip.addEventListener('click', () => {
+      width.value = String(preset.width);
+      height.value = String(preset.height);
+      onPick();
+    });
+    container.append(chip);
+  }
+}
+
+const IMAGE_PLAYGROUND_OVERRIDES_KEY = 'inumio.imagePlayground.overrides';
+
+/** What the advanced panel shows: the admin's settings with this browser's kept choices on top. */
+interface ImageAdvancedValues {
+  width: number;
+  height: number;
+  steps: number;
+  cfg: number;
+  denoise: number;
+  samplerName: string;
+  scheduler: string;
+  negativePrompt: string;
+}
+
+/** The settings the last generation actually ran with, kept so the result can say so. */
+let imagePlaygroundResultSettings: { id: string; settings: ImageWorkflowSettings } | null = null;
+
+function readStoredImageOverrides(): ImageWorkflowOverrides | null {
+  try {
+    const raw = window.localStorage.getItem(IMAGE_PLAYGROUND_OVERRIDES_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return parsed as ImageWorkflowOverrides;
+  } catch {
+    return null;
+  }
+}
+
+function storeImageOverrides(overrides: ImageWorkflowOverrides | null): void {
+  try {
+    if (!overrides || Object.keys(overrides).length === 0) {
+      window.localStorage.removeItem(IMAGE_PLAYGROUND_OVERRIDES_KEY);
+    } else {
+      window.localStorage.setItem(IMAGE_PLAYGROUND_OVERRIDES_KEY, JSON.stringify(overrides));
+    }
+  } catch {
+    // Storage can be full or blocked; only the memory of these choices is then lost.
+  }
+}
+
+function imagePlaygroundAdvancedValues(): ImageAdvancedValues {
+  const payload = state.imagePlayground;
+  const workflow = payload?.workflow;
+  const values: ImageAdvancedValues = {
+    width: workflow?.width ?? 0,
+    height: workflow?.height ?? 0,
+    steps: workflow?.steps ?? 0,
+    cfg: workflow?.cfg ?? 0,
+    denoise: workflow?.denoise ?? 1,
+    samplerName: workflow?.samplerName ?? '',
+    scheduler: workflow?.scheduler ?? '',
+    negativePrompt: workflow?.negativePrompt ?? '',
+  };
+  const options = payload?.options;
+  const stored = readStoredImageOverrides();
+  if (!options || !stored) return values;
+  const limits = options.limits;
+  const fits = (value: unknown, bounds: { min: number; max: number }): value is number =>
+    typeof value === 'number' && Number.isFinite(value) && value >= bounds.min && value <= bounds.max;
+  const width = stored.width;
+  const height = stored.height;
+  if (fits(width, limits.width) && width % 8 === 0) values.width = width;
+  if (fits(height, limits.height) && height % 8 === 0) values.height = height;
+  if (fits(stored.steps, limits.steps)) values.steps = stored.steps;
+  if (fits(stored.cfg, limits.cfg)) values.cfg = stored.cfg;
+  if (fits(stored.denoise, limits.denoise)) values.denoise = stored.denoise;
+  if (typeof stored.samplerName === 'string' && options.samplers.includes(stored.samplerName)) {
+    values.samplerName = stored.samplerName;
+  }
+  if (typeof stored.scheduler === 'string' && options.schedulers.includes(stored.scheduler)) {
+    values.scheduler = stored.scheduler;
+  }
+  if (
+    typeof stored.negativePrompt === 'string' &&
+    stored.negativePrompt.length <= limits.negativePromptMax
+  ) {
+    values.negativePrompt = stored.negativePrompt;
+  }
+  return values;
+}
+
+function renderImagePlaygroundChips(): void {
+  const options = state.imagePlayground?.options;
+  if (!options) return;
+  renderResolutionChips(
+    imagePlaygroundResolutions,
+    options.resolutions,
+    imagePlaygroundWidth,
+    imagePlaygroundHeight,
+    () => {
+      persistImagePlaygroundAdvanced();
+      renderImagePlaygroundChips();
+    },
+  );
+}
+
+function renderImagePlaygroundAdvanced(): void {
+  const payload = state.imagePlayground;
+  if (!payload) {
+    imagePlaygroundAdvanced.hidden = true;
+    return;
+  }
+  const options = payload.options;
+  const limits = options.limits;
+  imagePlaygroundAdvanced.hidden = false;
+  imagePlaygroundAdvancedNote.textContent = options.listAvailable
+    ? `The bounds come from your ComfyUI and the ${WORKFLOW_FAMILY_LABELS[options.family]} model your admin saved.`
+    : `The sampler and scheduler lists could not be read${
+        options.listDetail ? ` — ${options.listDetail}` : ''
+      }, so the saved values are offered instead. Generation still works.`;
+  setNumberBounds(imagePlaygroundWidth, limits.width.min, limits.width.max, 8);
+  setNumberBounds(imagePlaygroundHeight, limits.height.min, limits.height.max, 8);
+  setNumberBounds(imagePlaygroundSteps, limits.steps.min, limits.steps.max, 1);
+  setNumberBounds(imagePlaygroundCfg, limits.cfg.min, limits.cfg.max, 0.1);
+  setNumberBounds(imagePlaygroundDenoise, limits.denoise.min, limits.denoise.max, 0.01);
+  imagePlaygroundNegative.maxLength = limits.negativePromptMax;
+  const values = imagePlaygroundAdvancedValues();
+  fillWorkflowSelect(imagePlaygroundSampler, options.samplers, values.samplerName);
+  fillWorkflowSelect(imagePlaygroundScheduler, options.schedulers, values.scheduler);
+  imagePlaygroundWidth.value = String(values.width);
+  imagePlaygroundHeight.value = String(values.height);
+  imagePlaygroundSteps.value = String(values.steps);
+  imagePlaygroundCfg.value = String(values.cfg);
+  imagePlaygroundDenoise.value = String(values.denoise);
+  imagePlaygroundNegative.value = values.negativePrompt;
+  syncNumberSlider(imagePlaygroundSteps, imagePlaygroundStepsRange);
+  syncNumberSlider(imagePlaygroundCfg, imagePlaygroundCfgRange);
+  syncNumberSlider(imagePlaygroundDenoise, imagePlaygroundDenoiseRange);
+  renderImagePlaygroundChips();
+  updateImagePlaygroundAdvancedState();
+}
+
+/** Per-request changes this panel adds to the admin's configuration, or null when it adds none. */
+function collectImageOverrides(): ImageWorkflowOverrides | null {
+  const workflow = state.imagePlayground?.workflow;
+  if (!workflow) return null;
+  const overrides: ImageWorkflowOverrides = {};
+  const width = Number(imagePlaygroundWidth.value);
+  const height = Number(imagePlaygroundHeight.value);
+  const steps = Number(imagePlaygroundSteps.value);
+  const cfg = Number(imagePlaygroundCfg.value);
+  const denoise = Number(imagePlaygroundDenoise.value);
+  if (Number.isFinite(width) && width !== workflow.width) overrides.width = width;
+  if (Number.isFinite(height) && height !== workflow.height) overrides.height = height;
+  if (Number.isFinite(steps) && steps !== workflow.steps) overrides.steps = steps;
+  if (Number.isFinite(cfg) && cfg !== workflow.cfg) overrides.cfg = cfg;
+  if (Number.isFinite(denoise) && denoise !== workflow.denoise) overrides.denoise = denoise;
+  if (imagePlaygroundSampler.value !== workflow.samplerName) {
+    overrides.samplerName = imagePlaygroundSampler.value;
+  }
+  if (imagePlaygroundScheduler.value !== workflow.scheduler) {
+    overrides.scheduler = imagePlaygroundScheduler.value;
+  }
+  if (imagePlaygroundNegative.value !== workflow.negativePrompt) {
+    overrides.negativePrompt = imagePlaygroundNegative.value;
+  }
+  return Object.keys(overrides).length > 0 ? overrides : null;
+}
+
+function updateImagePlaygroundAdvancedState(): void {
+  const custom = collectImageOverrides() !== null;
+  imagePlaygroundAdvancedState.textContent = custom ? 'Custom for this browser' : 'Admin defaults';
+  imagePlaygroundAdvancedState.classList.toggle('is-custom', custom);
+}
+
+function persistImagePlaygroundAdvanced(): void {
+  storeImageOverrides(collectImageOverrides());
+  updateImagePlaygroundAdvancedState();
+}
+
+/** The panel's own values, checked against the bounds the server published for them. */
+function imagePlaygroundAdvancedErrors(): string[] {
+  const payload = state.imagePlayground;
+  if (!payload) return [];
+  const limits = payload.options.limits;
+  const errors: string[] = [];
+  const whole = (
+    input: HTMLInputElement,
+    field: string,
+    bounds: { min: number; max: number },
+    multiple = 1,
+  ): void => {
+    const raw = input.value.trim();
+    if (raw === '' || !Number.isInteger(Number(raw))) {
+      errors.push(`${field} must be a whole number`);
+      return;
+    }
+    const value = Number(raw);
+    if (value < bounds.min || value > bounds.max) {
+      errors.push(`${field} must be from ${bounds.min} to ${bounds.max}`);
+      return;
+    }
+    if (multiple > 1 && value % multiple !== 0) {
+      errors.push(`${field} must be a multiple of ${multiple}`);
+    }
+  };
+  const decimal = (
+    input: HTMLInputElement,
+    field: string,
+    bounds: { min: number; max: number },
+  ): void => {
+    const raw = input.value.trim();
+    if (raw === '' || !Number.isFinite(Number(raw))) {
+      errors.push(`${field} must be a number`);
+      return;
+    }
+    const value = Number(raw);
+    if (value < bounds.min || value > bounds.max) {
+      errors.push(`${field} must be from ${bounds.min} to ${bounds.max}`);
+    }
+  };
+  whole(imagePlaygroundWidth, 'width', limits.width, 8);
+  whole(imagePlaygroundHeight, 'height', limits.height, 8);
+  const width = Number(imagePlaygroundWidth.value);
+  const height = Number(imagePlaygroundHeight.value);
+  if (Number.isInteger(width) && Number.isInteger(height) && width * height > limits.maxPixels) {
+    errors.push(
+      `${width} × ${height} is more pixels than this model can take (${limits.maxPixels.toLocaleString()} at most)`,
+    );
+  }
+  whole(imagePlaygroundSteps, 'steps', limits.steps);
+  decimal(imagePlaygroundCfg, 'cfg', limits.cfg);
+  decimal(imagePlaygroundDenoise, 'denoise', limits.denoise);
+  if (imagePlaygroundNegative.value.length > limits.negativePromptMax) {
+    errors.push(`negativePrompt must be ${limits.negativePromptMax} characters or fewer`);
+  }
+  return errors;
+}
+
+function resetImagePlaygroundAdvanced(): void {
+  storeImageOverrides(null);
+  renderImagePlaygroundAdvanced();
+  setImagePlaygroundStatus('Advanced settings reset to the admin defaults.');
+}
+
 function updateImagePlaygroundControls(): void {
   const available = state.imagePlayground?.generationAvailable === true;
   imagePlaygroundGenerate.disabled =
@@ -2237,6 +2639,30 @@ function updateImagePlaygroundControls(): void {
     : 'Generate';
   imagePlaygroundPrompt.disabled = state.imagePlaygroundGenerating;
   imagePlaygroundSeed.disabled = state.imagePlaygroundGenerating;
+  /* The advanced knobs are part of the request being sent, so they wait with the rest. */
+  const busy = state.imagePlaygroundGenerating;
+  for (const input of [
+    imagePlaygroundWidth,
+    imagePlaygroundHeight,
+    imagePlaygroundSteps,
+    imagePlaygroundCfg,
+    imagePlaygroundDenoise,
+    imagePlaygroundNegative,
+  ] as const) {
+    input.disabled = busy;
+  }
+  for (const select of [imagePlaygroundSampler, imagePlaygroundScheduler] as const) {
+    select.disabled = busy;
+  }
+  for (const slider of [
+    imagePlaygroundStepsRange,
+    imagePlaygroundCfgRange,
+    imagePlaygroundDenoiseRange,
+  ] as const) {
+    slider.disabled = busy;
+  }
+  imagePlaygroundAdvancedReset.disabled = busy;
+  imagePlaygroundResolutions.toggleAttribute('inert', busy);
   const count = state.imagePlayground?.galleryCount ?? 0;
   imagePlaygroundShuffle.disabled = count < 2;
   imagePlaygroundOpenGallery.disabled = count === 0;
@@ -2357,6 +2783,7 @@ function renderImagePlaygroundResult(): void {
     imagePlaygroundResultImage.alt = '';
     imagePlaygroundResultPrompt.textContent = '';
     imagePlaygroundResultMeta.textContent = '';
+    imagePlaygroundResultSettings = null;
     updateImagePlaygroundResultPromptDisclosure();
     return;
   }
@@ -2376,8 +2803,13 @@ function renderImagePlaygroundResult(): void {
   imagePlaygroundResultPrompt.textContent = image.prompt;
   imagePlaygroundResultPrompt.title = image.prompt;
   updateImagePlaygroundResultPromptDisclosure();
-  imagePlaygroundResultMeta.textContent =
-    `Seed ${image.seed} · ${image.workflowLabel} · ${image.width} × ${image.height}`;
+  const effective =
+    imagePlaygroundResultSettings?.id === image.id ? imagePlaygroundResultSettings.settings : null;
+  const meta = [`Seed ${image.seed}`, image.workflowLabel, `${image.width} × ${image.height}`];
+  if (effective) {
+    meta.push(`${effective.steps} steps`, `CFG ${effective.cfg}`, effective.samplerName);
+  }
+  imagePlaygroundResultMeta.textContent = meta.join(' · ');
   const saved = Boolean(image.savedAt);
   imagePlaygroundSave.disabled =
     saved || state.imagePlaygroundSaving || state.imagePlaygroundGenerating;
@@ -2564,6 +2996,7 @@ function renderImagePlaygroundBootstrap(): void {
   renderImagePlaygroundAvailability();
   renderImagePlaygroundRecent();
   updateImagePlaygroundControls();
+  renderImagePlaygroundAdvanced();
 }
 
 function renderImagePlaygroundFull(): void {
@@ -2676,7 +3109,9 @@ function resetImagePlaygroundClient(): void {
   state.imagePlayground = undefined;
   state.imagePlaygroundGallery = undefined;
   state.imagePlaygroundResult = undefined;
+  imagePlaygroundResultSettings = null;
   state.imagePlaygroundPromptExpanded = false;
+  imagePlaygroundAdvanced.hidden = true;
   state.adminImagePlayground = undefined;
   state.adminImageCheck = undefined;
   if (!imagePlaygroundPruneModal.hidden) closeModal(imagePlaygroundPruneModal);
@@ -2705,7 +3140,7 @@ function resetImagePlaygroundClient(): void {
   adminImageEnabled.checked = false;
   adminImageUrl.value = '';
   adminImageGalleryMax.value = '';
-  adminImageWorkflow.replaceChildren();
+  resetAdminImageWorkflowEditor();
   adminImageStatus.textContent = '';
   updateAdminImageCapabilityState();
   updateAdminImageBadge();
@@ -2746,22 +3181,36 @@ async function submitImagePlaygroundPrompt(): Promise<void> {
     }
   }
 
+  const advancedErrors = imagePlaygroundAdvancedErrors();
+  if (advancedErrors.length > 0) {
+    setImagePlaygroundStatus(advancedErrors.join('; '), true);
+    return;
+  }
+
   const epoch = state.imagePlaygroundEpoch;
   state.imagePlaygroundGenerating = true;
   setImagePlaygroundStatus('Generating an image…');
   updateImagePlaygroundControls();
   renderImagePlaygroundResult();
-  const body: { prompt: string; seed?: number } = {
+  const overrides = collectImageOverrides();
+  const body: { prompt: string; seed?: number; overrides?: ImageWorkflowOverrides } = {
     prompt: imagePlaygroundPrompt.value.trim(),
   };
   if (seed !== undefined) body.seed = seed;
+  if (overrides) body.overrides = overrides;
   try {
-    const response = await api<{ image: ImagePlaygroundImage }>('/api/image-playground/generate', {
+    const response = await api<{
+      image: ImagePlaygroundImage;
+      settings?: ImageWorkflowSettings;
+    }>('/api/image-playground/generate', {
       method: 'POST',
       body: JSON.stringify(body),
     });
     if (epoch !== state.imagePlaygroundEpoch) return;
     state.imagePlaygroundResult = response.image;
+    if (response.settings) {
+      imagePlaygroundResultSettings = { id: response.image.id, settings: response.settings };
+    }
     renderImagePlaygroundResult();
     setImagePlaygroundStatus(`Image generated with seed ${response.image.seed}. Save it to your gallery to keep it.`);
   } catch (error) {
@@ -13271,22 +13720,307 @@ function updateAdminImageBadge(): void {
   adminImageUrlBadge.title = check.detail;
 }
 
-function renderAdminImageWorkflow(workflow: ImageWorkflowSettings): void {
+/* ------------------------------------------------- admin workflow editor */
+
+/** What the server answers when asked what one checkpoint is. */
+interface AdminCheckpointInspect {
+  shape: CheckpointShape;
+  recommended: RecommendedSettings;
+  limits: ImageWorkflowLimits;
+  resolutions: ImageResolutionPreset[];
+  suggestedLabel: string;
+}
+
+/** The form's values as typed, so a rejected number is never quietly rewritten. */
+interface WorkflowDraft {
+  label: string;
+  templateId: string;
+  checkpoint: string;
+  vae: string;
+  width: string;
+  height: string;
+  steps: string;
+  cfg: string;
+  denoise: string;
+  clipSkip: string;
+  timeoutSeconds: string;
+  samplerName: string;
+  scheduler: string;
+  negativePrompt: string;
+}
+
+/** What the last checkpoint read learned. Lost on reload, because it belongs to the form, not the save. */
+let wfShape: CheckpointShape | null = null;
+let wfRecommended: RecommendedSettings | null = null;
+let wfLimits: ImageWorkflowLimits | null = null;
+let wfResolutions: ImageResolutionPreset[] | null = null;
+let wfSuggestedLabel = '';
+let wfDirty = false;
+let wfBusy = false;
+let wfTesting = false;
+let wfErrors: string[] = [];
+let wfCheckpointMatches: string[] = [];
+let wfCheckpointActive = -1;
+
+const adminImageWorkflowFields: Array<HTMLInputElement | HTMLTextAreaElement> = [
+  adminImageWorkflowName,
+  adminImageCheckpoint,
+  adminImageWidth,
+  adminImageHeight,
+  adminImageSteps,
+  adminImageCfg,
+  adminImageDenoise,
+  adminImageClipSkip,
+  adminImageTimeout,
+  adminImageNegative,
+];
+
+function setAdminImageWorkflowStatus(message: string, error = false): void {
+  adminImageWorkflowStatus.textContent = message;
+  adminImageWorkflowStatus.classList.toggle('error', error);
+}
+
+function workflowEditorLimits(): ImageWorkflowLimits | null {
+  return wfLimits ?? state.adminImagePlayground?.limits ?? null;
+}
+
+/** Put the current bounds on every box so a wrong value is caught before it is sent. */
+function applyWorkflowBounds(): void {
+  const limits = workflowEditorLimits();
+  if (!limits) return;
+  const ranges = state.adminImagePlayground?.resources?.ranges ?? {};
+  setNumberBounds(adminImageWidth, limits.width.min, limits.width.max, 8);
+  setNumberBounds(adminImageHeight, limits.height.min, limits.height.max, 8);
+  setNumberBounds(adminImageSteps, limits.steps.min, limits.steps.max, ranges.steps?.step ?? 1);
+  setNumberBounds(adminImageCfg, limits.cfg.min, limits.cfg.max, ranges.cfg?.step ?? 0.1);
+  setNumberBounds(
+    adminImageDenoise,
+    limits.denoise.min,
+    limits.denoise.max,
+    ranges.denoise?.step ?? 0.01,
+  );
+  setNumberBounds(adminImageClipSkip, limits.clipSkip.min, limits.clipSkip.max, 1);
+  setNumberBounds(adminImageTimeout, limits.timeoutSeconds.min, limits.timeoutSeconds.max, 1);
+  adminImageNegative.maxLength = limits.negativePromptMax;
+  syncNumberSlider(adminImageSteps, adminImageStepsRange);
+  syncNumberSlider(adminImageCfg, adminImageCfgRange);
+  syncNumberSlider(adminImageDenoise, adminImageDenoiseRange);
+  adminImageSizeNote.textContent =
+    `${limits.width.min}–${limits.width.max} wide by ${limits.height.min}–${limits.height.max} tall, ` +
+    `in multiples of 8, and at most ${limits.maxPixels.toLocaleString()} pixels in all.`;
+}
+
+function renderWorkflowChips(): void {
+  const presets = wfResolutions ?? state.adminImagePlayground?.options.resolutions ?? [];
+  renderResolutionChips(adminImageResolutions, presets, adminImageWidth, adminImageHeight, () => {
+    markWorkflowDirty();
+    renderWorkflowChips();
+  });
+}
+
+/** The form no longer matches what is saved. Test runs the saved values, so it must wait. */
+function markWorkflowDirty(): void {
+  wfDirty = true;
+  updateAdminImageWorkflowActions();
+}
+
+function updateAdminImageWorkflowActions(): void {
+  const blocked = !state.adminImagePlayground || wfBusy || wfTesting;
+  adminImageRefreshModels.disabled = blocked;
+  adminImageWorkflowSave.disabled = blocked || !wfDirty;
+  adminImageTestButton.disabled = blocked || wfDirty;
+  adminImageTestButton.title = wfDirty
+    ? 'Save first: Test generation runs the saved configuration, not what is on screen.'
+    : 'Run one generation with the saved configuration and store nothing.';
+  adminImageShapeReread.disabled = blocked || adminImageCheckpoint.value.trim() === '';
+  adminImageRecommendApply.disabled = blocked || !wfRecommended || wfShape?.supported === false;
+}
+
+function renderWorkflowShape(): void {
+  const shape = wfShape;
+  if (!shape) {
+    adminImageShapeBadge.className = 'ai-badge empty';
+    adminImageShapeBadge.textContent = 'Shape unknown';
+    adminImageShapeBadge.title = 'Choose a checkpoint, or press Re-read shape, to learn its shape.';
+    adminImageClipSkipHelp.textContent = 'SD 1.5 models are usually sampled with a clip skip of 2. SDXL models are usually left alone.';
+    adminImageRecommend.hidden = true;
+    return;
+  }
+  const family = WORKFLOW_FAMILY_LABELS[shape.family];
+  if (shape.supported) {
+    adminImageShapeBadge.className = `ai-badge ${shape.source === 'metadata' ? 'valid' : 'unknown'}`;
+    adminImageShapeBadge.textContent = `${family} · ${shape.width} × ${shape.height}`;
+  } else {
+    adminImageShapeBadge.className = 'ai-badge invalid';
+    adminImageShapeBadge.textContent = `${family} — no graph for this`;
+  }
+  adminImageShapeBadge.title =
+    shape.source === 'metadata'
+      ? 'Read out of the checkpoint file’s own metadata.'
+      : shape.source === 'filename'
+        ? 'Guessed from the file name; the metadata inside was not readable.'
+        : 'This build could not tell what this checkpoint is.';
+  adminImageClipSkipHelp.textContent =
+    shape.family === 'sd15' || shape.family === 'sd2'
+      ? `${family} models are usually sampled with a clip skip of 2.`
+      : `${family} models are usually left alone, which is 0.`;
+  renderWorkflowRecommend();
+}
+
+function renderWorkflowRecommend(): void {
+  const recommended = wfRecommended;
+  if (!recommended || !wfShape || !wfShape.supported) {
+    adminImageRecommend.hidden = true;
+    return;
+  }
+  adminImageRecommendText.textContent =
+    `${WORKFLOW_FAMILY_LABELS[wfShape.family]} is normally sampled at ${recommended.width} × ${recommended.height}, ` +
+    `${recommended.steps} steps, CFG ${recommended.cfg}, ${recommended.samplerName} with ${recommended.scheduler}, ` +
+    `clip skip ${recommended.clipSkip}.`;
+  adminImageRecommend.hidden = false;
+}
+
+/** Everything wrong with this configuration, said out loud instead of worked around. */
+function renderWorkflowIssues(): void {
+  const payload = state.adminImagePlayground;
+  if (!payload) {
+    adminImageWorkflowIssues.hidden = true;
+    return;
+  }
+  const problems = new Set<string>(wfErrors);
+  for (const issue of payload.issues) problems.add(issue);
+  if (wfShape && !wfShape.supported) {
+    problems.add(
+      `${wfShape.name} reads as ${WORKFLOW_FAMILY_LABELS[wfShape.family]}, which this build has no graph for. ` +
+        'Generating with it stops with an explanation. Choose an SDXL, SD 1.5 or SD 2.x checkpoint.',
+    );
+  }
+  const notes = new Set<string>();
+  for (const warning of wfShape?.warnings ?? []) notes.add(warning);
+  for (const warning of wfRecommended?.warnings ?? []) notes.add(warning);
+  if (!payload.resourcesStatus.ok) notes.add(payload.resourcesStatus.detail);
+  const items = [...problems, ...notes];
+  if (items.length === 0) {
+    adminImageWorkflowIssues.hidden = true;
+    return;
+  }
+  adminImageWorkflowIssues.hidden = false;
+  adminImageWorkflowIssues.classList.toggle('is-info', problems.size === 0);
+  const list = h('ul');
+  for (const item of items) list.append(h('li', undefined, item));
+  adminImageWorkflowIssues.replaceChildren(list);
+}
+
+function readWorkflowDraft(): WorkflowDraft {
+  return {
+    label: adminImageWorkflowName.value,
+    templateId: adminImageGraph.value,
+    checkpoint: adminImageCheckpoint.value,
+    vae: adminImageVae.value,
+    width: adminImageWidth.value,
+    height: adminImageHeight.value,
+    steps: adminImageSteps.value,
+    cfg: adminImageCfg.value,
+    denoise: adminImageDenoise.value,
+    clipSkip: adminImageClipSkip.value,
+    timeoutSeconds: adminImageTimeout.value,
+    samplerName: adminImageSampler.value,
+    scheduler: adminImageScheduler.value,
+    negativePrompt: adminImageNegative.value,
+  };
+}
+
+function writeWorkflowDraft(draft: WorkflowDraft): void {
+  adminImageWorkflowName.value = draft.label;
+  adminImageGraph.value = draft.templateId;
+  adminImageCheckpoint.value = draft.checkpoint;
+  adminImageVae.value = draft.vae;
+  adminImageWidth.value = draft.width;
+  adminImageHeight.value = draft.height;
+  adminImageSteps.value = draft.steps;
+  adminImageCfg.value = draft.cfg;
+  adminImageDenoise.value = draft.denoise;
+  adminImageClipSkip.value = draft.clipSkip;
+  adminImageTimeout.value = draft.timeoutSeconds;
+  adminImageSampler.value = draft.samplerName;
+  adminImageScheduler.value = draft.scheduler;
+  adminImageNegative.value = draft.negativePrompt;
+  syncNumberSlider(adminImageSteps, adminImageStepsRange);
+  syncNumberSlider(adminImageCfg, adminImageCfgRange);
+  syncNumberSlider(adminImageDenoise, adminImageDenoiseRange);
+}
+
+function profileDraft(profile: ImageWorkflowProfile): WorkflowDraft {
+  return {
+    label: profile.label,
+    templateId: profile.templateId,
+    checkpoint: profile.checkpoint,
+    vae: profile.vae,
+    width: String(profile.width),
+    height: String(profile.height),
+    steps: String(profile.steps),
+    cfg: String(profile.cfg),
+    denoise: String(profile.denoise),
+    clipSkip: String(profile.clipSkip),
+    timeoutSeconds: String(profile.timeoutSeconds),
+    samplerName: profile.samplerName,
+    scheduler: profile.scheduler,
+    negativePrompt: profile.negativePrompt,
+  };
+}
+
+/** Draw the editor from the saved payload, keeping any edits the admin has already typed. */
+function renderAdminImageWorkflow(): void {
+  const payload = state.adminImagePlayground;
+  if (!payload) {
+    resetAdminImageWorkflowEditor();
+    return;
+  }
+  const typed = wfDirty ? readWorkflowDraft() : null;
+  wfShape = payload.shape;
+  wfRecommended = payload.recommended;
+  wfLimits = payload.limits;
+  wfResolutions = null;
+  wfSuggestedLabel = payload.profile.label;
+  adminImageGraph.replaceChildren();
+  for (const template of payload.templates) {
+    const option = document.createElement('option');
+    option.value = template.id;
+    option.textContent = template.label;
+    adminImageGraph.append(option);
+  }
+  fillWorkflowSelect(adminImageSampler, payload.options.samplers, payload.profile.samplerName);
+  fillWorkflowSelect(adminImageScheduler, payload.options.schedulers, payload.profile.scheduler);
+  fillWorkflowSelect(adminImageVae, payload.resources?.vaes ?? [], payload.profile.vae, {
+    value: '',
+    label: WORKFLOW_VAE_DEFAULT,
+  });
+  applyWorkflowBounds();
+  writeWorkflowDraft(typed ?? profileDraft(payload.profile));
+  renderWorkflowChips();
+  renderWorkflowShape();
+  renderWorkflowIssues();
+  renderAdminWorkflowFacts();
+  updateAdminImageWorkflowActions();
+}
+
+/** The parts of a generation this build fixes, shown so nobody hunts for a missing control. */
+function renderAdminWorkflowFacts(): void {
+  const payload = state.adminImagePlayground;
   adminImageWorkflow.replaceChildren();
+  if (!payload) return;
+  const workflow = payload.workflow;
+  const graph = payload.templates.find((entry) => entry.id === workflow.templateId);
   const rows: Array<[string, string]> = [
-    ['ComfyUI workflow', `${workflow.label} (${workflow.name})`],
-    ['Model', workflow.modelName],
-    ['VAE', workflow.vaeName],
-    ['Resolution', `${workflow.width} × ${workflow.height}`],
-    ['Steps', String(workflow.steps)],
-    ['CFG', String(workflow.cfg)],
-    ['Sampler', workflow.samplerName],
-    ['Scheduler', workflow.scheduler],
-    ['Denoise', String(workflow.denoise)],
-    ['Negative prompt', workflow.negativePrompt],
+    ['Graph', `${graph?.label ?? workflow.templateId} (${workflow.templateId})`],
     ['Seed range', `${workflow.seedMin}–${workflow.seedMax}`],
-    ['Output', workflow.outputFormat],
-    ['Timeout', `${workflow.timeoutSeconds} seconds`],
+    ['Output', `${workflow.outputFormat}, kept until the gallery expires it`],
+    [
+      'Model list',
+      payload.resources
+        ? `${payload.resourcesStatus.detail} Read ${formatDateTime(payload.resources.fetchedAt)}.`
+        : payload.resourcesStatus.detail,
+    ],
   ];
   for (const [label, value] of rows) {
     const term = document.createElement('dt');
@@ -13295,6 +14029,445 @@ function renderAdminImageWorkflow(workflow: ImageWorkflowSettings): void {
     detail.textContent = value;
     adminImageWorkflow.append(term, detail);
   }
+}
+
+/** The checkpoint box is a combobox: it offers the server's own list and still accepts a typed name. */
+function renderCheckpointOptions(open: boolean): void {
+  const payload = state.adminImagePlayground;
+  const list = payload?.resources?.checkpoints ?? [];
+  const typed = adminImageCheckpoint.value.trim();
+  const query = typed.toLowerCase();
+  wfCheckpointMatches = list
+    .filter((name) => query === '' || name.toLowerCase().includes(query))
+    .slice(0, 80);
+  if (wfCheckpointActive >= wfCheckpointMatches.length) wfCheckpointActive = wfCheckpointMatches.length - 1;
+  adminImageCheckpointMenu.replaceChildren();
+  wfCheckpointMatches.forEach((name, index) => {
+    const option = h('button', 'wf-combo-option');
+    option.type = 'button';
+    option.setAttribute('role', 'option');
+    option.setAttribute('aria-selected', index === wfCheckpointActive ? 'true' : 'false');
+    if (index === wfCheckpointActive) option.classList.add('is-active');
+    if (name === typed) option.classList.add('is-current');
+    const copy = h('span', 'wf-combo-copy');
+    copy.append(h('span', 'wf-combo-name', name));
+    if (name === typed) copy.append(h('span', 'wf-combo-meta', 'in use'));
+    option.append(copy);
+    option.addEventListener('mousedown', (event) => event.preventDefault());
+    option.addEventListener('click', (event) => {
+      event.stopPropagation();
+      void chooseAdminCheckpoint(name);
+    });
+    adminImageCheckpointMenu.append(option);
+  });
+  if (open && wfCheckpointMatches.length === 0) {
+    adminImageCheckpointMenu.append(
+      h(
+        'p',
+        'wf-combo-empty',
+        list.length === 0
+          ? 'No checkpoints were read from this ComfyUI yet. Press Refresh models.'
+          : `Nothing in models/checkpoints matches “${typed}”.`,
+      ),
+    );
+  }
+  adminImageCheckpointMenu.hidden = !open;
+  adminImageCheckpoint.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+function moveCheckpointSelection(direction: number): void {
+  if (wfCheckpointMatches.length === 0) return;
+  const next = wfCheckpointActive + direction;
+  wfCheckpointActive =
+    next < 0 ? wfCheckpointMatches.length - 1 : next >= wfCheckpointMatches.length ? 0 : next;
+  renderCheckpointOptions(true);
+  const option = adminImageCheckpointMenu.children[wfCheckpointActive];
+  if (option instanceof HTMLElement) option.scrollIntoView({ block: 'nearest' });
+}
+
+async function chooseAdminCheckpoint(name: string): Promise<void> {
+  adminImageCheckpoint.value = name;
+  wfCheckpointActive = -1;
+  renderCheckpointOptions(false);
+  markWorkflowDirty();
+  await inspectAdminCheckpoint(name);
+}
+
+/**
+ * Ask the server what shape one checkpoint has. Nothing is written into the knobs here: the
+ * admin reads the recommendation and decides, because quietly rewriting a working
+ * configuration is the failure this screen exists to avoid.
+ */
+async function inspectAdminCheckpoint(name: string, refresh = false): Promise<void> {
+  const checkpoint = name.trim();
+  if (!checkpoint) {
+    wfShape = null;
+    wfRecommended = null;
+    wfLimits = null;
+    wfResolutions = null;
+    adminImageCheckpointNote.textContent = '';
+    renderWorkflowShape();
+    applyWorkflowBounds();
+    renderWorkflowChips();
+    renderWorkflowIssues();
+    updateAdminImageWorkflowActions();
+    return;
+  }
+  wfBusy = true;
+  updateAdminImageWorkflowActions();
+  adminImageCheckpointNote.textContent = `Reading ${checkpoint}…`;
+  try {
+    const response = await api<AdminCheckpointInspect>('/api/admin/image-playground/inspect', {
+      method: 'POST',
+      body: JSON.stringify({ checkpoint, ...(refresh ? { refresh: true } : {}) }),
+    });
+    wfShape = response.shape;
+    wfRecommended = response.recommended;
+    wfLimits = response.limits;
+    wfResolutions = response.resolutions;
+    const typed = adminImageWorkflowName.value.trim();
+    const saved = state.adminImagePlayground?.profile.label ?? '';
+    if (typed === '' || typed === saved || typed === wfSuggestedLabel) {
+      adminImageWorkflowName.value = response.suggestedLabel;
+    }
+    wfSuggestedLabel = response.suggestedLabel;
+    adminImageCheckpointNote.textContent =
+      response.shape.source === 'metadata'
+        ? 'Shape read out of the checkpoint file’s own metadata.'
+        : response.shape.source === 'filename'
+          ? 'Shape guessed from the file name; the metadata inside was not readable.'
+          : 'This build could not tell what this checkpoint is.';
+    applyWorkflowBounds();
+    renderWorkflowChips();
+    renderWorkflowShape();
+    renderWorkflowIssues();
+    setAdminImageWorkflowStatus(
+      response.shape.supported
+        ? `${checkpoint} reads as ${WORKFLOW_FAMILY_LABELS[response.shape.family]} at ${response.shape.width} × ${response.shape.height}. Press Save workflow to make it live.`
+        : `${checkpoint} reads as ${WORKFLOW_FAMILY_LABELS[response.shape.family]}, which this build cannot run.`,
+      !response.shape.supported,
+    );
+  } catch (error) {
+    wfShape = null;
+    wfRecommended = null;
+    adminImageCheckpointNote.textContent =
+      'Shape unknown, so the bounds stay as they are. You can still save; generation will report the real reason.';
+    renderWorkflowShape();
+    renderWorkflowIssues();
+    setAdminImageWorkflowStatus(
+      error instanceof Error ? error.message : 'the checkpoint shape could not be read',
+      true,
+    );
+  } finally {
+    wfBusy = false;
+    updateAdminImageWorkflowActions();
+  }
+}
+
+function applyRecommendedWorkflowSettings(): void {
+  const recommended = wfRecommended;
+  if (!recommended) return;
+  adminImageWidth.value = String(recommended.width);
+  adminImageHeight.value = String(recommended.height);
+  adminImageSteps.value = String(recommended.steps);
+  adminImageCfg.value = String(recommended.cfg);
+  adminImageClipSkip.value = String(recommended.clipSkip);
+  adminImageNegative.value = recommended.negativePrompt;
+  const options = state.adminImagePlayground?.options;
+  if (options?.samplers.includes(recommended.samplerName)) {
+    adminImageSampler.value = recommended.samplerName;
+  }
+  if (options?.schedulers.includes(recommended.scheduler)) {
+    adminImageScheduler.value = recommended.scheduler;
+  }
+  syncNumberSlider(adminImageSteps, adminImageStepsRange);
+  syncNumberSlider(adminImageCfg, adminImageCfgRange);
+  renderWorkflowChips();
+  renderWorkflowIssues();
+  markWorkflowDirty();
+  setAdminImageWorkflowStatus(
+    'The recommended values are in the form. Press Save workflow to make them live.',
+  );
+}
+
+function resetAdminNegativePrompt(): void {
+  adminImageNegative.value = state.adminImagePlayground?.options.negativeDefault ?? '';
+  markWorkflowDirty();
+  setAdminImageWorkflowStatus('The usual negative prompt is back in the box. Press Save workflow to keep it.');
+}
+
+function clearWorkflowFieldErrors(): void {
+  for (const field of adminImageWorkflowFields) field.classList.remove('wf-field-error');
+}
+
+/**
+ * The checks the server will run, done here too so the offending box can be marked. The
+ * server still has the last word; this only saves a round trip and points at the box.
+ */
+function validateWorkflowDraft(): string[] {
+  const limits = workflowEditorLimits();
+  if (!limits) return [];
+  const errors: string[] = [];
+  const marks: Array<[HTMLInputElement | HTMLTextAreaElement, string]> = [];
+  const whole = (
+    input: HTMLInputElement,
+    field: string,
+    bounds: { min: number; max: number },
+    multiple = 1,
+  ): void => {
+    const raw = input.value.trim();
+    if (raw === '' || !Number.isInteger(Number(raw))) {
+      errors.push(`${field} must be a whole number`);
+      marks.push([input, field]);
+      return;
+    }
+    const value = Number(raw);
+    if (value < bounds.min || value > bounds.max) {
+      errors.push(`${field} must be from ${bounds.min} to ${bounds.max}`);
+      marks.push([input, field]);
+      return;
+    }
+    if (multiple > 1 && value % multiple !== 0) {
+      errors.push(`${field} must be a multiple of ${multiple}`);
+      marks.push([input, field]);
+    }
+  };
+  const decimal = (
+    input: HTMLInputElement,
+    field: string,
+    bounds: { min: number; max: number },
+  ): void => {
+    const raw = input.value.trim();
+    if (raw === '' || !Number.isFinite(Number(raw))) {
+      errors.push(`${field} must be a number`);
+      marks.push([input, field]);
+      return;
+    }
+    const value = Number(raw);
+    if (value < bounds.min || value > bounds.max) {
+      errors.push(`${field} must be from ${bounds.min} to ${bounds.max}`);
+      marks.push([input, field]);
+    }
+  };
+  if (adminImageWorkflowName.value.trim() === '') {
+    errors.push('a name is required');
+    marks.push([adminImageWorkflowName, 'label']);
+  }
+  if (adminImageCheckpoint.value.trim() === '') {
+    errors.push('a checkpoint is required');
+    marks.push([adminImageCheckpoint, 'checkpoint']);
+  }
+  whole(adminImageWidth, 'width', limits.width, 8);
+  whole(adminImageHeight, 'height', limits.height, 8);
+  const width = Number(adminImageWidth.value);
+  const height = Number(adminImageHeight.value);
+  if (Number.isInteger(width) && Number.isInteger(height) && width * height > limits.maxPixels) {
+    errors.push(
+      `${width} × ${height} is more pixels than this model can take (${limits.maxPixels.toLocaleString()} at most)`,
+    );
+    marks.push([adminImageWidth, 'width']);
+  }
+  whole(adminImageSteps, 'steps', limits.steps);
+  decimal(adminImageCfg, 'cfg', limits.cfg);
+  decimal(adminImageDenoise, 'denoise', limits.denoise);
+  whole(adminImageClipSkip, 'clipSkip', limits.clipSkip);
+  whole(adminImageTimeout, 'timeoutSeconds', limits.timeoutSeconds);
+  if (adminImageNegative.value.length > limits.negativePromptMax) {
+    errors.push(`negativePrompt must be ${limits.negativePromptMax} characters or fewer`);
+    marks.push([adminImageNegative, 'negativePrompt']);
+  }
+  clearWorkflowFieldErrors();
+  for (const [input] of marks) input.classList.add('wf-field-error');
+  return errors;
+}
+
+async function saveAdminImageWorkflow(): Promise<void> {
+  if (wfBusy || wfTesting) return;
+  const local = validateWorkflowDraft();
+  if (local.length > 0) {
+    wfErrors = local;
+    renderWorkflowIssues();
+    setAdminImageWorkflowStatus(local[0] ?? 'the form needs fixing', true);
+    return;
+  }
+  const draft = readWorkflowDraft();
+  wfBusy = true;
+  wfErrors = [];
+  clearWorkflowFieldErrors();
+  updateAdminImageWorkflowActions();
+  setAdminImageWorkflowStatus('Saving the workflow…');
+  try {
+    const response = await api<ImagePlaygroundAdminPayload & { warnings?: string[] }>(
+      '/api/admin/image-playground/workflow',
+      {
+        method: 'PATCH',
+        body: JSON.stringify({
+          label: draft.label,
+          templateId: draft.templateId,
+          checkpoint: draft.checkpoint,
+          vae: draft.vae,
+          width: Number(draft.width),
+          height: Number(draft.height),
+          steps: Number(draft.steps),
+          cfg: Number(draft.cfg),
+          denoise: Number(draft.denoise),
+          clipSkip: Number(draft.clipSkip),
+          timeoutSeconds: Number(draft.timeoutSeconds),
+          samplerName: draft.samplerName,
+          scheduler: draft.scheduler,
+          negativePrompt: draft.negativePrompt,
+        }),
+      },
+    );
+    state.adminImagePlayground = response;
+    wfDirty = false;
+    wfShape = response.shape;
+    wfRecommended = response.recommended;
+    wfLimits = response.limits;
+    renderAdminImageWorkflow();
+    const warnings = response.warnings ?? [];
+    setAdminImageWorkflowStatus(
+      warnings.length > 0
+        ? `Saved. ${warnings[0] ?? ''} Read the list above before generating.`
+        : 'Saved. Every generation now runs with these values.',
+      warnings.length > 0,
+    );
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 400) {
+      wfErrors = workflowErrorList(error.payload, error.message);
+      renderWorkflowIssues();
+      setAdminImageWorkflowStatus(wfErrors[0] ?? 'the server refused this workflow', true);
+    } else {
+      setAdminImageWorkflowStatus(
+        error instanceof Error ? error.message : 'the workflow could not be saved',
+        true,
+      );
+    }
+    handleApiError(error, 'could not save the image workflow');
+  } finally {
+    wfBusy = false;
+    updateAdminImageWorkflowActions();
+  }
+}
+
+/**
+ * The server refuses a workflow with every problem at once, joined into one sentence. Split
+ * it back up so each one gets its own line, and fall back to the message when the body says
+ * nothing more.
+ */
+function workflowErrorList(body: unknown, message: string): string[] {
+  if (body && typeof body === 'object') {
+    const record = body as Record<string, unknown>;
+    if (Array.isArray(record.errors)) {
+      const list = record.errors.filter((entry): entry is string => typeof entry === 'string');
+      if (list.length > 0) return list;
+    }
+  }
+  return message
+    .split('; ')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== '');
+}
+
+async function refreshAdminImageModels(): Promise<void> {
+  if (wfBusy || wfTesting) return;
+  wfBusy = true;
+  updateAdminImageWorkflowActions();
+  setAdminImageWorkflowStatus('Reading the models and samplers this ComfyUI offers…');
+  try {
+    const response = await api<ImagePlaygroundAdminPayload>('/api/admin/image-playground/resources', {
+      method: 'POST',
+      body: JSON.stringify({ refresh: true }),
+    });
+    state.adminImagePlayground = response;
+    renderAdminImageWorkflow();
+    const resources = response.resources;
+    setAdminImageWorkflowStatus(
+      resources
+        ? `Read ${resources.checkpoints.length} checkpoint${resources.checkpoints.length === 1 ? '' : 's'}, ` +
+            `${resources.samplers.length} samplers and ${resources.schedulers.length} schedulers.` +
+            (resources.issues.length > 0 ? ` ${resources.issues[0] ?? ''}` : '')
+        : 'This ComfyUI still will not say what it offers.',
+      !response.resourcesStatus.ok,
+    );
+  } catch (error) {
+    setAdminImageWorkflowStatus(
+      error instanceof Error ? error.message : 'the model list could not be read',
+      true,
+    );
+    handleApiError(error, 'could not read the model list');
+  } finally {
+    wfBusy = false;
+    updateAdminImageWorkflowActions();
+  }
+}
+
+/** One real generation through the saved configuration, with nothing stored. */
+async function testAdminImageWorkflow(): Promise<void> {
+  if (wfBusy || wfTesting || wfDirty) return;
+  wfTesting = true;
+  updateAdminImageWorkflowActions();
+  adminImageTestButton.textContent = 'Testing…';
+  setAdminImageWorkflowStatus('Generating a test image… this can take a minute.');
+  try {
+    const response = await api<{ test: ImageWorkflowTestResult }>(
+      '/api/admin/image-playground/test',
+      { method: 'POST', body: JSON.stringify({}) },
+    );
+    const test = response.test;
+    const seconds = (test.ms / 1000).toFixed(1);
+    setAdminImageWorkflowStatus(
+      test.ok
+        ? `${test.detail} (${seconds}s${test.width && test.height ? `, ${test.width} × ${test.height}` : ''})`
+        : `${test.detail} (${seconds}s)`,
+      !test.ok,
+    );
+  } catch (error) {
+    setAdminImageWorkflowStatus(
+      error instanceof Error ? error.message : 'the test generation could not run',
+      true,
+    );
+    handleApiError(error, 'the test generation could not run');
+  } finally {
+    wfTesting = false;
+    adminImageTestButton.textContent = 'Test generation';
+    updateAdminImageWorkflowActions();
+  }
+}
+
+/** Drop everything the editor learned, so a signed-out admin never sees another installation. */
+function resetAdminImageWorkflowEditor(): void {
+  wfShape = null;
+  wfRecommended = null;
+  wfLimits = null;
+  wfResolutions = null;
+  wfSuggestedLabel = '';
+  wfDirty = false;
+  wfBusy = false;
+  wfTesting = false;
+  wfErrors = [];
+  wfCheckpointMatches = [];
+  wfCheckpointActive = -1;
+  adminImageWorkflow.replaceChildren();
+  adminImageWorkflowName.value = '';
+  adminImageCheckpoint.value = '';
+  adminImageCheckpointNote.textContent = '';
+  adminImageNegative.value = '';
+  adminImageResolutions.replaceChildren();
+  adminImageGraph.replaceChildren();
+  adminImageSampler.replaceChildren();
+  adminImageScheduler.replaceChildren();
+  adminImageVae.replaceChildren();
+  adminImageCheckpointMenu.replaceChildren();
+  adminImageCheckpointMenu.hidden = true;
+  adminImageRecommend.hidden = true;
+  adminImageWorkflowIssues.hidden = true;
+  adminImageWorkflowStatus.textContent = '';
+  adminImageShapeBadge.className = 'ai-badge empty';
+  adminImageShapeBadge.textContent = 'Shape unknown';
+  adminImageTestButton.textContent = 'Test generation';
+  clearWorkflowFieldErrors();
+  updateAdminImageWorkflowActions();
 }
 
 function renderAdminImagePlayground(): void {
@@ -13306,7 +14479,7 @@ function renderAdminImagePlayground(): void {
   adminImageGalleryMax.value = String(payload.settings.galleryMax);
   updateAdminImageCapabilityState();
   updateAdminImageBadge();
-  renderAdminImageWorkflow(payload.workflow);
+  renderAdminImageWorkflow();
 }
 
 async function loadAdminImagePlayground(): Promise<void> {
@@ -14982,6 +16155,27 @@ imagePlaygroundForm.addEventListener('submit', (event) => {
   void submitImagePlaygroundPrompt();
 });
 imagePlaygroundPrompt.addEventListener('input', updateImagePlaygroundCounter);
+for (const input of [
+  imagePlaygroundWidth,
+  imagePlaygroundHeight,
+  imagePlaygroundSteps,
+  imagePlaygroundCfg,
+  imagePlaygroundDenoise,
+  imagePlaygroundNegative,
+] as const) {
+  input.addEventListener('input', persistImagePlaygroundAdvanced);
+}
+for (const select of [imagePlaygroundSampler, imagePlaygroundScheduler] as const) {
+  select.addEventListener('change', persistImagePlaygroundAdvanced);
+}
+bindNumberSlider(imagePlaygroundSteps, imagePlaygroundStepsRange, persistImagePlaygroundAdvanced);
+bindNumberSlider(imagePlaygroundCfg, imagePlaygroundCfgRange, persistImagePlaygroundAdvanced);
+bindNumberSlider(
+  imagePlaygroundDenoise,
+  imagePlaygroundDenoiseRange,
+  persistImagePlaygroundAdvanced,
+);
+imagePlaygroundAdvancedReset.addEventListener('click', resetImagePlaygroundAdvanced);
 imagePlaygroundSave.addEventListener('click', () => void saveImagePlaygroundPreview());
 imagePlaygroundPromptToggle.addEventListener('click', () => {
   state.imagePlaygroundPromptExpanded = !state.imagePlaygroundPromptExpanded;
@@ -15350,6 +16544,72 @@ adminImageUrl.addEventListener('input', () => {
 adminImageGalleryMax.addEventListener('input', () => setAdminImageStatus(''));
 adminImageCheckButton.addEventListener('click', () => void checkAdminImageService());
 adminImageSave.addEventListener('click', () => void saveAdminImagePlayground());
+/* The workflow editor: any edit marks it unsaved, and the checkpoint box offers the server's list. */
+for (const field of adminImageWorkflowFields) {
+  field.addEventListener('input', () => {
+    wfErrors = [];
+    clearWorkflowFieldErrors();
+    markWorkflowDirty();
+    renderWorkflowIssues();
+  });
+}
+for (const select of [
+  adminImageGraph,
+  adminImageSampler,
+  adminImageScheduler,
+  adminImageVae,
+] as const) {
+  select.addEventListener('change', () => {
+    wfErrors = [];
+    clearWorkflowFieldErrors();
+    markWorkflowDirty();
+    renderWorkflowIssues();
+  });
+}
+for (const input of [adminImageWidth, adminImageHeight] as const) {
+  input.addEventListener('input', renderWorkflowChips);
+}
+bindNumberSlider(adminImageSteps, adminImageStepsRange, markWorkflowDirty);
+bindNumberSlider(adminImageCfg, adminImageCfgRange, markWorkflowDirty);
+bindNumberSlider(adminImageDenoise, adminImageDenoiseRange, markWorkflowDirty);
+adminImageCheckpoint.addEventListener('focus', () => renderCheckpointOptions(true));
+adminImageCheckpoint.addEventListener('click', () => renderCheckpointOptions(true));
+adminImageCheckpoint.addEventListener('input', () => {
+  wfCheckpointActive = -1;
+  renderCheckpointOptions(true);
+});
+adminImageCheckpoint.addEventListener('blur', () => {
+  renderCheckpointOptions(false);
+  const typed = adminImageCheckpoint.value.trim();
+  if (typed !== '' && typed !== wfShape?.name) void inspectAdminCheckpoint(typed);
+});
+adminImageCheckpoint.addEventListener('keydown', (event) => {
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    moveCheckpointSelection(1);
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    moveCheckpointSelection(-1);
+  } else if (event.key === 'Enter') {
+    const picked = wfCheckpointActive >= 0 ? wfCheckpointMatches[wfCheckpointActive] : undefined;
+    if (picked) {
+      event.preventDefault();
+      void chooseAdminCheckpoint(picked);
+    } else {
+      renderCheckpointOptions(false);
+    }
+  } else if (event.key === 'Escape') {
+    renderCheckpointOptions(false);
+  }
+});
+adminImageRefreshModels.addEventListener('click', () => void refreshAdminImageModels());
+adminImageWorkflowSave.addEventListener('click', () => void saveAdminImageWorkflow());
+adminImageTestButton.addEventListener('click', () => void testAdminImageWorkflow());
+adminImageShapeReread.addEventListener('click', () =>
+  void inspectAdminCheckpoint(adminImageCheckpoint.value, true),
+);
+adminImageRecommendApply.addEventListener('click', applyRecommendedWorkflowSettings);
+adminImageNegativeReset.addEventListener('click', resetAdminNegativePrompt);
 for (const input of [
   adminCommunityEnabled,
   adminCommunityMembers,

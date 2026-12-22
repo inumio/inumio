@@ -24,7 +24,12 @@ import {
   generateImage,
   ImageGenerationError,
 } from '../src/image-playground/generate.js';
-import { imageWorkflowSettings } from '../src/image-playground/workflows.js';
+import {
+  DEFAULT_WORKFLOW_PROFILE,
+  SEED_MAX,
+  effectiveWorkflowSettings,
+} from '../src/image-playground/profile.js';
+import { defaultWorkflowTemplate } from '../src/image-playground/templates.js';
 import { sampleRecentImages } from '../src/image-playground/sampling.js';
 import type {
   ImagePlaygroundAdminPayload,
@@ -760,6 +765,8 @@ test('a generation network failure is reported as a short image-service message'
       baseUrl: 'http://image-service.test',
       prompt: 'a quiet harbour',
       seed: 1,
+      template: defaultWorkflowTemplate(),
+      settings: effectiveWorkflowSettings(DEFAULT_WORKFLOW_PROFILE, defaultWorkflowTemplate()),
       fetchImpl: (async () => {
         throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
       }) as unknown as typeof fetch,
@@ -1036,11 +1043,12 @@ test('the randomized recent selection always includes the newest and stays insid
   assert.deepEqual(small.sort(), [1, 2]);
   assert.equal(sampleRecentImages([], 8, 30).length, 0);
 
-  const metadata = imageWorkflowSettings();
-  assert.equal(metadata.name, 'realvisxl-v5-1024');
-  assert.equal(metadata.width, 1024);
-  assert.equal(metadata.height, 1024);
-  assert.equal(metadata.steps, 30);
-  assert.equal(metadata.cfg, 7);
-  assert.equal(metadata.seedMax, 2_147_483_647);
+  const profile = DEFAULT_WORKFLOW_PROFILE;
+  assert.equal(profile.id, 'realvisxl-v5-1024');
+  assert.equal(profile.checkpoint, 'RealVisXL_V5.0_fp16.safetensors');
+  assert.equal(profile.width, 1024);
+  assert.equal(profile.height, 1024);
+  assert.equal(profile.steps, 30);
+  assert.equal(profile.cfg, 7);
+  assert.equal(SEED_MAX, 2_147_483_647);
 });

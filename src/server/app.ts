@@ -190,7 +190,10 @@ import {
   IMAGE_PREVIEW_TTL_MS,
   type ImageRow,
 } from '../image-playground/store.js';
-import type { ImagePlaygroundImage } from '../shared/image-playground.js';
+import type {
+  ImagePlaygroundAdminPayload,
+  ImagePlaygroundImage,
+} from '../shared/image-playground.js';
 import {
   COMMUNITY_GALLERY_MAX_DEFAULT,
   COMMUNITY_GALLERY_MAX_LIMIT,
@@ -236,7 +239,26 @@ import {
   type CommunityGalleryListingRow,
 } from '../community-gallery/store.js';
 import { generateImage, ImageGenerationError } from '../image-playground/generate.js';
-import { imageWorkflowSettings } from '../image-playground/workflows.js';
+import {
+  invalidateComfyResources,
+  peekResources,
+  peekShape,
+  recommendFor,
+  resourcesWithin,
+  shapesWithin,
+} from '../image-playground/comfy.js';
+import {
+  applyWorkflowOverrides,
+  effectiveLimits,
+  missingCheckpointProblem,
+  modelNameProblem,
+  resolutionPresets,
+  resolveWorkflowProfile,
+  saveWorkflowProfile,
+  suggestLabel,
+  workflowOptions,
+} from '../image-playground/profile.js';
+import { ImageWorkflowError, WORKFLOW_TEMPLATES } from '../image-playground/templates.js';
 import { sampleRecentImages } from '../image-playground/sampling.js';
 import { adminModelState } from '../ai/models.js';
 import {
@@ -872,6 +894,8 @@ export async function createApp(
   const imagePlaygroundRoot = path.join(config.uploadsDir, IMAGE_PLAYGROUND_DIRECTORY);
   fs.mkdirSync(imagePlaygroundRoot, { recursive: true, mode: 0o700 });
   const activeImageGenerations = new Set<string>();
+  /** The admin test generation is single-flight too, and separate from member quotas. */
+  let activeImageTestGeneration = false;
   const realtime = createRealtime(db, config);
   const gatePath = config.updateGatePath;
   const gateActive = (): boolean => {
@@ -1272,6 +1296,77 @@ export async function createApp(
         votes.get(row.id) ?? emptyCommunityGalleryVotes(),
       ),
     );
+  }
+
+  /**
+   * Everything the Image Playground admin page shows. The model list and the selected
+   * checkpoint's shape are read through a cache with a time budget, so the page always
+   * answers — with the reason stated — even when ComfyUI is down.
+   */
+  async function imagePlaygroundAdminPayload(): Promise<ImagePlaygroundAdminPayload> {
+    const settings = getImagePlaygroundSettings(db, config.image);
+    const reason = generationUnavailableReason(settings);
+    const resolved = resolveWorkflowProfile(db);
+    let resources: Awaited<ReturnType<typeof resourcesWithin>>['value'] = null;
+    let resourcesDetail = '';
+    let shape: Awaited<ReturnType<typeof shapesWithin>>['value'] = null;
+    if (settings.comfyUrl) {
+      const [resourceRead, shapeRead] = await Promise.all([
+        resourcesWithin(settings.comfyUrl, 2500),
+        shapesWithin(settings.comfyUrl, resolved.profile.checkpoint, 2500),
+      ]);
+      resources = resourceRead.value;
+      shape = shapeRead.value;
+      resourcesDetail = resourceRead.detail;
+    } else {
+      resourcesDetail = 'the ComfyUI service URL is not configured';
+    }
+    const options = workflowOptions(resolved.settings, resources, shape, resourcesDetail);
+    const issues = [
+      ...resolved.issues,
+      ...(resources?.issues ?? []),
+      ...(shape?.warnings ?? []),
+    ];
+    if (!shape) {
+      issues.push(
+        `the shape of "${resolved.profile.checkpoint}" could not be read${
+          resourcesDetail ? ` — ${resourcesDetail}` : ', so the settings are not checked against a model family'
+        }.`,
+      );
+    }
+    const clean = resources !== null && resources.issues.length === 0;
+    const plural = (count: number, word: string): string =>
+      `${count} ${word}${count === 1 ? '' : 's'}`;
+    return {
+      settings,
+      generationAvailable: reason === null,
+      unavailableReason: reason,
+      workflow: resolved.settings,
+      galleryMaxLimit: GALLERY_MAX_LIMIT,
+      galleryMaxDefault: DEFAULT_GALLERY_MAX,
+      profile: resolved.profile,
+      issues,
+      templates: WORKFLOW_TEMPLATES.map((template) => ({ id: template.id, label: template.label })),
+      limits: options.limits,
+      resources,
+      resourcesStatus: {
+        ok: clean,
+        checkedAt: resources?.fetchedAt ?? null,
+        detail: clean
+          ? resources
+            ? `ComfyUI offers ${plural(resources.checkpoints.length, 'checkpoint')}, ${plural(
+                resources.vaes.length,
+                'VAE',
+              )} and ${plural(resources.samplers.length, 'sampler')}.`
+            : 'the model list has not been read yet'
+          : resources
+            ? resources.issues.join(' ')
+            : resourcesDetail || 'the model list has not been read yet',
+      },
+      shape,
+      recommended: shape ? recommendFor(shape, resources) : null,
+      options,
+    };
   }
 
   function communityGalleryStatusFor(user: PublicUser): CommunityGalleryStatus {
@@ -3464,13 +3559,31 @@ export async function createApp(
         sampleRecentImages(candidates, 8, 30),
         user.id,
       );
+      const resolved = resolveWorkflowProfile(db);
+      let resources: Awaited<ReturnType<typeof resourcesWithin>>['value'] = null;
+      let shape: Awaited<ReturnType<typeof shapesWithin>>['value'] = null;
+      let listDetail = '';
+      if (reason === null) {
+        // Only cached reads here: the playground page must not wait on a slow ComfyUI.
+        resources = peekResources(settings.comfyUrl);
+        shape = peekShape(settings.comfyUrl, resolved.profile.checkpoint);
+        if (!resources) {
+          const read = await resourcesWithin(settings.comfyUrl, 1200);
+          resources = read.value;
+          listDetail = read.detail;
+          shape = shape ?? (await shapesWithin(settings.comfyUrl, resolved.profile.checkpoint, 600)).value;
+        }
+      } else {
+        listDetail = reason === 'disabled' ? 'image generation is turned off' : 'no image service is configured';
+      }
       json(res, 200, {
         generationAvailable: reason === null,
         unavailableReason: reason,
         galleryMax: settings.galleryMax,
         galleryCount: countSavedPlaygroundImages(db, user.id),
         recent,
-        workflow: imageWorkflowSettings(),
+        workflow: resolved.settings,
+        options: workflowOptions(resolved.settings, resources, shape, listDetail),
       });
       return true;
     }
@@ -3502,7 +3615,23 @@ export async function createApp(
       try {
         const body = bodyRecord(await readJson(req, config.maxBodyBytes));
         const prompt = requiredString(body, 'prompt', { min: 1, max: 2000 });
-        const workflow = imageWorkflowSettings();
+        const settings = getImagePlaygroundSettings(db, config.image);
+        const reason = generationUnavailableReason(settings);
+        if (reason === 'disabled') {
+          throw new HttpError(503, 'image generation is turned off (Admin → Image Playground)');
+        }
+        if (reason === 'not-configured') {
+          throw new HttpError(503, 'the ComfyUI service URL is not configured');
+        }
+        const resolved = resolveWorkflowProfile(db);
+        const resources = peekResources(settings.comfyUrl);
+        const shape = peekShape(settings.comfyUrl, resolved.profile.checkpoint);
+        const options = workflowOptions(resolved.settings, resources, shape);
+        const stale = missingCheckpointProblem(resources, resolved.profile.checkpoint);
+        if (stale) throw new HttpError(503, stale);
+        const merged = applyWorkflowOverrides(resolved.settings, body.overrides, options);
+        if (merged.errors.length > 0) throw new HttpError(400, merged.errors.join('; '));
+        const workflow = merged.settings;
         let seed: number | undefined;
         if (body.seed !== undefined && body.seed !== null) {
           if (
@@ -3518,16 +3647,14 @@ export async function createApp(
           }
           seed = body.seed;
         }
-        const settings = getImagePlaygroundSettings(db, config.image);
-        const reason = generationUnavailableReason(settings);
-        if (reason === 'disabled') {
-          throw new HttpError(503, 'image generation is turned off (Admin → Image Playground)');
-        }
-        if (reason === 'not-configured') {
-          throw new HttpError(503, 'the ComfyUI service URL is not configured');
-        }
         cleanupImagePlaygroundPreviews();
-        const generated = await generateImage({ baseUrl: settings.comfyUrl, prompt, seed });
+        const generated = await generateImage({
+          baseUrl: settings.comfyUrl,
+          prompt,
+          seed,
+          template: resolved.template,
+          settings: workflow,
+        });
         if (!getPublicUser(db, user.id)) {
           throw new HttpError(401, 'this account is no longer available');
         }
@@ -3562,10 +3689,13 @@ export async function createApp(
         const row = getPlaygroundImageForUser(db, user.id, id);
         if (!row) throw new Error('the generated image could not be read back');
         unlinkImagePlaygroundFiles(pruneUnsavedPlaygroundImages(db, user.id, id));
-        json(res, 201, { image: playgroundImagePayload(row) });
+        json(res, 201, { image: playgroundImagePayload(row), settings: workflow });
         return true;
       } catch (error) {
         if (error instanceof ImageGenerationError) {
+          if (error.modelMissing) {
+            invalidateComfyResources(getImagePlaygroundSettings(db, config.image).comfyUrl);
+          }
           throw new HttpError(error.timedOut ? 504 : 502, error.message.slice(0, 300));
         }
         throw error;
@@ -4014,31 +4144,14 @@ export async function createApp(
 
       if (pathname === '/api/admin/image-playground') {
         if (req.method === 'GET') {
-          const settings = getImagePlaygroundSettings(db, config.image);
-          const reason = generationUnavailableReason(settings);
-          json(res, 200, {
-            settings,
-            generationAvailable: reason === null,
-            unavailableReason: reason,
-            workflow: imageWorkflowSettings(),
-            galleryMaxLimit: GALLERY_MAX_LIMIT,
-            galleryMaxDefault: DEFAULT_GALLERY_MAX,
-          });
+          json(res, 200, await imagePlaygroundAdminPayload());
           return true;
         }
         if (req.method === 'PATCH') {
           const body = bodyRecord(await readJson(req, config.maxBodyBytes));
           const saved = saveImagePlaygroundSettings(db, body, admin.id, config.image);
           if (saved.errors.length > 0) throw new HttpError(400, saved.errors.join('; '));
-          const reason = generationUnavailableReason(saved.settings);
-          json(res, 200, {
-            settings: saved.settings,
-            generationAvailable: reason === null,
-            unavailableReason: reason,
-            workflow: imageWorkflowSettings(),
-            galleryMaxLimit: GALLERY_MAX_LIMIT,
-            galleryMaxDefault: DEFAULT_GALLERY_MAX,
-          });
+          json(res, 200, await imagePlaygroundAdminPayload());
           return true;
         }
         throw new HttpError(405, 'method not allowed');
@@ -4052,6 +4165,130 @@ export async function createApp(
         const settings = getImagePlaygroundSettings(db, config.image);
         const url = typeof body.comfyUrl === 'string' ? body.comfyUrl : settings.comfyUrl;
         json(res, 200, { check: await checkImageService(url) });
+        return true;
+      }
+
+      /**
+       * Re-read the model, VAE, sampler and scheduler lists now. A failure is reported in
+       * the returned payload's resourcesStatus rather than as an empty list.
+       */
+      if (pathname === '/api/admin/image-playground/resources' && req.method === 'POST') {
+        const settings = getImagePlaygroundSettings(db, config.image);
+        if (!settings.comfyUrl) {
+          throw new HttpError(503, 'the ComfyUI service URL is not configured');
+        }
+        await resourcesWithin(settings.comfyUrl, 12_000, { refresh: true });
+        json(res, 200, await imagePlaygroundAdminPayload());
+        return true;
+      }
+
+      /** Ask ComfyUI what shape one checkpoint file has, without generating anything. */
+      if (pathname === '/api/admin/image-playground/inspect' && req.method === 'POST') {
+        const body = bodyRecord(await readJson(req, config.maxBodyBytes));
+        const checkpoint = typeof body.checkpoint === 'string' ? body.checkpoint.trim() : '';
+        if (!checkpoint) throw new HttpError(400, 'checkpoint is required');
+        const problem = modelNameProblem(checkpoint);
+        if (problem) throw new HttpError(400, `the checkpoint name ${problem}`);
+        const settings = getImagePlaygroundSettings(db, config.image);
+        if (!settings.comfyUrl) {
+          throw new HttpError(503, 'the ComfyUI service URL is not configured');
+        }
+        const read = await shapesWithin(settings.comfyUrl, checkpoint, 12_000, {
+          refresh: body.refresh === true,
+        });
+        if (!read.value) {
+          throw new HttpError(502, `The checkpoint shape could not be determined — ${read.detail}`);
+        }
+        const resources = peekResources(settings.comfyUrl);
+        const limits = effectiveLimits(read.value.family, resources);
+        json(res, 200, {
+          shape: read.value,
+          recommended: recommendFor(read.value, resources),
+          limits,
+          /** Presets for the checkpoint this read just described, so the picker follows it. */
+          resolutions: resolutionPresets(
+            { width: read.value.width, height: read.value.height },
+            limits,
+          ),
+          /** A name the admin can accept or overrule; never applied without their Save. */
+          suggestedLabel: suggestLabel(read.value.name),
+        });
+        return true;
+      }
+
+      /** Save the active workflow configuration. Nothing here is applied silently. */
+      if (pathname === '/api/admin/image-playground/workflow' && req.method === 'PATCH') {
+        const body = bodyRecord(await readJson(req, config.maxBodyBytes));
+        const settings = getImagePlaygroundSettings(db, config.image);
+        const resources = peekResources(settings.comfyUrl);
+        const proposed =
+          typeof body.checkpoint === 'string' && body.checkpoint.trim()
+            ? body.checkpoint.trim()
+            : resolveWorkflowProfile(db).profile.checkpoint;
+        const saved = saveWorkflowProfile(db, body, admin.id, {
+          resources,
+          shape: peekShape(settings.comfyUrl, proposed),
+        });
+        if (saved.errors.length > 0) throw new HttpError(400, saved.errors.join('; '));
+        const payload = await imagePlaygroundAdminPayload();
+        json(res, 200, { ...payload, warnings: saved.warnings });
+        return true;
+      }
+
+      /**
+       * Run one generation with the saved configuration and store nothing. The result is
+       * returned as data, not as an HTTP error, so the admin sees ComfyUI's own reason.
+       */
+      if (pathname === '/api/admin/image-playground/test' && req.method === 'POST') {
+        if (activeImageTestGeneration) {
+          throw new HttpError(409, 'a test generation is already running');
+        }
+        activeImageTestGeneration = true;
+        try {
+          const settings = getImagePlaygroundSettings(db, config.image);
+          const reason = generationUnavailableReason(settings);
+          if (reason === 'disabled') {
+            throw new HttpError(503, 'image generation is turned off (Admin → Image Playground)');
+          }
+          if (reason === 'not-configured') {
+            throw new HttpError(503, 'the ComfyUI service URL is not configured');
+          }
+          const resolved = resolveWorkflowProfile(db);
+          const started = Date.now();
+          try {
+            const generated = await generateImage({
+              baseUrl: settings.comfyUrl,
+              prompt: 'a red apple on a wooden table, soft studio light',
+              template: resolved.template,
+              settings: resolved.settings,
+            });
+            json(res, 200, {
+              test: {
+                ok: true,
+                ms: Date.now() - started,
+                detail: `Generated ${generated.width} × ${generated.height} at seed ${generated.seed}.`,
+                width: generated.width,
+                height: generated.height,
+              },
+            });
+          } catch (error) {
+            if (error instanceof ImageWorkflowError) {
+              // The saved configuration cannot build a graph: state that in the panel, in the
+              // same shape as any other test result, instead of as an unexplained 500.
+              json(res, 200, {
+                test: { ok: false, ms: Date.now() - started, detail: error.message.slice(0, 400) },
+              });
+              return true;
+            }
+            if (!(error instanceof ImageGenerationError)) throw error;
+            if (error.modelMissing) invalidateComfyResources(settings.comfyUrl);
+            json(res, 200, {
+              test: { ok: false, ms: Date.now() - started, detail: error.message.slice(0, 400) },
+            });
+          }
+        } finally {
+          activeImageTestGeneration = false;
+        }
         return true;
       }
 
@@ -5828,6 +6065,11 @@ export async function createApp(
           code: error.code,
           ...(error.fields ? { fields: error.fields } : {}),
         });
+      } else if (error instanceof ImageWorkflowError) {
+        // A graph this build cannot run is a server-side defect, and its message names the
+        // node at fault, which is exactly what an administrator needs to see.
+        console.error('image workflow failed', error);
+        json(res, 500, { error: error.message });
       } else {
         console.error('request failed', error);
         if (!res.headersSent) json(res, 500, { error: 'internal server error' });
