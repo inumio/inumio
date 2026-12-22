@@ -1,0 +1,11 @@
+# safeRenderUrl is the client's URL-context sanitizer. It returns only
+# same-origin paths or same-origin blob URLs and is pinned by
+# tests/safe-url.test.ts. Keep these rows in sync with
+# src/client/safe-url.ts; do not treat the result as general HTML-safe text.
+extensions:
+  - addsTo:
+      pack: codeql/javascript-all
+      extensible: barrierModel
+    data:
+      - ["file:src/client/safe-url.ts", "Member[safeRenderUrl].ReturnValue", "url-redirection"]
+      - ["file:src/client/safe-url.ts", "Member[safeRenderUrl].ReturnValue", "html-injection"]

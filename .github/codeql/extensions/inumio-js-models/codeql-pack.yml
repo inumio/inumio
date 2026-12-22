@@ -1,0 +1,7 @@
+name: inumio/inumio-js-models
+version: 0.0.1
+library: true
+extensionTargets:
+  codeql/javascript-all: "*"
+dataExtensions:
+  - models/*.model.yml
