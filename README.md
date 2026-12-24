@@ -137,10 +137,6 @@ The supported release is fresh-install only.
 If you find a security problem, contact the Inumio maintainers privately rather than
 opening a public issue with exploit details.
 
-## Project links
-
-- Infrastructure and hosting: <https://www.inum.io>
-
 ## License
 
 Inumio is licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) and
