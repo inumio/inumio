@@ -7813,6 +7813,24 @@ function updateMessageCounter(counter: HTMLElement, value: string): void {
   counter.classList.toggle('error', length > MESSAGE_MAX);
 }
 
+/**
+ * Grow the composer box with the text being typed, up to the CSS cap, then let the
+ * textarea scroll inside itself. The box used to stay one line tall, so each new
+ * line pushed the earlier ones out of sight above the caret.
+ */
+function autosizeComposerInput(): void {
+  // The composer growing shrinks the message pane; if the reader was at the foot
+  // of the conversation, keep them there instead of hiding the last message.
+  const pinnedToBottom = isNearBottom();
+  composerInput.style.height = 'auto';
+  composerInput.style.height = `${composerInput.scrollHeight}px`;
+  composerInput.style.overflowY =
+    composerInput.scrollHeight > composerInput.clientHeight ? 'auto' : 'hidden';
+  // The mention/emoji popovers anchor above the box; follow the box as it grows.
+  composer.style.setProperty('--composer-box-live-height', `${composerForm.offsetHeight}px`);
+  if (pinnedToBottom) scrollToBottom();
+}
+
 async function sendMessage(): Promise<void> {
   const room = state.room;
   if (!room) return;
@@ -7836,6 +7854,7 @@ async function sendMessage(): Promise<void> {
   if (command && !state.pendingUpload) {
     composerInput.value = '';
     updateMessageCounter(composerCounter, '');
+    autosizeComposerInput();
     await runAiCommand((command[2] ?? '').trim());
     return;
   }
@@ -7843,6 +7862,7 @@ async function sendMessage(): Promise<void> {
   const upload = state.pendingUpload;
   composerInput.value = '';
   updateMessageCounter(composerCounter, '');
+  autosizeComposerInput();
   try {
     const response = await api<{ message: Message }>(
       `/api/rooms/${encodeURIComponent(room.id)}/messages`,
@@ -7862,6 +7882,7 @@ async function sendMessage(): Promise<void> {
     }
     composerInput.value = text;
     updateMessageCounter(composerCounter, text);
+    autosizeComposerInput();
     handleApiError(error, 'message not sent');
   }
 }
@@ -10628,6 +10649,7 @@ async function uploadFiles(files: File[]): Promise<void> {
     );
     composerInput.value = '';
     updateMessageCounter(composerCounter, '');
+    autosizeComposerInput();
     appendMessage(posted.message);
     scrollToBottom();
   } catch (error) {
@@ -15908,6 +15930,7 @@ composerInput.addEventListener('keydown', (event) => {
 
 composerInput.addEventListener('input', () => {
   updateMessageCounter(composerCounter, composerInput.value);
+  autosizeComposerInput();
   renderEmojiMenu();
   renderMentionMenu();
   noteComposerTyping();
@@ -16425,6 +16448,9 @@ window.addEventListener('resize', () => {
   imageViewerResize();
   refreshPromptDisclosures();
   updateImagePlaygroundResultPromptDisclosure();
+  // A narrower pane re-wraps the draft into more (or fewer) lines than the inline
+  // height from the last keystroke allows.
+  autosizeComposerInput();
 });
 
 for (const button of document.querySelectorAll<HTMLButtonElement>('[data-close]')) {
