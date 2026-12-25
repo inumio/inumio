@@ -4,7 +4,7 @@ Inumio is a self-hosted chat server and web client ideal for a LAN or private ne
 data stays on your equipment, not someone else’s infrastructure. It requires very  little
 hardware. Load tested with 200 concurrent active members resulted in a peak 48% utilization 
 of a 2 vCPU / 2 GB RAM / 40GB SSD virtual machine. Run it on a server, your desktop, and old 
-laptop- pretty much anything. We'll ship for Raspberry Pi support in 2027.
+laptop- pretty much anything. Raspberry Pi 4/5 (64-bit, arm64) is supported since 0.3.1.
 
 There is no cloud account, no telemetry, and no email required or used for account access —
 Lost Passwords use **one-time recovery codes** instead of email. The self-contained release 
@@ -12,31 +12,31 @@ is suited to **air-gapped installs** compatible with a **low threat surface** an
 operating model. AI is optional and uses the engine you configure. Channels, direct messages, 
 presence, read receipts, files, search, notifications and an administration surface are built in.
 
-**Version:** `0.3.0`.
-**Status:** stable release
+**Version:** `0.4.0-rc.5`.
+**Status:** release candidate
 
 ## At a glance
 
 **Chat first** — the stand-alone workspace, with local AI and image generation optional.
 
-![Inumio 0.3.0 — chat first](promo/01-chat-first.png)
+![Inumio 0.4.0-rc.5 — chat first](promo/01-chat-first.png)
 
 **The assistant lives in the room** — room memory, per-room modes and Markdown answers.
 
-![Inumio 0.3.0 — the assistant lives in the room](promo/02-assistant-in-the-room.png)
+![Inumio 0.4.0-rc.5 — the assistant lives in the room](promo/02-assistant-in-the-room.png)
 
 **Project assets, without the cloud** — Image Playground and the public workspace gallery.
 
-![Inumio 0.3.0 — project assets](promo/03-project-assets.png)
+![Inumio 0.4.0-rc.5 — project assets](promo/03-project-assets.png)
 
 **No email. No cloud account. People you approve** — approval before sign-in and one-time
 recovery codes.
 
-![Inumio 0.3.0 — people you approve](promo/04-people-you-approve.png)
+![Inumio 0.4.0-rc.5 — people you approve](promo/04-people-you-approve.png)
 
 **Signed updates, with a way back** — feed or manual package, review and restore.
 
-![Inumio 0.3.0 — signed updates](promo/05-signed-updates.png)
+![Inumio 0.4.0-rc.5 — signed updates](promo/05-signed-updates.png)
 
 
 ## Run from source
