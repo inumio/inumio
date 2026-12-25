@@ -1706,6 +1706,9 @@ function showLogin(message?: string): void {
   closeUserMenu();
   delete document.body.dataset.socket;
   delete document.body.dataset.subscribed;
+  // The tab title carries the signed-in unread count. Clear it with the workspace so a
+  // signed-out tab never keeps a previous account's notification count.
+  updateUnreadTitle();
   appView.hidden = true;
   loginView.hidden = false;
   loginError.hidden = true;
