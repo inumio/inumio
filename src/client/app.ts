@@ -5731,6 +5731,11 @@ async function selectRoom(room: Room, push: boolean): Promise<void> {
   }
   state.pendingUpload = undefined;
   renderComposerAttachment();
+  // An unsent draft belongs to the room it was typed for, like the pending upload
+  // above; the room being left must not leak its half-typed message into the next.
+  composerInput.value = '';
+  updateMessageCounter(composerCounter, '');
+  autosizeComposerInput();
   state.room = target;
   // Tell the server which room this page is actually looking at before the fetch starts;
   // the server must already know if the room is focused while a message arrives.
@@ -5742,6 +5747,7 @@ async function selectRoom(room: Room, push: boolean): Promise<void> {
   mentionPeopleRoom = undefined;
   mentionBusy = false;
   hideMentionMenu();
+  closeEmojiPicker();
   updateHeader(target);
   renderRooms();
   renderTypingIndicator();
