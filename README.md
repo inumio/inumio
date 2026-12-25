@@ -1,5 +1,7 @@
 # Inumio
 
+> **Live demo — try it now at [www.inum.io](https://www.inum.io)**
+
 Inumio is a self-hosted chat server and web client ideal for a LAN or private network. Your
 data stays on your equipment, not someone else’s infrastructure. It requires very  little
 hardware. Load tested with 200 concurrent active members resulted in a peak 48% utilization 
