@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { repoRoot } from '../src/server/config.js';
+
+const client = fs.readFileSync(path.join(repoRoot, 'src/client/app.ts'), 'utf8');
+const markup = fs.readFileSync(path.join(repoRoot, 'public/index.html'), 'utf8');
+
+function clientFunction(name: string): string {
+  const match = new RegExp(
+    `(?:async )?function ${name}\\([^)]*\\): [^{]+\\{([\\s\\S]*?)\\n\\}`,
+  ).exec(client);
+  assert.ok(match, `${name} exists in the client`);
+  return match[1] ?? '';
+}
+
+test('camera preview requests a high-resolution video mode rather than the 640x480 default', () => {
+  const request = clientFunction('requestCameraStream');
+  assert.match(request, /width: \{ ideal: CAMERA_IDEAL_WIDTH \}/);
+  assert.match(request, /height: \{ ideal: CAMERA_IDEAL_HEIGHT \}/);
+  assert.doesNotMatch(clientFunction('startCamera'), /video: true/);
+
+  const width = Number(/const CAMERA_IDEAL_WIDTH = (\d+);/.exec(client)?.[1]);
+  const height = Number(/const CAMERA_IDEAL_HEIGHT = (\d+);/.exec(client)?.[1]);
+  assert.ok(width >= 1920, `the requested camera width is at least 1920 (got ${width})`);
+  assert.ok(height >= 1080, `the requested camera height is at least 1080 (got ${height})`);
+});
+
+test('camera capture uses a full-resolution still and falls back to the high-resolution preview frame', () => {
+  const capture = clientFunction('captureCameraPhoto');
+  assert.match(capture, /new ImageCapture\(track\)\.takePhoto\(\)/);
+  assert.match(capture, /if \(!blob\) blob = await captureCameraFrame\(\);/);
+  assert.match(capture, /cameraCaptureId !== captureId/);
+
+  const frame = clientFunction('captureCameraFrame');
+  assert.match(frame, /canvas\.width = cameraVideo\.videoWidth;/);
+  assert.match(frame, /canvas\.height = cameraVideo\.videoHeight;/);
+  assert.match(frame, /'image\/jpeg',\s*CAMERA_JPEG_QUALITY/);
+});
+
+test('a captured camera photo or video keeps its MIME type and gets a matching extension', () => {
+  const useCapture = clientFunction('useCameraCapture');
+  assert.match(useCapture, /const fallbackType = cameraCaptureKind === 'video' \? 'video\/webm' : 'image\/jpeg';/);
+  assert.match(useCapture, /cameraBlob\.type\.split\(';'\)/);
+  assert.match(useCapture, /new File\(\[cameraBlob\], `camera-\$\{stamp\}\.\$\{extension\}`, \{ type \}\)/);
+
+  const extension = clientFunction('cameraFileExtension');
+  assert.match(extension, /case 'video\/mp4':\s*\n\s*return 'mp4';/);
+  assert.match(extension, /case 'video\/webm':\s*\n\s*return 'webm';/);
+});
+
+test('the uploader camera offers a video mode and keeps it gated by the video setting', () => {
+  assert.match(markup, /id="camera-mode-photo"/);
+  assert.match(markup, /id="camera-mode-video"/);
+  assert.match(markup, /id="camera-clip"[^>]*controls/);
+  assert.match(markup, /id="camera-recording-timer"/);
+  assert.match(client, /return state\.media\.allowVideo && cameraVideoCaptureSupported\(\);/);
+  assert.match(client, /uploadCamera\.disabled = !cameraCaptureAllowed\(\);/);
+  assert.match(client, /cameraMode === 'photo' \? 'Capture' : 'Start recording'/);
+});
+
+test('video capture records the live stream with audio when the microphone is available', () => {
+  const open = clientFunction('openCameraStream');
+  assert.match(open, /requestCameraStream\(true\)/);
+  assert.match(open, /return requestCameraStream\(false\);/);
+
+  const request = clientFunction('requestCameraStream');
+  assert.match(request, /audio,/);
+
+  const recording = clientFunction('startCameraRecording');
+  assert.match(recording, /cameraStream\.getAudioTracks\(\)\.length > 0/);
+  assert.match(recording, /options\.audioBitsPerSecond = CAMERA_AUDIO_BITS_PER_SECOND;/);
+  assert.match(recording, /options\.videoBitsPerSecond = bitsPerSecond;/);
+  assert.match(recording, /new MediaRecorder\(cameraStream, options\)/);
+  assert.match(recording, /recorder\.addEventListener\('stop'/);
+  assert.match(recording, /showCameraCapture\(blob, 'video'\)/);
+
+  const bits = clientFunction('cameraRecordingBitsPerSecond');
+  assert.match(bits, /const uploadLimit = state\.media\.maxUploadBytes;/);
+  assert.match(bits, /Math\.max\(1_000_000, budget\)/);
+
+  const mime = clientFunction('cameraRecordingMimeType');
+  assert.match(mime, /MediaRecorder\.isTypeSupported/);
+  assert.match(client, /'video\/webm;codecs=vp8,opus'/);
+});

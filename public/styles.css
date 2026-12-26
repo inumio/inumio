@@ -6204,6 +6204,10 @@ button {
   gap: 12px;
 }
 
+.camera-modes {
+  align-self: flex-start;
+}
+
 .camera-stage {
   display: flex;
   align-items: center;
@@ -6228,6 +6232,25 @@ button {
   margin: 0;
   color: var(--text-info);
   font-size: 0.75rem;
+  line-height: 1.125rem;
+}
+
+.camera-feedback {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.camera-feedback .camera-status {
+  flex: 1;
+}
+
+.camera-recording-timer {
+  flex: none;
+  color: #c92a2a;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
   line-height: 1.125rem;
 }
 

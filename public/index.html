@@ -439,7 +439,7 @@
               </span>
               <span class="upload-choice-copy">
                 <span class="upload-choice-title">Files from device</span>
-                <span class="upload-choice-hint">Photos, documents, or anything you can attach.</span>
+                <span class="upload-choice-hint">Photos, videos, documents, or anything you can attach.</span>
               </span>
             </button>
             <button class="upload-choice" type="button" id="upload-camera">
@@ -448,16 +448,30 @@
               </span>
               <span class="upload-choice-copy">
                 <span class="upload-choice-title">Camera</span>
-                <span class="upload-choice-hint">Take a photo with this device.</span>
+                <span class="upload-choice-hint">Take a photo or record a video with this device.</span>
               </span>
             </button>
           </div>
           <div class="upload-camera" id="upload-camera-view" hidden>
+            <div class="room-ai-segment camera-modes" id="camera-modes" role="radiogroup" aria-label="Camera mode" hidden>
+              <label class="room-ai-segment-option">
+                <input type="radio" name="camera-mode" id="camera-mode-photo" value="photo" checked>
+                <span>Photo</span>
+              </label>
+              <label class="room-ai-segment-option">
+                <input type="radio" name="camera-mode" id="camera-mode-video" value="video">
+                <span>Video</span>
+              </label>
+            </div>
             <div class="camera-stage">
               <video id="camera-video" autoplay playsinline muted></video>
               <img id="camera-photo" alt="Captured photo" hidden>
+              <video id="camera-clip" controls playsinline hidden aria-label="Recorded video preview"></video>
             </div>
-            <p class="camera-status" id="camera-status" role="status"></p>
+            <div class="camera-feedback">
+              <p class="camera-status" id="camera-status" role="status"></p>
+              <span class="camera-recording-timer" id="camera-recording-timer" aria-hidden="true" hidden></span>
+            </div>
             <div class="camera-actions">
               <button class="camera-back" type="button" id="camera-back">Choose a file instead</button>
               <button class="admin-submit secondary" type="button" id="camera-cancel">Cancel</button>
