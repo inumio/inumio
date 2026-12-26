@@ -592,6 +592,47 @@ function sendFile(
   });
 }
 
+// Conditional-request helpers for the upload route. Browsers revalidate cached
+// uploads with If-None-Match / If-Modified-Since, and media elements fetch with
+// byte ranges; both need standards-shaped answers or the whole file moves again.
+function etagMatches(header: string, etag: string): boolean {
+  if (header.trim() === '*') return true;
+  const normalize = (value: string): string => value.trim().replace(/^W\//i, '');
+  const target = normalize(etag);
+  return header.split(',').some((candidate) => normalize(candidate) === target);
+}
+
+function notModifiedSince(header: string | undefined, mtime: Date): boolean {
+  if (typeof header !== 'string') return false;
+  const since = Date.parse(header);
+  if (Number.isNaN(since)) return false;
+  // Last-Modified carries second resolution, so compare at that granularity.
+  return Math.floor(mtime.getTime() / 1000) * 1000 <= since;
+}
+
+type ByteRange = { start: number; end: number };
+
+// Single-range parser: an unparseable or multi-range header is treated as no
+// range (full response), which is the safe fallback browsers accept.
+function parseByteRange(
+  header: string | undefined,
+  size: number,
+): ByteRange | 'unsatisfiable' | undefined {
+  if (typeof header !== 'string') return undefined;
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!match || (!match[1] && !match[2])) return undefined;
+  if (match[1]) {
+    const start = Number(match[1]);
+    if (start >= size) return 'unsatisfiable';
+    const end = match[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
+    if (end < start) return 'unsatisfiable';
+    return { start, end };
+  }
+  const suffix = Math.min(Number(match[2]), size);
+  if (suffix === 0) return 'unsatisfiable';
+  return { start: size - suffix, end: size - 1 };
+}
+
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => {
     switch (character) {
@@ -5867,23 +5908,77 @@ export async function createApp(
         if (!file.startsWith(`${config.uploadsDir}${path.sep}`)) {
           throw new HttpError(404, 'file not found');
         }
-        fs.readFile(file, (error, data) => {
-          if (error) {
-            json(res, 404, { error: 'file not found' });
-            return;
-          }
-          const download = url.searchParams.get('download') === '1';
-          const inline = !download && /^image\/(png|jpe?g|gif|webp)$/i.test(upload.mime);
-          const disposition = inline ? 'inline' : 'attachment';
-          res.writeHead(200, {
+        let stat: fs.Stats;
+        try {
+          stat = await fs.promises.stat(file);
+        } catch {
+          json(res, 404, { error: 'file not found' });
+          return;
+        }
+        const download = url.searchParams.get('download') === '1';
+        const inline = !download && /^image\/(png|jpe?g|gif|webp)$/i.test(upload.mime);
+        const disposition = inline ? 'inline' : 'attachment';
+        // Stored uploads are write-once: the bytes behind an id never change, so
+        // the URL is immutable and these validators can never go stale for a
+        // live upload. Long immutable caching plus conditional revalidation keeps
+        // repeat room visits off the wire; Accept-Ranges lets media elements
+        // (and their range requests) reuse the cached copy instead of refetching.
+        const etag = `"${upload.storedName}-${stat.size.toString(16)}-${Math.round(stat.mtimeMs).toString(16)}"`;
+        const lastModified = stat.mtime.toUTCString();
+        const cacheControl = 'private, max-age=31536000, immutable';
+        const ifNoneMatch = req.headers['if-none-match'];
+        const notModified =
+          (typeof ifNoneMatch === 'string' && etagMatches(ifNoneMatch, etag)) ||
+          (ifNoneMatch === undefined &&
+            notModifiedSince(req.headers['if-modified-since'], stat.mtime));
+        if (notModified) {
+          res.writeHead(304, {
+            ...SECURITY_HEADERS,
+            'Cache-Control': cacheControl,
+            ETag: etag,
+            'Last-Modified': lastModified,
+          });
+          res.end();
+          return;
+        }
+        const range = parseByteRange(req.headers.range, stat.size);
+        if (range === 'unsatisfiable') {
+          res.writeHead(416, {
             ...SECURITY_HEADERS,
             'Content-Type': upload.mime,
-            'Content-Length': data.length,
-            'Content-Disposition': `${disposition}; filename*=UTF-8''${encodeURIComponent(upload.filename)}`,
-            'Cache-Control': 'private, max-age=3600',
+            'Content-Range': `bytes */${stat.size}`,
+            'Cache-Control': cacheControl,
+            ETag: etag,
+            'Last-Modified': lastModified,
           });
-          res.end(req.method === 'HEAD' ? undefined : data);
+          res.end();
+          return;
+        }
+        res.writeHead(range ? 206 : 200, {
+          ...SECURITY_HEADERS,
+          'Content-Type': upload.mime,
+          'Content-Disposition': `${disposition}; filename*=UTF-8''${encodeURIComponent(upload.filename)}`,
+          'Cache-Control': cacheControl,
+          'Accept-Ranges': 'bytes',
+          ETag: etag,
+          'Last-Modified': lastModified,
+          ...(range
+            ? {
+                'Content-Range': `bytes ${range.start}-${range.end}/${stat.size}`,
+                'Content-Length': range.end - range.start + 1,
+              }
+            : { 'Content-Length': stat.size }),
         });
+        if (req.method === 'HEAD') {
+          res.end();
+          return;
+        }
+        const stream = fs.createReadStream(
+          file,
+          range ? { start: range.start, end: range.end } : undefined,
+        );
+        stream.on('error', () => res.destroy());
+        stream.pipe(res);
         return;
       }
 

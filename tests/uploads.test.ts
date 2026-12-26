@@ -237,3 +237,90 @@ test('R9: one message carries up to ten files, in selection order, and the cap i
   assert.equal((defaulted.body as { message: Message }).message.body, 'first-default.txt');
   assert.equal((defaulted.body as { message: Message }).message.attachments.length, 2);
 });
+
+test('R9b: uploads are immutable-cached and answer conditional and range requests', async (t) => {
+  const context = await createTestApp({ maxUploadBytes: 64 });
+  const alice = await makeUser(context, 'alice');
+  const room = makeRoom(context, 'general', 'General', [alice]);
+  const aliceSession = await login(context, 'alice');
+  t.after(() => destroyTestApp(context));
+
+  const created = await uploadBytes(
+    context,
+    aliceSession.cookie,
+    room.id,
+    'ranger.png',
+    'image/png',
+    new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
+  );
+  assert.equal(created.status, 201);
+  const upload = (await created.json()) as { upload: UploadInfo };
+  const serve = (headers: Record<string, string> = {}) =>
+    fetch(`${context.baseUrl}${upload.upload.url}`, {
+      headers: { Cookie: aliceSession.cookie, ...headers },
+    });
+
+  const fresh = await serve();
+  assert.equal(fresh.status, 200);
+  const cacheControl = fresh.headers.get('cache-control') ?? '';
+  assert.match(cacheControl, /max-age=31536000/);
+  assert.match(cacheControl, /immutable/);
+  assert.equal(fresh.headers.get('accept-ranges'), 'bytes');
+  const etag = fresh.headers.get('etag');
+  const lastModified = fresh.headers.get('last-modified');
+  assert.ok(etag, 'serving response carries an ETag');
+  assert.ok(lastModified, 'serving response carries Last-Modified');
+  assert.deepEqual(
+    [...new Uint8Array(await fresh.arrayBuffer())],
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+  );
+
+  // Revalidation must answer 304 with no body, never a full 200 re-download.
+  const byEtag = await serve({ 'If-None-Match': etag! });
+  assert.equal(byEtag.status, 304);
+  assert.equal(byEtag.headers.get('etag'), etag);
+  assert.equal((await byEtag.arrayBuffer()).byteLength, 0);
+
+  const byWeakEtag = await serve({ 'If-None-Match': `W/${etag}` });
+  assert.equal(byWeakEtag.status, 304);
+  await byWeakEtag.arrayBuffer();
+
+  const byDate = await serve({ 'If-Modified-Since': lastModified! });
+  assert.equal(byDate.status, 304);
+  await byDate.arrayBuffer();
+
+  const changed = await serve({ 'If-None-Match': '"stale-etag"' });
+  assert.equal(changed.status, 200);
+  assert.equal((await changed.arrayBuffer()).byteLength, 10);
+
+  // Media elements fetch byte ranges; without 206 support the whole file moves
+  // on every room entry, which is what made videos re-download in full.
+  const ranged = await serve({ Range: 'bytes=2-4' });
+  assert.equal(ranged.status, 206);
+  assert.equal(ranged.headers.get('content-range'), 'bytes 2-4/10');
+  assert.deepEqual([...new Uint8Array(await ranged.arrayBuffer())], [2, 3, 4]);
+
+  const openEnded = await serve({ Range: 'bytes=7-' });
+  assert.equal(openEnded.status, 206);
+  assert.equal(openEnded.headers.get('content-range'), 'bytes 7-9/10');
+  assert.deepEqual([...new Uint8Array(await openEnded.arrayBuffer())], [7, 8, 9]);
+
+  const suffix = await serve({ Range: 'bytes=-2' });
+  assert.equal(suffix.status, 206);
+  assert.equal(suffix.headers.get('content-range'), 'bytes 8-9/10');
+  assert.deepEqual([...new Uint8Array(await suffix.arrayBuffer())], [8, 9]);
+
+  const unsatisfiable = await serve({ Range: 'bytes=10-' });
+  assert.equal(unsatisfiable.status, 416);
+  assert.equal(unsatisfiable.headers.get('content-range'), 'bytes */10');
+  await unsatisfiable.arrayBuffer();
+
+  const head = await fetch(`${context.baseUrl}${upload.upload.url}`, {
+    method: 'HEAD',
+    headers: { Cookie: aliceSession.cookie },
+  });
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get('etag'), etag);
+  assert.equal(head.headers.get('content-length'), '10');
+  assert.equal((await head.arrayBuffer()).byteLength, 0);
+});
