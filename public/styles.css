@@ -692,6 +692,92 @@ button {
   background: var(--canvas);
 }
 
+/* --------------------------------------------------------- connection banner */
+
+/* Sits in the workspace rather than over it, so losing the server never hides a
+   message or moves the composer on top of the conversation. */
+.connection-banner {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 24px;
+  border-bottom: 1px solid #ecd29b;
+  background: #fff4d6;
+  color: #8a5a00;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
+
+.connection-banner-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+
+.connection-banner-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  row-gap: 2px;
+  min-width: 0;
+}
+
+.connection-banner-copy strong {
+  color: #6f4900;
+  font-weight: 700;
+}
+
+.connection-banner-action {
+  flex: none;
+  min-width: 116px;
+  min-height: 30px;
+  margin-left: auto;
+  padding: 0 12px;
+  border: 2px solid #d9b76f;
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: #6f4900;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1rem;
+}
+
+.connection-banner-action:hover:not([aria-disabled="true"]) {
+  border-color: #c39c4d;
+  background: #fffaf0;
+}
+
+.connection-banner-action[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.65;
+}
+
+@media (max-width: 560px) {
+  .connection-banner {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    column-gap: 10px;
+    row-gap: 8px;
+    padding: 10px 12px;
+  }
+
+  .connection-banner-action {
+    grid-column: 1 / -1;
+    width: 100%;
+    min-height: 36px;
+    margin-left: 0;
+  }
+}
+
 .room-header {
   position: relative;
   flex: none;

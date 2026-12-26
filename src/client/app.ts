@@ -148,6 +148,7 @@ import type {
   UpdateUploadView,
 } from '../shared/updater.js';
 import { typingNames } from '../shared/typing.js';
+import { ReconnectSchedule } from './reconnect-schedule.js';
 import {
   isSafeHref,
   parseMarkdown,
@@ -355,7 +356,6 @@ interface State {
   typingSentRoomId?: string;
   typingLastSentAt: number;
   typingIdleTimer?: number;
-  reconnectDelay: number;
   stopping: boolean;
   toastTimer?: number;
   adminRooms: AdminRoomSummary[];
@@ -441,7 +441,6 @@ const state: State = {
   subscribedRooms: new Set(),
   typingByRoom: new Map(),
   typingLastSentAt: 0,
-  reconnectDelay: 500,
   stopping: false,
   adminRooms: [],
   adminUsers: [],
@@ -504,6 +503,8 @@ function clearRegistrationResume(): void {
 
 const loginView = $<HTMLDivElement>('#login');
 const appView = $<HTMLDivElement>('#app');
+const connectionBanner = $<HTMLDivElement>('#connection-banner');
+const connectionReconnect = $<HTMLButtonElement>('#connection-reconnect');
 const loginForm = $<HTMLFormElement>('#login-form');
 const loginError = $<HTMLParagraphElement>('#login-error');
 const loginSubmit = $<HTMLButtonElement>('#login-submit');
@@ -1697,8 +1698,7 @@ async function refreshSidebarVersion(): Promise<void> {
 function showLogin(message?: string): void {
   closeMiniProfile();
   state.stopping = true;
-  state.socket?.close();
-  state.socket = undefined;
+  stopConnection();
   stopTyping();
   state.typingByRoom.clear();
   renderTypingIndicator();
@@ -6079,13 +6079,148 @@ function reportViewing(): void {
   socket.send(JSON.stringify({ type: 'viewing', roomId }));
 }
 
-function connectSocket(): void {
-  if (state.stopping) return;
+type ConnectionPhase = 'connected' | 'waiting' | 'connecting';
+
+interface ConnectionAttempt {
+  socket: WebSocket;
+  timeoutTimer: number;
+  openedAt?: number;
+}
+
+/** How long a connection attempt may hang before it is abandoned. */
+const CONNECTION_ATTEMPT_TIMEOUT_MS = 10_000;
+
+const reconnectSchedule = new ReconnectSchedule();
+let connectionRunning = false;
+let connectionPhase: ConnectionPhase = 'connected';
+let connectionLost = false;
+let connectionAttempt: ConnectionAttempt | undefined;
+let connectionRetryTimer: number | undefined;
+let connectionFocusBeforeLoss: HTMLElement | undefined;
+
+/**
+ * The one renderer for the connection strip. Its state is changed only by the
+ * controller below, so a late socket callback cannot leave the three phases disagreeing.
+ */
+function renderConnectionBanner(): void {
+  connectionBanner.hidden = !connectionLost;
+  if (!connectionLost) {
+    connectionReconnect.textContent = 'Reconnect';
+    connectionReconnect.removeAttribute('aria-disabled');
+    connectionReconnect.removeAttribute('aria-busy');
+    return;
+  }
+  const connecting = connectionPhase === 'connecting';
+  connectionReconnect.textContent = connecting ? 'Reconnecting…' : 'Reconnect';
+  connectionReconnect.setAttribute('aria-disabled', connecting ? 'true' : 'false');
+  connectionReconnect.setAttribute('aria-busy', connecting ? 'true' : 'false');
+}
+
+function restoreConnectionFocus(): void {
+  const target = connectionFocusBeforeLoss;
+  connectionFocusBeforeLoss = undefined;
+  if (
+    target &&
+    target.isConnected &&
+    target.getClientRects().length > 0 &&
+    !target.matches(':disabled') &&
+    !target.closest('[inert]')
+  ) {
+    target.focus();
+    return;
+  }
+  if (composerInput.getClientRects().length > 0) composerInput.focus();
+}
+
+function rememberConnectionFocus(): void {
+  const active = document.activeElement;
+  connectionFocusBeforeLoss =
+    active instanceof HTMLElement && active !== document.body ? active : undefined;
+}
+
+function clearConnectionRetryTimer(): void {
+  if (connectionRetryTimer === undefined) return;
+  window.clearTimeout(connectionRetryTimer);
+  connectionRetryTimer = undefined;
+}
+
+/** Forget the per-socket workspace state when that socket is no longer usable. */
+function forgetSocket(socket: WebSocket): void {
+  if (state.socket === socket) state.socket = undefined;
+  delete document.body.dataset.socket;
+  delete document.body.dataset.subscribed;
+  state.subscribedRooms.clear();
+  delete document.body.dataset.viewing;
+  state.viewingReportedRoomId = undefined;
+  // A snapshot from a connection that is gone cannot be trusted; the server will
+  // re-publish after the next broker event or the reconnect.
+  stopTyping();
+  state.typingByRoom.clear();
+  renderTypingIndicator();
+}
+
+function scheduleReconnect(): void {
+  if (!connectionRunning || connectionAttempt || connectionRetryTimer !== undefined) return;
+  if (!connectionLost) rememberConnectionFocus();
+  connectionLost = true;
+  connectionPhase = 'waiting';
+  renderConnectionBanner();
+  const delay = reconnectSchedule.nextDelay();
+  connectionRetryTimer = window.setTimeout(() => {
+    connectionRetryTimer = undefined;
+    if (!connectionRunning || connectionAttempt) return;
+    openConnectionAttempt();
+  }, delay);
+}
+
+/** Abandon a handshake that has neither opened nor failed within its allowance. */
+function abandonConnectionAttempt(attempt: ConnectionAttempt): void {
+  if (connectionAttempt !== attempt || !connectionRunning) return;
+  connectionAttempt = undefined;
+  window.clearTimeout(attempt.timeoutTimer);
+  try {
+    attempt.socket.close();
+  } catch {
+    // The socket is already unusable; its late callbacks are ignored by identity.
+  }
+  scheduleReconnect();
+}
+
+function openConnectionAttempt(): void {
+  if (!connectionRunning || connectionAttempt) return;
+  clearConnectionRetryTimer();
+  connectionPhase = 'connecting';
+  renderConnectionBanner();
+
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const socket = new WebSocket(`${protocol}//${location.host}/ws`);
-  state.socket = socket;
+  let socket: WebSocket;
+  try {
+    socket = new WebSocket(`${protocol}//${location.host}/ws`);
+  } catch {
+    scheduleReconnect();
+    return;
+  }
+  const attempt: ConnectionAttempt = { socket, timeoutTimer: 0 };
+  connectionAttempt = attempt;
+  attempt.timeoutTimer = window.setTimeout(
+    () => abandonConnectionAttempt(attempt),
+    CONNECTION_ATTEMPT_TIMEOUT_MS,
+  );
+
   socket.addEventListener('open', () => {
-    state.reconnectDelay = 500;
+    if (connectionAttempt !== attempt || !connectionRunning) {
+      socket.close();
+      return;
+    }
+    window.clearTimeout(attempt.timeoutTimer);
+    attempt.openedAt = Date.now();
+    state.socket = socket;
+    const restoreFocus = connectionLost && connectionBanner.contains(document.activeElement);
+    connectionLost = false;
+    connectionPhase = 'connected';
+    connectionFocusBeforeLoss = undefined;
+    renderConnectionBanner();
+    if (restoreFocus) restoreConnectionFocus();
     // The server stamps this connection now; let the first real interaction refresh it.
     lastActivitySent = 0;
     state.viewingReportedRoomId = undefined;
@@ -6106,6 +6241,7 @@ function connectSocket(): void {
     });
   });
   socket.addEventListener('message', (event) => {
+    if (connectionAttempt !== attempt || state.socket !== socket) return;
     try {
       handleSocketMessage(JSON.parse(String(event.data)) as SocketEvent);
     } catch {
@@ -6113,29 +6249,28 @@ function connectSocket(): void {
     }
   });
   socket.addEventListener('close', (event) => {
-    delete document.body.dataset.socket;
-    delete document.body.dataset.subscribed;
-    state.subscribedRooms.clear();
-    // A stale socket's close must not clear a lease just started on its replacement.
-    if (state.stopping || state.socket !== socket) return;
-    delete document.body.dataset.viewing;
-    state.viewingReportedRoomId = undefined;
-    // A snapshot from a connection that is gone cannot be trusted; the server will
-    // re-publish after the next broker event or the reconnect.
-    stopTyping();
-    state.typingByRoom.clear();
-    renderTypingIndicator();
+    if (connectionAttempt !== attempt || !connectionRunning) return;
+    connectionAttempt = undefined;
+    window.clearTimeout(attempt.timeoutTimer);
+    const openedAt = attempt.openedAt;
+    if (openedAt !== undefined) {
+      forgetSocket(socket);
+      reconnectSchedule.connectionEnded(Date.now() - openedAt);
+    }
     if (event.code === 4004) {
       // The installation is entering maintenance for an update. This request will
       // receive the maintenance page until the gate opens again.
+      stopConnection();
       window.location.reload();
       return;
     }
     if (event.code === 4003) {
+      stopConnection();
       showLogin('Your account was deleted by an administrator.');
       return;
     }
     if (event.code === 4001 || event.code === 4002) {
+      stopConnection();
       showLogin(
         event.reason
           ? `Your session ended (${event.reason}). Sign in again.`
@@ -6143,11 +6278,59 @@ function connectSocket(): void {
       );
       return;
     }
-    window.setTimeout(connectSocket, state.reconnectDelay);
-    state.reconnectDelay = Math.min(state.reconnectDelay * 2, 5000);
+    scheduleReconnect();
   });
   socket.addEventListener('error', () => socket.close());
 }
+
+/** Start a session's first connection without calling the initial handshake an outage. */
+function beginConnection(): void {
+  stopConnection();
+  connectionRunning = true;
+  reconnectSchedule.reset();
+  connectionFocusBeforeLoss = undefined;
+  openConnectionAttempt();
+}
+
+/**
+ * Reconnect now instead of waiting for the timer. This attempt still consumes the next
+ * backoff step, so the automatic retry after it fails remains on the exponential scale.
+ */
+function reconnectNow(): void {
+  if (!connectionRunning || connectionAttempt || connectionPhase !== 'waiting') return;
+  openConnectionAttempt();
+}
+
+function stopConnection(): void {
+  connectionRunning = false;
+  clearConnectionRetryTimer();
+  const attempt = connectionAttempt;
+  connectionAttempt = undefined;
+  if (attempt) {
+    window.clearTimeout(attempt.timeoutTimer);
+    if (attempt.openedAt !== undefined) forgetSocket(attempt.socket);
+    try {
+      attempt.socket.close();
+    } catch {
+      // Already closed or unusable.
+    }
+  }
+  connectionPhase = 'connected';
+  connectionLost = false;
+  connectionFocusBeforeLoss = undefined;
+  renderConnectionBanner();
+}
+
+connectionReconnect.addEventListener('click', () => {
+  if (connectionReconnect.getAttribute('aria-disabled') === 'true') return;
+  reconnectNow();
+});
+
+// The browser's online flag is a prompt to try now, not proof that the server is back.
+window.addEventListener('online', () => {
+  if (!connectionRunning || !connectionLost || connectionPhase !== 'waiting') return;
+  reconnectNow();
+});
 
 async function loadRooms(): Promise<void> {
   const response = await api<{ rooms: Room[] }>('/api/rooms');
@@ -6240,7 +6423,7 @@ async function startApp(
   const routeRoom = roomFromPath();
   if (isRoomRoute() && !routeRoom) {
     showRoomNotFound();
-    connectSocket();
+    beginConnection();
     return;
   }
   if (routeRoom) {
@@ -6259,7 +6442,7 @@ async function startApp(
     if (landing) await selectRoom(landing, false);
     else await openDirectory(false);
   }
-  connectSocket();
+  beginConnection();
   if (state.user?.role === 'admin') void loadAdminUpdates();
   if (inviteTokenAtStart) {
     void openInviteFromLink(inviteTokenAtStart);
