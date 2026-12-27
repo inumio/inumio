@@ -120,6 +120,10 @@ export interface Config {
   /** Reverse-proxy addresses/CIDRs allowed to supply X-Forwarded-For. */
   trustedProxies: string[];
   uploadsDir: string;
+  /** Path to the AI secrets file, read at boot and captured with a backup. */
+  aiEnvFile: string;
+  /** Local Unix socket for the online backup snapshot hook; absent when disabled. */
+  backupHookSocket?: string;
   ai: AiConfig;
   image: ImagePlaygroundConfig;
   logRequests: boolean;
@@ -315,7 +319,8 @@ function loadUpdateConfig(nodeEnv: string, dbPath: string): UpdateConfig {
 
 export function loadConfig(overrides: Partial<Config> = {}): Config {
   // The AI secrets live in a gitignored, mode-600 file. Values never leave the process.
-  loadEnvFile(envValue('INUMIO_AI_ENV') ?? path.join(repoRoot, 'state', 'ai.env'));
+  const aiEnvFile = path.resolve(envValue('INUMIO_AI_ENV') ?? path.join(repoRoot, 'state', 'ai.env'));
+  loadEnvFile(aiEnvFile);
   const packageVersion = readPackageVersion(repoRoot);
   const nodeEnv = process.env.NODE_ENV ?? 'development';
   const migrationMode = (process.env.INUMIO_MIGRATION_MODE ?? 'auto').toLowerCase();
@@ -324,13 +329,22 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
   if (migrationMode !== 'auto' && migrationMode !== 'verify') {
     throw new Error('INUMIO_MIGRATION_MODE must be "auto" or "verify"');
   }
-  const dbPath = process.env.DB_PATH ?? path.join(repoRoot, 'state', 'inumio.sqlite');
+  const dbPathRaw = process.env.DB_PATH ?? path.join(repoRoot, 'state', 'inumio.sqlite');
+  const dbPath = path.isAbsolute(dbPathRaw) ? dbPathRaw : path.resolve(process.cwd(), dbPathRaw);
+  const backupHookRaw = process.env.INUMIO_BACKUP_HOOK_SOCKET?.trim();
+  const backupHookSocket = backupHookRaw === 'off' || backupHookRaw === '0'
+    ? undefined
+    : backupHookRaw
+      ? path.resolve(backupHookRaw)
+      : nodeEnv === 'production'
+        ? path.join(path.dirname(dbPath), 'backup-hook.sock')
+        : undefined;
   const config: Config = {
     appName: packageVersion.name,
     version: packageVersion.version,
     host: process.env.HOST ?? '127.0.0.1',
     port: envInt('PORT', 3300),
-    dbPath: path.isAbsolute(dbPath) ? dbPath : path.resolve(process.cwd(), dbPath),
+    dbPath,
     migrationsDir: process.env.MIGRATIONS_DIR ?? path.join(repoRoot, 'migrations'),
     publicDir: path.join(repoRoot, 'public'),
     clientDir: path.join(repoRoot, 'dist', 'client'),
@@ -368,6 +382,8 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
       .map((value) => value.trim())
       .filter((value) => value.length > 0),
     uploadsDir: path.resolve(process.env.UPLOADS_DIR ?? path.join(repoRoot, 'uploads')),
+    aiEnvFile,
+    ...(backupHookSocket ? { backupHookSocket } : {}),
     ai: {
       enabled: envBool('AI_ENABLED', false),
       baseUrl: process.env.AI_ENGINE_URL ?? '',

@@ -5,6 +5,8 @@ import net from 'node:net';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import type { Config } from './config.js';
+import { BackupSnapshotHook } from './backup-hook.js';
+import { FileMutationGate } from './file-mutation-gate.js';
 import {
   UpdateCheckUnavailableError,
   UpdateService,
@@ -931,6 +933,7 @@ export async function createApp(
   const { db, applied } = openDatabase(config.dbPath, config.migrationsDir, {
     mode: config.migrationMode === 'verify' ? 'verify-runtime' : 'apply',
   });
+  const fileMutationGate = new FileMutationGate();
   fs.mkdirSync(config.uploadsDir, { recursive: true });
   const imagePlaygroundRoot = path.join(config.uploadsDir, IMAGE_PLAYGROUND_DIRECTORY);
   fs.mkdirSync(imagePlaygroundRoot, { recursive: true, mode: 0o700 });
@@ -1287,7 +1290,7 @@ export async function createApp(
   function unlinkImagePlaygroundFiles(storedNames: string[]): void {
     for (const storedName of storedNames) {
       try {
-        fs.rmSync(imagePlaygroundFile(storedName), { force: true });
+        fileMutationGate.deleteFile(imagePlaygroundFile(storedName));
       } catch (error) {
         // The database is already authoritative; a leftover private file is better than
         // failing the action whose row has been removed.
@@ -1588,7 +1591,7 @@ export async function createApp(
 
   function unlinkRoomIcon(file: string | null): void {
     if (!file) return;
-    fs.rmSync(path.join(roomIconDir(), file), { force: true });
+    fileMutationGate.deleteFile(path.join(roomIconDir(), file));
   }
 
   /** Drop abandoned uploads past the TTL and unlink their stored files. */
@@ -1604,7 +1607,7 @@ export async function createApp(
       const file = path.join(config.uploadsDir, stored);
       if (!file.startsWith(`${config.uploadsDir}${path.sep}`)) continue;
       try {
-        fs.rmSync(file, { force: true });
+        fileMutationGate.deleteFile(file);
       } catch (error) {
         // The rows are already gone; an orphaned file is preferable to failing a delete
         // whose messages the operator has already lost.
@@ -1650,7 +1653,7 @@ export async function createApp(
   function unlinkAvatar(file: string | null): void {
     if (!file) return;
     try {
-      fs.rmSync(path.join(avatarDir(), file), { force: true });
+      fileMutationGate.deleteFile(path.join(avatarDir(), file));
     } catch (error) {
       // The database has already forgotten the file; an orphan is preferable to failing
       // the account operation that triggered the cleanup.
@@ -1665,7 +1668,7 @@ export async function createApp(
   function unlinkCustomEmojiFile(file: string | null | undefined): void {
     if (!file) return;
     try {
-      fs.rmSync(path.join(customEmojiDir(), file), { force: true });
+      fileMutationGate.deleteFile(path.join(customEmojiDir(), file));
     } catch (error) {
       // The row is already gone; an orphan is preferable to failing the admin operation.
       console.error('could not remove a custom emoji file', error);
@@ -1749,11 +1752,16 @@ export async function createApp(
     };
   }
 
-  function storeCustomEmojiFile(bytes: Buffer, extension: string): string {
-    fs.mkdirSync(customEmojiDir(), { recursive: true });
-    const stored = `${crypto.randomUUID()}.${extension}`;
-    fs.writeFileSync(path.join(customEmojiDir(), stored), bytes, { mode: 0o600 });
-    return stored;
+  async function storeCustomEmojiFile(bytes: Buffer, extension: string): Promise<string> {
+    const release = await fileMutationGate.acquireWrite();
+    try {
+      fs.mkdirSync(customEmojiDir(), { recursive: true });
+      const stored = `${crypto.randomUUID()}.${extension}`;
+      fs.writeFileSync(path.join(customEmojiDir(), stored), bytes, { mode: 0o600 });
+      return stored;
+    } finally {
+      release();
+    }
   }
 
   function throwCustomEmojiError(error: unknown): never {
@@ -2309,10 +2317,15 @@ export async function createApp(
         ) {
           throw new HttpError(413, 'the avatar dimensions are too large');
         }
-        fs.mkdirSync(avatarDir(), { recursive: true });
         const stored = `${userId}-${crypto.randomUUID()}.${sniffed.extension}`;
         const file = path.join(avatarDir(), stored);
-        fs.writeFileSync(file, bytes, { mode: 0o600 });
+        const release = await fileMutationGate.acquireWrite();
+        try {
+          fs.mkdirSync(avatarDir(), { recursive: true });
+          fs.writeFileSync(file, bytes, { mode: 0o600 });
+        } finally {
+          release();
+        }
         let previous: string | null = null;
         try {
           previous = setUserAvatar(db, userId, {
@@ -2321,7 +2334,7 @@ export async function createApp(
             version: crypto.randomUUID(),
           });
         } catch (error) {
-          fs.rmSync(file, { force: true });
+          fileMutationGate.deleteFile(file);
           throw error;
         }
         unlinkAvatar(previous);
@@ -2777,10 +2790,15 @@ export async function createApp(
         ) {
           throw new HttpError(413, 'the icon dimensions are too large');
         }
-        fs.mkdirSync(roomIconDir(), { recursive: true });
         const stored = `${room.id}-${crypto.randomUUID()}.${sniffed.extension}`;
         const file = path.join(roomIconDir(), stored);
-        fs.writeFileSync(file, bytes, { mode: 0o600 });
+        const release = await fileMutationGate.acquireWrite();
+        try {
+          fs.mkdirSync(roomIconDir(), { recursive: true });
+          fs.writeFileSync(file, bytes, { mode: 0o600 });
+        } finally {
+          release();
+        }
         let previous: string | null = null;
         try {
           previous = setRoomIcon(db, room.id, {
@@ -2789,7 +2807,7 @@ export async function createApp(
             version: crypto.randomUUID(),
           });
         } catch (error) {
-          fs.rmSync(file, { force: true });
+          fileMutationGate.deleteFile(file);
           throw error;
         }
         unlinkRoomIcon(previous);
@@ -3280,7 +3298,12 @@ export async function createApp(
         throw new HttpError(415, `${mediaCategoryLabel(category)} are not allowed in chat`);
       }
       const storedName = `${crypto.randomUUID()}${fileExtension(filename)}`;
-      fs.writeFileSync(path.join(config.uploadsDir, storedName), bytes, { mode: 0o600 });
+      const release = await fileMutationGate.acquireWrite();
+      try {
+        fs.writeFileSync(path.join(config.uploadsDir, storedName), bytes, { mode: 0o600 });
+      } finally {
+        release();
+      }
       const upload = createUpload(db, {
         roomId: room.id,
         userId: user.id,
@@ -3703,7 +3726,12 @@ export async function createApp(
         const id = crypto.randomUUID();
         const storedName = `${id}.png`;
         const file = imagePlaygroundFile(storedName);
-        fs.writeFileSync(file, generated.bytes, { mode: 0o600 });
+        const release = await fileMutationGate.acquireWrite();
+        try {
+          fs.writeFileSync(file, generated.bytes, { mode: 0o600 });
+        } finally {
+          release();
+        }
         try {
           createPlaygroundImage(db, {
             id,
@@ -4449,7 +4477,7 @@ export async function createApp(
         checkCustomEmojiVocabulary(name, aliases);
         const bytes = await readRawBody(req, config.maxCustomEmojiBytes);
         const image = sniffCustomEmoji(bytes);
-        const file = storeCustomEmojiFile(bytes, image.extension);
+        const file = await storeCustomEmojiFile(bytes, image.extension);
         let emoji: CustomEmoji;
         try {
           emoji = createCustomEmoji(db, {
@@ -4481,7 +4509,7 @@ export async function createApp(
         if (!existing) throw new HttpError(404, 'custom emoji not found');
         const bytes = await readRawBody(req, config.maxCustomEmojiBytes);
         const image = sniffCustomEmoji(bytes);
-        const file = storeCustomEmojiFile(bytes, image.extension);
+        const file = await storeCustomEmojiFile(bytes, image.extension);
         const replaced = setCustomEmojiImage(db, id, {
           file,
           mime: image.mime,
@@ -6192,6 +6220,27 @@ export async function createApp(
     realtime.handleUpgrade(req, socket, head);
   });
 
+  let backupHook: BackupSnapshotHook | undefined;
+  if (config.backupHookSocket) {
+    backupHook = new BackupSnapshotHook({
+      socketPath: config.backupHookSocket,
+      stagingRoot: path.join(path.dirname(config.dbPath), 'backup-staging'),
+      dbPath: config.dbPath,
+      uploadsDir: config.uploadsDir,
+      aiEnvFile: config.aiEnvFile,
+      version: config.version,
+      gate: fileMutationGate,
+      gateActive,
+    });
+    try {
+      await backupHook.start();
+    } catch (error) {
+      backupHook = undefined;
+      db.close();
+      throw error;
+    }
+  }
+
   return {
     server,
     db,
@@ -6217,6 +6266,7 @@ export async function createApp(
         server.closeAllConnections();
         await new Promise<void>((resolve) => server.close(() => resolve()));
       }
+      if (backupHook) await backupHook.close();
       db.close();
     },
   };

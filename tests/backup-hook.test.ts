@@ -1,0 +1,225 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
+import { FileMutationGate } from '../src/server/file-mutation-gate.js';
+import { destroyTestApp, makeUser, openTestApp } from './helpers.js';
+
+interface HookResponse {
+  status: number;
+  body: {
+    snapshotId?: string;
+    directory?: string;
+    manifest?: {
+      database: string;
+      uploads: string;
+      config: string[];
+      consistency: string;
+      fileStaging: { hardLinks: number; copies: number; directories: number };
+    };
+    error?: string;
+    message?: string;
+    ok?: boolean;
+  };
+}
+
+function hookRequest(
+  socketPath: string,
+  method: string,
+  requestPath: string,
+  body?: unknown,
+): Promise<HookResponse> {
+  const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
+  return new Promise((resolve, reject) => {
+    const request = http.request(
+      {
+        socketPath,
+        path: requestPath,
+        method,
+        headers: {
+          Accept: 'application/json',
+          ...(payload
+            ? { 'Content-Type': 'application/json', 'Content-Length': String(payload.length) }
+            : {}),
+        },
+      },
+      (response) => {
+        const chunks: Buffer[] = [];
+        response.on('data', (chunk: Buffer) => chunks.push(chunk));
+        response.on('error', reject);
+        response.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          let parsed: unknown;
+          try {
+            parsed = text.length === 0 ? {} : JSON.parse(text);
+          } catch {
+            parsed = { message: text };
+          }
+          resolve({
+            status: response.statusCode ?? 0,
+            body: parsed as HookResponse['body'],
+          });
+        });
+      },
+    );
+    request.on('error', reject);
+    if (payload) request.write(payload);
+    request.end();
+  });
+}
+
+test('file mutation gate freezes writes and deletes for a snapshot fence', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'inumio-gate-'));
+  try {
+    const gate = new FileMutationGate();
+    const file = path.join(directory, 'old.bin');
+    fs.writeFileSync(file, 'old');
+
+    const fence = gate.beginFence();
+    await fence;
+    let writeAcquired = false;
+    const pendingWrite = gate.acquireWrite().then((release) => {
+      writeAcquired = true;
+      return release;
+    });
+    await Promise.resolve();
+    assert.equal(writeAcquired, false);
+
+    gate.deleteFile(file);
+    assert.equal(fs.existsSync(file), true);
+
+    gate.endFence();
+    const release = await pendingWrite;
+    assert.equal(writeAcquired, true);
+    release();
+    assert.equal(fs.existsSync(file), false);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('file mutation gate waits for an active writer before fencing', async () => {
+  const gate = new FileMutationGate();
+  const releaseWrite = await gate.acquireWrite();
+  let fenceFinished = false;
+  const fence = gate.beginFence().then(() => {
+    fenceFinished = true;
+  });
+  await Promise.resolve();
+  assert.equal(fenceFinished, false);
+  releaseWrite();
+  await fence;
+  assert.equal(fenceFinished, true);
+  gate.endFence();
+});
+
+test('backup hook stages a consistent database, uploads, and AI environment', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'inumio-backup-hook-'));
+  const socketPath = path.join(directory, 'backup-hook.sock');
+  const aiEnvFile = path.join(directory, 'ai.env');
+  fs.writeFileSync(aiEnvFile, 'AI_ENGINE_KEY=test-only-value\n');
+  const context = await openTestApp(directory, {
+    backupHookSocket: socketPath,
+    aiEnvFile,
+  });
+  try {
+    await makeUser(context, 'alice');
+    const upload = path.join(context.app.config.uploadsDir, 'attachment.bin');
+    fs.writeFileSync(upload, 'attachment payload');
+    const nested = path.join(context.app.config.uploadsDir, 'avatars', 'avatar.bin');
+    fs.mkdirSync(path.dirname(nested), { recursive: true });
+    fs.writeFileSync(nested, 'avatar payload');
+
+    const socket = fs.statSync(socketPath);
+    assert.equal(socket.isSocket(), true);
+    assert.equal(socket.mode & 0o777, 0o600);
+
+    const created = await hookRequest(socketPath, 'POST', '/v1/snapshot', {
+      snapshotId: 'snap-test-0001',
+    });
+    assert.equal(created.status, 201);
+    assert.equal(created.body.snapshotId, 'snap-test-0001');
+    assert.ok(created.body.directory);
+    assert.equal(created.body.manifest?.database, 'database.sqlite');
+    assert.equal(created.body.manifest?.uploads, 'uploads');
+    assert.equal(created.body.manifest?.consistency, 'online-sqlite-backup-with-file-mutation-fence');
+    assert.equal(created.body.manifest?.config.includes('config/ai.env'), true);
+    assert.ok(
+      (created.body.manifest?.fileStaging.hardLinks ?? 0) + (created.body.manifest?.fileStaging.copies ?? 0) >= 2,
+    );
+
+    const staged = created.body.directory!;
+    assert.equal(fs.existsSync(path.join(staged, 'manifest.json')), true);
+    assert.equal(fs.readFileSync(path.join(staged, 'config', 'ai.env'), 'utf8'), 'AI_ENGINE_KEY=test-only-value\n');
+    assert.equal(fs.readFileSync(path.join(staged, 'uploads', 'attachment.bin'), 'utf8'), 'attachment payload');
+    assert.equal(fs.readFileSync(path.join(staged, 'uploads', 'avatars', 'avatar.bin'), 'utf8'), 'avatar payload');
+
+    const snapshotDatabase = new DatabaseSync(path.join(staged, 'database.sqlite'), { readOnly: true });
+    try {
+      const row = snapshotDatabase
+        .prepare('SELECT username FROM users WHERE username = ?')
+        .get('alice') as { username?: string } | undefined;
+      assert.equal(row?.username, 'alice');
+    } finally {
+      snapshotDatabase.close();
+    }
+
+    // A staged upload is a hard link (or a copy when the filesystem lacks links), so
+    // removing the live name after the fence releases must not lose the snapshot.
+    fs.unlinkSync(upload);
+    assert.equal(fs.readFileSync(path.join(staged, 'uploads', 'attachment.bin'), 'utf8'), 'attachment payload');
+
+    const duplicate = await hookRequest(socketPath, 'POST', '/v1/snapshot', {
+      snapshotId: 'snap-test-0001',
+    });
+    assert.equal(duplicate.status, 409);
+    assert.equal(duplicate.body.error, 'snapshot-exists');
+
+    const invalid = await hookRequest(socketPath, 'POST', '/v1/snapshot', { snapshotId: 'short' });
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.body.error, 'invalid-snapshot-id');
+
+    const status = await hookRequest(socketPath, 'GET', '/v1/status');
+    assert.equal(status.status, 200);
+    assert.equal(status.body.ok, true);
+
+    const released = await hookRequest(socketPath, 'DELETE', '/v1/snapshot/snap-test-0001');
+    assert.equal(released.status, 200);
+    assert.equal(fs.existsSync(staged), false);
+    const missing = await hookRequest(socketPath, 'DELETE', '/v1/snapshot/snap-test-0001');
+    assert.equal(missing.status, 404);
+  } finally {
+    await destroyTestApp(context);
+  }
+});
+
+test('backup hook refuses to start a snapshot while the update gate is active', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'inumio-backup-gate-'));
+  const socketPath = path.join(directory, 'backup-hook.sock');
+  const updateGatePath = path.join(directory, 'update.gate');
+  const context = await openTestApp(directory, {
+    backupHookSocket: socketPath,
+    updateGatePath,
+  });
+  try {
+    fs.writeFileSync(updateGatePath, '');
+    const blocked = await hookRequest(socketPath, 'POST', '/v1/snapshot', {
+      snapshotId: 'snap-gate-0001',
+    });
+    assert.equal(blocked.status, 503);
+    assert.equal(blocked.body.error, 'update-gate-active');
+
+    fs.unlinkSync(updateGatePath);
+    const created = await hookRequest(socketPath, 'POST', '/v1/snapshot', {
+      snapshotId: 'snap-gate-0001',
+    });
+    assert.equal(created.status, 201);
+    const released = await hookRequest(socketPath, 'DELETE', '/v1/snapshot/snap-gate-0001');
+    assert.equal(released.status, 200);
+  } finally {
+    await destroyTestApp(context);
+  }
+});
