@@ -139,6 +139,14 @@ The supported release is fresh-install only.
 If you find a security problem, contact the Inumio maintainers privately rather than
 opening a public issue with exploit details.
 
+## Online backup hook
+
+In production builds the server also exposes a local, socket-only snapshot hook
+for the hosted backup service. It takes an online SQLite copy and stages
+write-once uploads under a short file-mutation fence; it does not encrypt or
+send anything. The socket, its operations, the update-gate refusal, and the
+security boundary are documented in [docs/backup-hook.md](docs/backup-hook.md).
+
 ## License
 
 Inumio is licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) and

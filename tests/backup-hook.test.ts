@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
+import { loadConfig } from '../src/server/config.js';
 import { FileMutationGate } from '../src/server/file-mutation-gate.js';
 import { destroyTestApp, makeUser, openTestApp } from './helpers.js';
 
@@ -116,11 +117,39 @@ test('file mutation gate waits for an active writer before fencing', async () =>
   gate.endFence();
 });
 
+test('the production configuration enables the snapshot hook by default and allows disabling it', () => {
+  const previousNodeEnv = process.env.NODE_ENV;
+  const previousHook = process.env.INUMIO_BACKUP_HOOK_SOCKET;
+  const previousDb = process.env.DB_PATH;
+  const previousAiEnv = process.env.INUMIO_AI_ENV;
+  try {
+    process.env.NODE_ENV = 'production';
+    delete process.env.INUMIO_BACKUP_HOOK_SOCKET;
+    delete process.env.DB_PATH;
+    delete process.env.INUMIO_AI_ENV;
+    const enabled = loadConfig();
+    assert.equal(enabled.backupHookSocket, path.join(path.dirname(enabled.dbPath), 'backup-hook.sock'));
+    assert.equal(enabled.aiEnvFile.endsWith(path.join('state', 'ai.env')), true);
+
+    process.env.INUMIO_BACKUP_HOOK_SOCKET = 'off';
+    assert.equal(loadConfig().backupHookSocket, undefined);
+  } finally {
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
+    if (previousHook === undefined) delete process.env.INUMIO_BACKUP_HOOK_SOCKET;
+    else process.env.INUMIO_BACKUP_HOOK_SOCKET = previousHook;
+    if (previousDb === undefined) delete process.env.DB_PATH;
+    else process.env.DB_PATH = previousDb;
+    if (previousAiEnv === undefined) delete process.env.INUMIO_AI_ENV;
+    else process.env.INUMIO_AI_ENV = previousAiEnv;
+  }
+});
+
 test('backup hook stages a consistent database, uploads, and AI environment', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'inumio-backup-hook-'));
   const socketPath = path.join(directory, 'backup-hook.sock');
   const aiEnvFile = path.join(directory, 'ai.env');
-  fs.writeFileSync(aiEnvFile, 'AI_ENGINE_KEY=test-only-value\n');
+  fs.writeFileSync(aiEnvFile, 'AI_ENGINE_KEY=test-only\n');
   const context = await openTestApp(directory, {
     backupHookSocket: socketPath,
     aiEnvFile,
@@ -153,7 +182,7 @@ test('backup hook stages a consistent database, uploads, and AI environment', as
 
     const staged = created.body.directory!;
     assert.equal(fs.existsSync(path.join(staged, 'manifest.json')), true);
-    assert.equal(fs.readFileSync(path.join(staged, 'config', 'ai.env'), 'utf8'), 'AI_ENGINE_KEY=test-only-value\n');
+    assert.equal(fs.readFileSync(path.join(staged, 'config', 'ai.env'), 'utf8'), 'AI_ENGINE_KEY=test-only\n');
     assert.equal(fs.readFileSync(path.join(staged, 'uploads', 'attachment.bin'), 'utf8'), 'attachment payload');
     assert.equal(fs.readFileSync(path.join(staged, 'uploads', 'avatars', 'avatar.bin'), 'utf8'), 'avatar payload');
 
