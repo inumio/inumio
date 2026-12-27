@@ -10,9 +10,18 @@ anything.
 The hook is enabled by default when `NODE_ENV=production`. It listens at
 `<data-directory>/backup-hook.sock`, which is `/var/lib/inumio/backup-hook.sock`
 for the standard installer. Set `INUMIO_BACKUP_HOOK_SOCKET=off` to disable it or
-`INUMIO_BACKUP_HOOK_SOCKET=/absolute/path.sock` to move it. The socket is
-created with mode `0600` inside the installer's `0700` data directory; the
-Inumio service account and root can connect, but other local users cannot.
+`INUMIO_BACKUP_HOOK_SOCKET=/absolute/path.sock` to move it. By default the
+socket is created with mode `0600` inside the installer's `0700` data directory;
+the Inumio service account and root can connect, but other local users cannot.
+Setting `INUMIO_BACKUP_HOOK_GROUP` to a supplementary group of the product
+service (for example `inumio-backup`) creates the socket as mode `0660` owned by
+that group, makes the data directory traversable but not listable by that group
+(`0710`), and makes staged snapshot directories `0750` and staged files `0640`
+group-owned by it. In that mode the hook copies upload files rather than
+hard-linking them so live upload modes are not changed. The dedicated backup
+agent can then read only the hook socket and staged snapshots, not live product
+data. The product service must already have the group as a supplementary group,
+normally through a systemd drop-in.
 
 ## Operations
 
@@ -61,9 +70,11 @@ same fence before relying on this hook.
 The hook is a privileged local interface, not a network API. Its socket
 permissions are the authentication. It can cause the server to copy the
 database and uploads into a staging directory; it cannot turn off the server or
-read files outside the configured snapshot material. The backup agent should
-run with access to the socket and the root-owned environment/unit files, and its
-signing and TLS keys should remain inaccessible to the Inumio service account.
+read files outside the configured snapshot material. A dedicated backup agent
+can run as a member of the configured hook group, with read access to only the
+socket, staged snapshots, and explicitly group-readable configuration/unit
+files; its signing and TLS keys remain owned by the backup identity and
+inaccessible to the Inumio service account.
 
 The hook does not capture the systemd unit, the environment file, or the
 installer manifest. The backup agent adds those to `config/` before the format

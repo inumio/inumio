@@ -9,9 +9,21 @@ import type { FileMutationGate } from './file-mutation-gate.js';
 const HOOK_VERSION = 1;
 const SNAPSHOT_ID_PATTERN = /^[A-Za-z0-9_.:-]{8,200}$/;
 const MAX_REQUEST_BYTES = 16 * 1024;
+const BACKUP_METADATA_FILE = '.inumio-backup-metadata.json';
+
+interface StagedMetadataEntry {
+  mode: number;
+  uid: number;
+  gid: number;
+  mtimeMs: number;
+}
+
+type StagedMetadata = Record<string, StagedMetadataEntry>;
 
 export interface BackupSnapshotHookOptions {
   socketPath: string;
+  /** Optional supplementary group allowed to read staged snapshots and connect to the socket. */
+  socketGroup?: string;
   stagingRoot: string;
   dbPath: string;
   uploadsDir: string;
@@ -20,6 +32,55 @@ export interface BackupSnapshotHookOptions {
   gate: FileMutationGate;
   gateActive: () => boolean;
   log?: Pick<Console, 'error' | 'warn'>;
+}
+
+interface StagingAccess {
+  groupGid: number;
+  directoryMode: number;
+  fileMode: number;
+}
+
+function lookupGroupGid(groupName: string): number {
+  if (!/^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/.test(groupName)) {
+    throw new Error('backup hook socket group name is invalid');
+  }
+  const entry = fs
+    .readFileSync('/etc/group', 'utf8')
+    .split('\n')
+    .map((line) => line.split(':'))
+    .find((fields) => fields[0] === groupName);
+  const gid = entry ? Number(entry[2]) : Number.NaN;
+  if (!Number.isInteger(gid) || gid < 0) {
+    throw new Error(`backup hook socket group ${groupName} does not exist`);
+  }
+  return gid;
+}
+
+function resolveStagingAccess(groupName: string | undefined): StagingAccess | null {
+  if (!groupName) return null;
+  const groupGid = lookupGroupGid(groupName);
+  const groups = typeof process.getgroups === 'function' ? process.getgroups() : [];
+  if (process.getgid?.() !== groupGid && !groups.includes(groupGid)) {
+    throw new Error(
+      `backup hook socket group ${groupName} is not a supplementary group of the product service`,
+    );
+  }
+  return { groupGid, directoryMode: 0o750, fileMode: 0o640 };
+}
+
+function applyStagingAccess(target: string, mode: number, access: StagingAccess | null): void {
+  if (!access) return;
+  fs.chmodSync(target, mode);
+  fs.chownSync(target, -1, access.groupGid);
+}
+
+function stagedMetadata(stats: fs.Stats): StagedMetadataEntry {
+  return {
+    mode: stats.mode & 0o7777,
+    uid: stats.uid,
+    gid: stats.gid,
+    mtimeMs: stats.mtimeMs,
+  };
 }
 
 interface SnapshotManifest {
@@ -158,7 +219,18 @@ function sendError(res: http.ServerResponse, error: unknown, log: Pick<Console, 
 
 type LinkOutcome = SnapshotManifest['fileStaging'];
 
-function linkOrCopyFile(source: string, destination: string, outcome: LinkOutcome): void {
+function linkOrCopyFile(
+  source: string,
+  destination: string,
+  outcome: LinkOutcome,
+  access: StagingAccess | null,
+): void {
+  if (access) {
+    fs.copyFileSync(source, destination, fs.constants.COPYFILE_EXCL);
+    applyStagingAccess(destination, access.fileMode, access);
+    outcome.copies += 1;
+    return;
+  }
   try {
     fs.linkSync(source, destination);
     outcome.hardLinks += 1;
@@ -172,13 +244,22 @@ function linkOrCopyFile(source: string, destination: string, outcome: LinkOutcom
   }
 }
 
-function stageTree(sourceDirectory: string, destinationDirectory: string, outcome: LinkOutcome): void {
+function stageTree(
+  sourceDirectory: string,
+  destinationDirectory: string,
+  outcome: LinkOutcome,
+  access: StagingAccess | null,
+  metadata: StagedMetadata,
+  relativeRoot = 'uploads',
+): void {
   const root = lstat(sourceDirectory);
   if (!root) throw new Error('the uploads directory does not exist');
   if (root.isSymbolicLink() || !root.isDirectory()) {
     throw new Error('the uploads path is not a plain directory');
   }
+  metadata[relativeRoot] = stagedMetadata(root);
   fs.mkdirSync(destinationDirectory, { recursive: true, mode: 0o700 });
+  applyStagingAccess(destinationDirectory, access?.directoryMode ?? 0o700, access);
   for (const name of fs.readdirSync(sourceDirectory)) {
     const source = path.join(sourceDirectory, name);
     const destination = path.join(destinationDirectory, name);
@@ -188,17 +269,27 @@ function stageTree(sourceDirectory: string, destinationDirectory: string, outcom
     }
     if (stats.isDirectory()) {
       outcome.directories += 1;
-      stageDirectory(source, destination, outcome);
+      metadata[`${relativeRoot}/${name}`] = stagedMetadata(stats);
+      stageDirectory(source, destination, outcome, access, metadata, `${relativeRoot}/${name}`);
     } else if (stats.isFile()) {
-      linkOrCopyFile(source, destination, outcome);
+      metadata[`${relativeRoot}/${name}`] = stagedMetadata(stats);
+      linkOrCopyFile(source, destination, outcome, access);
     } else {
       throw new Error('the upload tree contains a file type that cannot be staged');
     }
   }
 }
 
-function stageDirectory(sourceDirectory: string, destinationDirectory: string, outcome: LinkOutcome): void {
+function stageDirectory(
+  sourceDirectory: string,
+  destinationDirectory: string,
+  outcome: LinkOutcome,
+  access: StagingAccess | null,
+  metadata: StagedMetadata,
+  relativeRoot: string,
+): void {
   fs.mkdirSync(destinationDirectory, { mode: 0o700 });
+  applyStagingAccess(destinationDirectory, access?.directoryMode ?? 0o700, access);
   for (const name of fs.readdirSync(sourceDirectory)) {
     const source = path.join(sourceDirectory, name);
     const destination = path.join(destinationDirectory, name);
@@ -208,19 +299,27 @@ function stageDirectory(sourceDirectory: string, destinationDirectory: string, o
     }
     if (stats.isDirectory()) {
       outcome.directories += 1;
-      stageDirectory(source, destination, outcome);
+      metadata[`${relativeRoot}/${name}`] = stagedMetadata(stats);
+      stageDirectory(source, destination, outcome, access, metadata, `${relativeRoot}/${name}`);
     } else if (stats.isFile()) {
-      linkOrCopyFile(source, destination, outcome);
+      metadata[`${relativeRoot}/${name}`] = stagedMetadata(stats);
+      linkOrCopyFile(source, destination, outcome, access);
     } else {
       throw new Error('the upload tree contains a file type that cannot be staged');
     }
   }
 }
 
-function copyFile(source: string, destination: string): void {
+function copyFile(
+  source: string,
+  destination: string,
+  access: StagingAccess | null,
+): void {
   fs.mkdirSync(path.dirname(destination), { recursive: true, mode: 0o700 });
+  applyStagingAccess(path.dirname(destination), access?.directoryMode ?? 0o700, access);
   fs.copyFileSync(source, destination, fs.constants.COPYFILE_EXCL);
-  fs.chmodSync(destination, 0o600);
+  if (access) applyStagingAccess(destination, access.fileMode, access);
+  else fs.chmodSync(destination, 0o600);
 }
 
 function backupDatabase(sourcePath: string, destinationPath: string): Promise<void> {
@@ -247,6 +346,7 @@ function backupDatabase(sourcePath: string, destinationPath: string): Promise<vo
 export class BackupSnapshotHook {
   private readonly options: BackupSnapshotHookOptions;
   private readonly log: Pick<Console, 'error' | 'warn'>;
+  private readonly stagingAccess: StagingAccess | null;
   private server: http.Server | undefined;
   private snapshotInProgress = false;
 
@@ -261,6 +361,10 @@ export class BackupSnapshotHook {
     ] as const) {
       if (!path.isAbsolute(value)) throw new Error(`the backup hook ${label} must be absolute`);
     }
+    if (options.socketGroup !== undefined && typeof options.socketGroup !== 'string') {
+      throw new Error('the backup hook socket group must be a name');
+    }
+    this.stagingAccess = resolveStagingAccess(options.socketGroup);
     if (
       isWithin(options.uploadsDir, options.stagingRoot)
       || isWithin(options.stagingRoot, options.uploadsDir)
@@ -286,11 +390,18 @@ export class BackupSnapshotHook {
     } else {
       fs.mkdirSync(this.options.stagingRoot, { recursive: true, mode: 0o700 });
     }
-    fs.chmodSync(this.options.stagingRoot, 0o700);
+    fs.chmodSync(this.options.stagingRoot, this.stagingAccess?.directoryMode ?? 0o700);
+    if (this.stagingAccess) {
+      fs.chownSync(this.options.stagingRoot, -1, this.stagingAccess.groupGid);
+    }
     const socketDirectory = path.dirname(this.options.socketPath);
     const directoryStats = lstat(socketDirectory);
     if (!directoryStats || directoryStats.isSymbolicLink() || !directoryStats.isDirectory()) {
       throw new Error('the backup hook socket directory is not a plain directory');
+    }
+    if (this.stagingAccess) {
+      fs.chmodSync(socketDirectory, 0o710);
+      fs.chownSync(socketDirectory, -1, this.stagingAccess.groupGid);
     }
     const existing = lstat(this.options.socketPath);
     if (existing) {
@@ -321,7 +432,10 @@ export class BackupSnapshotHook {
       server.once('listening', onListening);
       server.listen(this.options.socketPath);
     });
-    fs.chmodSync(this.options.socketPath, 0o600);
+    fs.chmodSync(this.options.socketPath, this.stagingAccess ? 0o660 : 0o600);
+    if (this.stagingAccess) {
+      fs.chownSync(this.options.socketPath, -1, this.stagingAccess.groupGid);
+    }
     this.server = server;
   }
 
@@ -410,13 +524,35 @@ export class BackupSnapshotHook {
       const fenceStartedAt = new Date().toISOString();
       const started = performance.now();
       temporary = fs.mkdtempSync(path.join(this.options.stagingRoot, '.incoming-'));
-      fs.chmodSync(temporary, 0o700);
+      fs.chmodSync(temporary, this.stagingAccess?.directoryMode ?? 0o700);
+      if (this.stagingAccess) {
+        fs.chownSync(temporary, -1, this.stagingAccess.groupGid);
+      }
+      const metadata: StagedMetadata = {
+        'database.sqlite': stagedMetadata(fs.statSync(this.options.dbPath)),
+      };
       await backupDatabase(this.options.dbPath, path.join(temporary, 'database.sqlite'));
+      applyStagingAccess(
+        path.join(temporary, 'database.sqlite'),
+        this.stagingAccess?.fileMode ?? 0o600,
+        this.stagingAccess,
+      );
       const fileStaging: LinkOutcome = { hardLinks: 0, copies: 0, directories: 0 };
-      stageTree(this.options.uploadsDir, path.join(temporary, 'uploads'), fileStaging);
+      stageTree(
+        this.options.uploadsDir,
+        path.join(temporary, 'uploads'),
+        fileStaging,
+        this.stagingAccess,
+        metadata,
+      );
       const config: string[] = [];
       if (this.options.aiEnvFile && fs.existsSync(this.options.aiEnvFile)) {
-        copyFile(this.options.aiEnvFile, path.join(temporary, 'config', 'ai.env'));
+        metadata['config/ai.env'] = stagedMetadata(fs.statSync(this.options.aiEnvFile));
+        copyFile(
+          this.options.aiEnvFile,
+          path.join(temporary, 'config', 'ai.env'),
+          this.stagingAccess,
+        );
         config.push('config/ai.env');
       }
       const fenceMs = Math.max(0, Math.round(performance.now() - started));
@@ -436,7 +572,21 @@ export class BackupSnapshotHook {
       fs.writeFileSync(
         path.join(temporary, 'manifest.json'),
         `${JSON.stringify(manifest, null, 2)}\n`,
-        { mode: 0o600 },
+        { mode: this.stagingAccess?.fileMode ?? 0o600 },
+      );
+      applyStagingAccess(
+        path.join(temporary, 'manifest.json'),
+        this.stagingAccess?.fileMode ?? 0o600,
+        this.stagingAccess,
+      );
+      const metadataPath = path.join(temporary, BACKUP_METADATA_FILE);
+      fs.writeFileSync(metadataPath, `${JSON.stringify(metadata, null, 2)}\n`, {
+        mode: this.stagingAccess?.fileMode ?? 0o600,
+      });
+      applyStagingAccess(
+        metadataPath,
+        this.stagingAccess?.fileMode ?? 0o600,
+        this.stagingAccess,
       );
       fs.renameSync(temporary, finalDirectory);
       temporary = undefined;

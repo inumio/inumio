@@ -124,6 +124,8 @@ export interface Config {
   aiEnvFile: string;
   /** Local Unix socket for the online backup snapshot hook; absent when disabled. */
   backupHookSocket?: string;
+  /** Supplementary group allowed to read staged snapshots and connect to the hook socket. */
+  backupHookGroup?: string;
   ai: AiConfig;
   image: ImagePlaygroundConfig;
   logRequests: boolean;
@@ -339,6 +341,8 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
       : nodeEnv === 'production'
         ? path.join(path.dirname(dbPath), 'backup-hook.sock')
         : undefined;
+  const backupHookGroupRaw = process.env.INUMIO_BACKUP_HOOK_GROUP?.trim();
+  const backupHookGroup = backupHookGroupRaw ? backupHookGroupRaw : undefined;
   const config: Config = {
     appName: packageVersion.name,
     version: packageVersion.version,
@@ -384,6 +388,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     uploadsDir: path.resolve(process.env.UPLOADS_DIR ?? path.join(repoRoot, 'uploads')),
     aiEnvFile,
     ...(backupHookSocket ? { backupHookSocket } : {}),
+    ...(backupHookGroup ? { backupHookGroup } : {}),
     ai: {
       enabled: envBool('AI_ENABLED', false),
       baseUrl: process.env.AI_ENGINE_URL ?? '',

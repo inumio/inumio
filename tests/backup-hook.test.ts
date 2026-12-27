@@ -72,6 +72,16 @@ function hookRequest(
   });
 }
 
+function currentGroupName(): string | undefined {
+  const gid = process.getgid?.();
+  if (gid === undefined) return undefined;
+  for (const line of fs.readFileSync('/etc/group', 'utf8').split('\n')) {
+    const fields = line.split(':');
+    if (Number(fields[2]) === gid) return fields[0];
+  }
+  return undefined;
+}
+
 test('file mutation gate freezes writes and deletes for a snapshot fence', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'inumio-gate-'));
   try {
@@ -120,11 +130,13 @@ test('file mutation gate waits for an active writer before fencing', async () =>
 test('the production configuration enables the snapshot hook by default and allows disabling it', () => {
   const previousNodeEnv = process.env.NODE_ENV;
   const previousHook = process.env.INUMIO_BACKUP_HOOK_SOCKET;
+  const previousGroup = process.env.INUMIO_BACKUP_HOOK_GROUP;
   const previousDb = process.env.DB_PATH;
   const previousAiEnv = process.env.INUMIO_AI_ENV;
   try {
     process.env.NODE_ENV = 'production';
     delete process.env.INUMIO_BACKUP_HOOK_SOCKET;
+    delete process.env.INUMIO_BACKUP_HOOK_GROUP;
     delete process.env.DB_PATH;
     delete process.env.INUMIO_AI_ENV;
     const enabled = loadConfig();
@@ -133,11 +145,15 @@ test('the production configuration enables the snapshot hook by default and allo
 
     process.env.INUMIO_BACKUP_HOOK_SOCKET = 'off';
     assert.equal(loadConfig().backupHookSocket, undefined);
+    process.env.INUMIO_BACKUP_HOOK_GROUP = 'inumio-backup';
+    assert.equal(loadConfig().backupHookGroup, 'inumio-backup');
   } finally {
     if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = previousNodeEnv;
     if (previousHook === undefined) delete process.env.INUMIO_BACKUP_HOOK_SOCKET;
     else process.env.INUMIO_BACKUP_HOOK_SOCKET = previousHook;
+    if (previousGroup === undefined) delete process.env.INUMIO_BACKUP_HOOK_GROUP;
+    else process.env.INUMIO_BACKUP_HOOK_GROUP = previousGroup;
     if (previousDb === undefined) delete process.env.DB_PATH;
     else process.env.DB_PATH = previousDb;
     if (previousAiEnv === undefined) delete process.env.INUMIO_AI_ENV;
@@ -220,6 +236,67 @@ test('backup hook stages a consistent database, uploads, and AI environment', as
     assert.equal(fs.existsSync(staged), false);
     const missing = await hookRequest(socketPath, 'DELETE', '/v1/snapshot/snap-test-0001');
     assert.equal(missing.status, 404);
+  } finally {
+    await destroyTestApp(context);
+  }
+});
+
+test('backup hook exposes a group-readable socket and staged tree only when configured', async (t) => {
+  const groupName = currentGroupName();
+  if (!groupName) {
+    t.skip('no group name is available for the current process');
+    return;
+  }
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'inumio-backup-group-'));
+  const socketPath = path.join(directory, 'backup-hook.sock');
+  const context = await openTestApp(directory, {
+    backupHookSocket: socketPath,
+    backupHookGroup: groupName,
+  });
+  try {
+    const upload = path.join(context.app.config.uploadsDir, 'group-readable.bin');
+    fs.writeFileSync(upload, 'group-visible payload');
+    const originalMode = fs.statSync(upload).mode & 0o777;
+    const gid = process.getgid?.();
+    const socket = fs.statSync(socketPath);
+    assert.equal(socket.mode & 0o777, 0o660);
+    assert.equal(socket.gid, gid);
+    assert.equal(fs.statSync(directory).mode & 0o777, 0o710);
+
+    const created = await hookRequest(socketPath, 'POST', '/v1/snapshot', {
+      snapshotId: 'snap-group-0001',
+    });
+    assert.equal(created.status, 201);
+    const staged = created.body.directory!;
+    const manifest = created.body.manifest!;
+    assert.equal(manifest.fileStaging.hardLinks, 0);
+    assert.ok(manifest.fileStaging.copies >= 1);
+    for (const stagedDirectory of [staged, path.join(staged, 'uploads')]) {
+      const stats = fs.statSync(stagedDirectory);
+      assert.equal(stats.mode & 0o777, 0o750);
+      assert.equal(stats.gid, gid);
+    }
+    for (const stagedFile of [
+      path.join(staged, 'database.sqlite'),
+      path.join(staged, 'manifest.json'),
+      path.join(staged, 'uploads', 'group-readable.bin'),
+    ]) {
+      const stats = fs.statSync(stagedFile);
+      assert.equal(stats.mode & 0o777, 0o640);
+      assert.equal(stats.gid, gid);
+    }
+    const metadataPath = path.join(staged, '.inumio-backup-metadata.json');
+    const metadataStats = fs.statSync(metadataPath);
+    assert.equal(metadataStats.mode & 0o777, 0o640);
+    assert.equal(metadataStats.gid, gid);
+    const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8')) as Record<
+      string,
+      { mode: number; uid: number; gid: number }
+    >;
+    assert.equal(metadata['uploads/group-readable.bin']?.mode, originalMode);
+    assert.equal(metadata['uploads/group-readable.bin']?.uid, fs.statSync(upload).uid);
+    assert.equal(metadata['uploads/group-readable.bin']?.gid, fs.statSync(upload).gid);
+    assert.equal(fs.statSync(upload).mode & 0o777, originalMode);
   } finally {
     await destroyTestApp(context);
   }

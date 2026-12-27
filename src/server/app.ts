@@ -6224,6 +6224,7 @@ export async function createApp(
   if (config.backupHookSocket) {
     backupHook = new BackupSnapshotHook({
       socketPath: config.backupHookSocket,
+      ...(config.backupHookGroup ? { socketGroup: config.backupHookGroup } : {}),
       stagingRoot: path.join(path.dirname(config.dbPath), 'backup-staging'),
       dbPath: config.dbPath,
       uploadsDir: config.uploadsDir,
