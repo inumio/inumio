@@ -1740,6 +1740,7 @@ function showLogin(message?: string): void {
   // signed-out tab never keeps a previous account's notification count.
   updateUnreadTitle();
   appView.hidden = true;
+  document.body.classList.remove('app-open');
   loginView.hidden = false;
   loginError.hidden = true;
   loginPassword.value = '';
@@ -6375,6 +6376,7 @@ async function startApp(
   if (security) applyAccountSecurity(security);
   loginView.hidden = true;
   appView.hidden = false;
+  document.body.classList.add('app-open');
   if (pendingRegistrations !== undefined) {
     state.pendingRegistrations = pendingRegistrations;
     renderRegistrationBadges();
