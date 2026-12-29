@@ -102,6 +102,15 @@ export interface Config {
   setupCookieName: string;
   sessionTtlMs: number;
   cookieSecure: boolean;
+  /**
+   * The public browser origin when it differs from the request's Host header, normally
+   * written by the installer. Used as the fallback WebAuthn origin and for links.
+   */
+  publicOrigin?: string;
+  /** Explicit WebAuthn relying-party id; defaults to the browser origin's hostname. */
+  webAuthnRpId?: string;
+  /** Explicit WebAuthn expected origin; overrides the request Origin/Public origin. */
+  webAuthnOrigin?: string;
   nodeEnv: string;
   maxMessageLength: number;
   maxBodyBytes: number;
@@ -319,6 +328,33 @@ function loadUpdateConfig(nodeEnv: string, dbPath: string): UpdateConfig {
   };
 }
 
+function configuredOrigin(name: string): string | undefined {
+  const raw = process.env[name]?.trim();
+  if (!raw) return undefined;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error(`${name} must be an http(s) origin`);
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error(`${name} must use http or https`);
+  }
+  if (url.username || url.password || url.search || url.hash || url.pathname !== '/') {
+    throw new Error(`${name} must be an origin without a path, query or fragment`);
+  }
+  return url.origin;
+}
+
+function configuredRpId(): string | undefined {
+  const raw = process.env.INUMIO_WEBAUTHN_RP_ID?.trim().toLowerCase();
+  if (!raw) return undefined;
+  if (raw.length > 253 || !/^[a-z0-9.-]+$/.test(raw) || raw.startsWith('.') || raw.endsWith('.')) {
+    throw new Error('INUMIO_WEBAUTHN_RP_ID must be a hostname such as chat.example.com');
+  }
+  return raw;
+}
+
 export function loadConfig(overrides: Partial<Config> = {}): Config {
   // The AI secrets live in a gitignored, mode-600 file. Values never leave the process.
   const aiEnvFile = path.resolve(envValue('INUMIO_AI_ENV') ?? path.join(repoRoot, 'state', 'ai.env'));
@@ -343,6 +379,9 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
         : undefined;
   const backupHookGroupRaw = process.env.INUMIO_BACKUP_HOOK_GROUP?.trim();
   const backupHookGroup = backupHookGroupRaw ? backupHookGroupRaw : undefined;
+  const publicOrigin = configuredOrigin('INUMIO_PUBLIC_ORIGIN');
+  const webAuthnOrigin = configuredOrigin('INUMIO_WEBAUTHN_ORIGIN');
+  const webAuthnRpId = configuredRpId();
   const config: Config = {
     appName: packageVersion.name,
     version: packageVersion.version,
@@ -356,6 +395,9 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     setupCookieName: 'inumio_setup',
     sessionTtlMs: envInt('SESSION_TTL_DAYS', 7) * 24 * 60 * 60 * 1000,
     cookieSecure: envBool('INUMIO_COOKIE_SECURE', nodeEnv === 'production'),
+    ...(publicOrigin ? { publicOrigin } : {}),
+    ...(webAuthnRpId ? { webAuthnRpId } : {}),
+    ...(webAuthnOrigin ? { webAuthnOrigin } : {}),
     nodeEnv,
     maxMessageLength: envInt('MAX_MESSAGE_LENGTH', 8000),
     maxBodyBytes: envInt('MAX_BODY_BYTES', 64 * 1024),

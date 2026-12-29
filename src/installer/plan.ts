@@ -466,6 +466,7 @@ export function renderEnvironment(plan: InstallPlan): string {
     'NODE_ENV="production"',
     'INUMIO_RESTART_MODE="exit"',
     `INUMIO_COOKIE_SECURE=${plan.publicUrl.startsWith('https://') ? '"1"' : '"0"'}`,
+    `INUMIO_PUBLIC_ORIGIN=${environmentValue(plan.publicUrl)}`,
   ];
   if (plan.maxHeapMb !== undefined) {
     lines.push(`NODE_OPTIONS=${environmentValue(`--max-old-space-size=${plan.maxHeapMb}`)}`);

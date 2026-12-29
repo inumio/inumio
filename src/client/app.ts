@@ -89,6 +89,17 @@ import { isJoined } from './room-join.js';
 import { landingRoom } from './landing.js';
 import { safeRenderUrl } from './safe-url.js';
 import {
+  createPasskeyCredential,
+  getPasskeyCredential,
+  passkeyErrorMessage,
+  passkeysSupported,
+} from './passkeys.js';
+import type {
+  PasskeyCreationOptions,
+  PasskeyInfo,
+  PasskeyRequestOptions,
+} from '../shared/passkeys.js';
+import {
   IMAGE_VIEWER_MAX_SCALE,
   IMAGE_VIEWER_ZOOM_STEP,
   fitImageViewerTransform,
@@ -542,6 +553,8 @@ const loginError = $<HTMLParagraphElement>('#login-error');
 const loginSubmit = $<HTMLButtonElement>('#login-submit');
 const loginUsername = $<HTMLInputElement>('#login-username');
 const loginPassword = $<HTMLInputElement>('#login-password');
+const loginPasskeyRow = $<HTMLDivElement>('#login-passkey-row');
+const loginPasskey = $<HTMLButtonElement>('#login-passkey');
 const loginRecoverToggle = $<HTMLButtonElement>('#login-recover-toggle');
 const loginRegisterLink = $<HTMLAnchorElement>('#login-register-link');
 const sidebarVersion = $<HTMLParagraphElement>('#sidebar-version');
@@ -702,6 +715,12 @@ const accountRecoveryCodes = $<HTMLDivElement>('#account-recovery-codes');
 const accountRecoveryList = $<HTMLUListElement>('#account-recovery-list');
 const accountRecoveryCopy = $<HTMLButtonElement>('#account-recovery-copy');
 const accountRecoveryDone = $<HTMLButtonElement>('#account-recovery-done');
+const accountPasskeyStatus = $<HTMLParagraphElement>('#account-passkey-status');
+const accountPasskeyList = $<HTMLUListElement>('#account-passkey-list');
+const accountPasskeyName = $<HTMLInputElement>('#account-passkey-name');
+const accountPasskeyPassword = $<HTMLInputElement>('#account-passkey-password');
+const accountPasskeyAdd = $<HTMLButtonElement>('#account-passkey-add');
+const accountPasskeyHelp = $<HTMLParagraphElement>('#account-passkey-help');
 const accountTabs = [
   ...document.querySelectorAll<HTMLButtonElement>('[data-account-tab]'),
 ];
@@ -720,6 +739,8 @@ const accountStatusInputs = [
 ];
 let accountAvatarPreviewUrl: string | undefined;
 let accountAvatarBusy = false;
+let accountPasskeyRequest = 0;
+let accountPasskeyBusy = false;
 let userEditAvatarPreviewUrl: string | undefined;
 let userEditAvatarBusy = false;
 const sessionsModal = $<HTMLDivElement>('#sessions-modal');
@@ -1843,6 +1864,8 @@ function showLogin(message?: string): void {
   loginView.hidden = false;
   loginError.hidden = true;
   loginPassword.value = '';
+  loginPasskey.disabled = false;
+  loginPasskeyRow.hidden = !passkeysSupported();
   hideRecoveryForm();
   // An invalid session landing on an app route should not leave a stale room URL in the
   // address bar. Registration/setup have their own pages, and an invite link must keep
@@ -11332,6 +11355,178 @@ function renderRecoveryStatus(): void {
   accountRecoveryGenerate.textContent = remaining > 0 ? 'Replace codes' : 'Generate codes';
 }
 
+function setPasskeyStatus(message: string, error = false): void {
+  accountPasskeyStatus.textContent = message;
+  accountPasskeyStatus.classList.toggle('error', error);
+}
+
+function passkeyDateText(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  }).format(date);
+}
+
+function renderAccountPasskeys(passkeys: PasskeyInfo[]): void {
+  const supported = passkeysSupported();
+  accountPasskeyAdd.disabled = !supported || accountPasskeyBusy;
+  accountPasskeyHelp.textContent = supported
+    ? 'Sign in with the fingerprint, face or security key on this device instead of typing your password. Your password keeps working, and your current password is required to add or remove a passkey.'
+    : 'Passkeys need an HTTPS connection (or localhost) and a browser that supports them. Your password keeps working.';
+  if (!supported && passkeys.length === 0) {
+    setPasskeyStatus('Passkeys are unavailable on this connection.');
+    accountPasskeyList.hidden = true;
+    accountPasskeyList.replaceChildren();
+    return;
+  }
+  if (passkeys.length === 0) {
+    setPasskeyStatus('No passkeys yet. Add one to sign in without your password.');
+    accountPasskeyList.hidden = true;
+    accountPasskeyList.replaceChildren();
+    return;
+  }
+  setPasskeyStatus(
+    `${passkeys.length} passkey${passkeys.length === 1 ? '' : 's'} registered. Signing in with one does not need your password.`,
+  );
+  accountPasskeyList.hidden = false;
+  accountPasskeyList.replaceChildren(
+    ...passkeys.map((passkey) => {
+      const copy = h('div', 'passkey-row-copy');
+      copy.append(
+        h('p', 'passkey-name', passkey.name),
+        h(
+          'p',
+          'passkey-meta',
+          passkey.lastUsedAt
+            ? `Last used ${passkeyDateText(passkey.lastUsedAt)}`
+            : `Added ${passkeyDateText(passkey.createdAt)}`,
+        ),
+      );
+      const remove = h('button', 'account-photo-button secondary', 'Remove');
+      remove.type = 'button';
+      remove.addEventListener('click', () => void removeAccountPasskey(passkey));
+      const row = h('li', 'passkey-row');
+      row.append(copy, remove);
+      return row;
+    }),
+  );
+}
+
+async function refreshAccountPasskeys(): Promise<void> {
+  const user = state.user;
+  if (!user) return;
+  const request = ++accountPasskeyRequest;
+  setPasskeyStatus('Loading passkeys…');
+  try {
+    const response = await api<{ passkeys: PasskeyInfo[] }>('/api/me/passkeys');
+    if (request !== accountPasskeyRequest) return;
+    renderAccountPasskeys(response.passkeys);
+  } catch (error) {
+    if (request !== accountPasskeyRequest) return;
+    if (error instanceof ApiError && error.status === 401) {
+      showLogin();
+      return;
+    }
+    setPasskeyStatus(
+      error instanceof Error ? error.message : 'Passkeys could not be loaded.',
+      true,
+    );
+  }
+}
+
+async function addAccountPasskey(): Promise<void> {
+  const user = state.user;
+  if (!user || accountPasskeyBusy) return;
+  if (!passkeysSupported()) {
+    setPasskeyStatus('Passkeys need an HTTPS connection (or localhost) and a browser that supports them.', true);
+    return;
+  }
+  const currentPassword = accountPasskeyPassword.value;
+  if (!currentPassword) {
+    setPasskeyStatus('Enter your current password to add a passkey.', true);
+    accountPasskeyPassword.focus();
+    return;
+  }
+  accountPasskeyBusy = true;
+  accountPasskeyAdd.disabled = true;
+  setPasskeyStatus('Waiting for your device…');
+  try {
+    const optionsResponse = await api<{ flowId: string; options: PasskeyCreationOptions }>(
+      '/api/me/passkeys/options',
+      { method: 'POST', body: JSON.stringify({ currentPassword }) },
+    );
+    const credential = await createPasskeyCredential(optionsResponse.options);
+    setPasskeyStatus('Saving passkey…');
+    const created = await api<{ passkey: PasskeyInfo; passkeys: PasskeyInfo[] }>(
+      '/api/me/passkeys',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          flowId: optionsResponse.flowId,
+          credential,
+          name: accountPasskeyName.value,
+        }),
+      },
+    );
+    accountPasskeyPassword.value = '';
+    accountPasskeyName.value = '';
+    renderAccountPasskeys(created.passkeys);
+    showToast('Passkey added.');
+  } catch (error) {
+    if (error instanceof ApiError) {
+      if (error.status === 401) {
+        showLogin();
+        return;
+      }
+      setPasskeyStatus(error.message, true);
+    } else {
+      setPasskeyStatus(passkeyErrorMessage(error, 'The passkey could not be added.'), true);
+    }
+  } finally {
+    accountPasskeyBusy = false;
+    accountPasskeyAdd.disabled = !passkeysSupported();
+  }
+}
+
+async function removeAccountPasskey(passkey: PasskeyInfo): Promise<void> {
+  const user = state.user;
+  if (!user || accountPasskeyBusy) return;
+  const currentPassword = accountPasskeyPassword.value;
+  if (!currentPassword) {
+    setPasskeyStatus('Enter your current password to remove a passkey.', true);
+    accountPasskeyPassword.focus();
+    return;
+  }
+  if (!window.confirm(`Remove the passkey "${passkey.name}"?`)) return;
+  accountPasskeyBusy = true;
+  setPasskeyStatus('Removing passkey…');
+  try {
+    const response = await api<{ ok: boolean; passkeys: PasskeyInfo[] }>(
+      `/api/me/passkeys/${encodeURIComponent(passkey.id)}`,
+      { method: 'DELETE', body: JSON.stringify({ currentPassword }) },
+    );
+    accountPasskeyPassword.value = '';
+    renderAccountPasskeys(response.passkeys);
+    showToast('Passkey removed.');
+  } catch (error) {
+    if (error instanceof ApiError) {
+      if (error.status === 401) {
+        showLogin();
+        return;
+      }
+      setPasskeyStatus(error.message, true);
+    } else {
+      setPasskeyStatus('The passkey could not be removed.', true);
+    }
+  } finally {
+    accountPasskeyBusy = false;
+    accountPasskeyAdd.disabled = !passkeysSupported();
+  }
+}
+
 function applyAccountSecurity(security: AccountSecurity): void {
   state.mustChangePassword = security.mustChangePassword;
   state.recoveryCodesRemaining = security.recoveryCodesRemaining;
@@ -11346,6 +11541,7 @@ function switchAccountTab(tab: 'profile' | 'security' | 'display'): void {
   accountDisplaySection.hidden = tab !== 'display';
   accountSave.hidden = tab !== 'profile';
   if (tab === 'display') renderApertureDisplayControls();
+  if (tab === 'security') void refreshAccountPasskeys();
 }
 
 function openAccount(): void {
@@ -11373,6 +11569,11 @@ function openAccount(): void {
   accountRecoveryList.replaceChildren();
   accountRecoveryActions.hidden = false;
   renderRecoveryStatus();
+  accountPasskeyPassword.value = '';
+  accountPasskeyName.value = '';
+  accountPasskeyList.hidden = true;
+  accountPasskeyList.replaceChildren();
+  setPasskeyStatus('Loading passkeys…');
   switchAccountTab('profile');
   accountSave.disabled = false;
   accountPasswordSave.disabled = false;
@@ -16994,6 +17195,56 @@ async function submitRecovery(): Promise<void> {
   }
 }
 
+async function signInWithPasskey(): Promise<void> {
+  if (!passkeysSupported()) {
+    loginError.textContent = 'Passkeys need an HTTPS connection (or localhost) and a browser that supports them.';
+    loginError.hidden = false;
+    return;
+  }
+  loginError.hidden = true;
+  loginPasskey.disabled = true;
+  try {
+    const username = loginUsername.value.trim();
+    const optionsResponse = await api<{ flowId: string; options: PasskeyRequestOptions }>(
+      '/api/auth/passkey/options',
+      {
+        method: 'POST',
+        body: JSON.stringify(username ? { username } : {}),
+      },
+    );
+    const credential = await getPasskeyCredential(optionsResponse.options);
+    const response = await api<
+      {
+        user: PublicUser;
+        states?: UserState[];
+        detailedReadReceipts?: boolean;
+        markdownEnabled?: boolean;
+        pendingRegistrations?: number;
+      } & AccountSecurity
+    >('/api/auth/passkey/login', {
+      method: 'POST',
+      body: JSON.stringify({ flowId: optionsResponse.flowId, credential }),
+    });
+    await startApp(response.user, response.states ?? [], {
+      mustChangePassword: response.mustChangePassword,
+      recoveryCodesRemaining: response.recoveryCodesRemaining,
+    }, {
+      detailedReadReceipts: response.detailedReadReceipts ?? true,
+      markdownEnabled: response.markdownEnabled ?? true,
+    }, response.pendingRegistrations ?? 0);
+    clearRegistrationResume();
+  } catch (error) {
+    if (error instanceof ApiError) {
+      loginError.textContent = error.message;
+    } else {
+      loginError.textContent = passkeyErrorMessage(error, 'could not sign in with a passkey');
+    }
+    loginError.hidden = false;
+  } finally {
+    loginPasskey.disabled = false;
+  }
+}
+
 loginForm.addEventListener('submit', (event) => {
   event.preventDefault();
   loginError.hidden = true;
@@ -17029,6 +17280,7 @@ loginForm.addEventListener('submit', (event) => {
   })();
 });
 
+loginPasskey.addEventListener('click', () => void signInWithPasskey());
 loginRecoverToggle.addEventListener('click', showRecoveryForm);
 recoverBack.addEventListener('click', hideRecoveryForm);
 recoverForm.addEventListener('submit', (event) => {
@@ -17215,6 +17467,7 @@ for (const button of accountTabs) {
 accountRecoveryGenerate.addEventListener('click', () => void generateRecoveryCodes());
 accountRecoveryCopy.addEventListener('click', () => void copyRecoveryCodes());
 accountRecoveryDone.addEventListener('click', finishRecoveryCodes);
+accountPasskeyAdd.addEventListener('click', () => void addAccountPasskey());
 forcePasswordForm.addEventListener('submit', (event) => {
   event.preventDefault();
   void submitForcedPassword();

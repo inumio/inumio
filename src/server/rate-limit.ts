@@ -16,6 +16,7 @@ export interface AttemptLimit {
 }
 
 export const DEFAULT_LOGIN_LIMIT: AttemptLimit = { limit: 10, windowMs: 15 * 60 * 1000 };
+export const DEFAULT_PASSKEY_LIMIT: AttemptLimit = { limit: 20, windowMs: 15 * 60 * 1000 };
 export const DEFAULT_PASSWORD_LIMIT: AttemptLimit = { limit: 8, windowMs: 15 * 60 * 1000 };
 export const DEFAULT_RECOVERY_LIMIT: AttemptLimit = { limit: 8, windowMs: 15 * 60 * 1000 };
 export const DEFAULT_SETUP_LIMIT: AttemptLimit = { limit: 8, windowMs: 15 * 60 * 1000 };

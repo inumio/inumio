@@ -64,6 +64,21 @@ npm run dev
 
 The process listens on `127.0.0.1:3300` by default. Set `HOST` and `PORT` to change that.
 
+## Sign-in and optional passkeys
+
+Username and password sign-in stays the default way into a workspace. After signing in,
+open **My Account → Password & recovery → Passkeys** to register a passkey on the
+current device. The sign-in page then offers **Sign in with a passkey**, so a fingerprint,
+face or security key can open a session without typing the password; the password keeps
+working and is still required to add or remove a passkey.
+
+Passkeys need an HTTPS domain name, or `http://localhost`; browsers do not accept a raw
+IP address as the WebAuthn relying-party id. The button stays hidden on a plain-HTTP LAN
+address. The installer writes `INUMIO_PUBLIC_ORIGIN` into the service environment for the WebAuthn origin;
+unusual reverse-proxy layouts can also set `INUMIO_WEBAUTHN_RP_ID` and
+`INUMIO_WEBAUTHN_ORIGIN`. Changing your own password keeps your passkeys, while a
+recovery-code sign-in, an administrator password reset, or account deletion retires them.
+
 ## Assistant and optional services
 
 Configure an OpenAI-compatible engine and, if wanted, a web-search provider from

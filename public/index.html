@@ -50,6 +50,10 @@
               <p class="login-error" id="login-error" role="alert" hidden></p>
               <button class="login-submit" id="login-submit" type="submit">Sign in</button>
             </form>
+            <div class="login-passkey-row" id="login-passkey-row" hidden>
+              <button class="login-passkey" id="login-passkey" type="button">Sign in with a passkey</button>
+              <p class="login-help login-passkey-help">No password needed on this device. Leave the username blank to choose a saved passkey.</p>
+            </div>
             <button class="login-recover-toggle" id="login-recover-toggle" type="button">Forgot your password? Use a recovery code</button>
             <a class="login-account-link" id="login-register-link" href="/register" hidden>Need an account? Create one</a>
             <form id="recover-form" class="login-form" novalidate hidden>
@@ -1434,6 +1438,21 @@
                   <button class="account-photo-button" type="button" id="account-recovery-done">I saved them</button>
                 </div>
               </div>
+            </div>
+            <div class="account-recovery account-passkeys">
+              <h4 class="account-security-subtitle">Passkeys</h4>
+              <p class="account-help" id="account-passkey-status">Loading passkeys…</p>
+              <ul class="passkey-list" id="account-passkey-list" hidden></ul>
+              <div class="account-recovery-actions" id="account-passkey-actions">
+                <label class="account-field" for="account-passkey-name">Passkey name
+                  <input class="admin-input" id="account-passkey-name" maxlength="60" placeholder="This device" autocomplete="off">
+                </label>
+                <label class="account-field" for="account-passkey-password">Current password
+                  <input class="admin-input" id="account-passkey-password" type="password" autocomplete="current-password">
+                </label>
+                <button class="account-photo-button secondary" type="button" id="account-passkey-add">Add passkey</button>
+              </div>
+              <p class="account-help" id="account-passkey-help">Sign in with the fingerprint, face or security key on this device instead of typing your password. Your password keeps working, and your current password is required to add or remove a passkey.</p>
             </div>
           </section>
           <section class="account-security" id="account-display-section" aria-labelledby="account-display-title" hidden>

@@ -39,7 +39,8 @@ test('preflight reports pending migrations without touching the database and mig
       file.startsWith('024_') ||
       file.startsWith('025_') ||
       file.startsWith('026_') ||
-      file.startsWith('027_')
+      file.startsWith('027_') ||
+      file.startsWith('028_')
     ) {
       continue;
     }
@@ -51,8 +52,8 @@ test('preflight reports pending migrations without touching the database and mig
     const preflight = runRunner(['preflight', '--db', dbPath, '--migrations', full]);
     assert.equal(preflight.status, 0);
     assert.equal(preflight.output.ok, true);
-    assert.deepEqual(preflight.output.pending, [24, 25, 26, 27]);
-    assert.equal(preflight.output.targetSchemaVersion, 27);
+    assert.deepEqual(preflight.output.pending, [24, 25, 26, 27, 28]);
+    assert.equal(preflight.output.targetSchemaVersion, 28);
 
     // The preflight was read-only, so the database is still behind.
     const still = openDatabase(dbPath, legacy, { mode: 'verify' });
@@ -60,7 +61,7 @@ test('preflight reports pending migrations without touching the database and mig
 
     const migrate = runRunner(['migrate', '--db', dbPath, '--migrations', full]);
     assert.equal(migrate.status, 0);
-    assert.deepEqual(migrate.output.applied, [24, 25, 26, 27]);
+    assert.deepEqual(migrate.output.applied, [24, 25, 26, 27, 28]);
     const verify = runRunner(['verify', '--db', dbPath, '--migrations', full]);
     assert.equal(verify.status, 0);
     assert.equal(verify.output.ok, true);

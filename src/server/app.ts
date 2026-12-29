@@ -335,11 +335,37 @@ import {
 import {
   createFailureLimiter,
   DEFAULT_LOGIN_LIMIT,
+  DEFAULT_PASSKEY_LIMIT,
   DEFAULT_PASSWORD_LIMIT,
   DEFAULT_RECOVERY_LIMIT,
   DEFAULT_SETUP_LIMIT,
   type AttemptLimit,
 } from './rate-limit.js';
+import {
+  MAX_PASSKEYS_PER_USER,
+  PASSKEY_TRANSPORTS,
+  SUPPORTED_ALGORITHMS,
+  PasskeyConflictError,
+  PasskeyLimitError,
+  PasskeyVerificationError,
+  consumePasskeyChallenge,
+  createPasskeyChallenge,
+  createUserPasskey,
+  deleteUserPasskey,
+  findPasskeyForLogin,
+  listUserPasskeys,
+  updatePasskeyUsage,
+  verifyPasskeyAssertion,
+  verifyPasskeyRegistration,
+  type PasskeyRow,
+} from './passkeys.js';
+import type {
+  PasskeyCreationOptions,
+  PasskeyCredentialDescriptor,
+  PasskeyInfo,
+  PasskeyRequestOptions,
+  PasskeyTransport,
+} from '../shared/passkeys.js';
 import {
   completeSetup,
   instanceSetupState,
@@ -456,6 +482,7 @@ export interface CreateAppOptions {
   presenceSweepMs?: number;
   /** Test overrides for the credential failure counters. */
   loginLimit?: AttemptLimit;
+  passkeyLimit?: AttemptLimit;
   passwordLimit?: AttemptLimit;
   recoveryLimit?: AttemptLimit;
   setupLimit?: AttemptLimit;
@@ -974,6 +1001,8 @@ function allowedWhilePasswordChange(method: string, pathname: string): boolean {
   if (pathname === '/api/me/password' && method === 'POST') return true;
   if (pathname === '/api/auth/logout' && method === 'POST') return true;
   if (pathname === '/api/auth/login' && method === 'POST') return true;
+  if (pathname === '/api/auth/passkey/options' && method === 'POST') return true;
+  if (pathname === '/api/auth/passkey/login' && method === 'POST') return true;
   if (pathname === '/api/auth/recover' && method === 'POST') return true;
   if (pathname === '/api/registration/status' && method === 'GET') return true;
   if (pathname === '/api/registration' && method === 'POST') return true;
@@ -1145,6 +1174,10 @@ export async function createApp(
   const startedAt = new Date().toISOString();
   let restartRequested = false;
   const loginLimiter = createFailureLimiter(options.loginLimit ?? DEFAULT_LOGIN_LIMIT, options.attemptNow);
+  const passkeyLimiter = createFailureLimiter(
+    options.passkeyLimit ?? DEFAULT_PASSKEY_LIMIT,
+    options.attemptNow,
+  );
   const passwordLimiter = createFailureLimiter(
     options.passwordLimit ?? DEFAULT_PASSWORD_LIMIT,
     options.attemptNow,
@@ -1211,6 +1244,103 @@ export async function createApp(
 
   function securityFor(userId: string): AccountSecurity {
     return accountSecurity(db, userId);
+  }
+
+  /**
+   * The browser's WebAuthn origin and relying-party id. A reverse proxy preserves Host;
+   * the browser's Origin header still carries the public scheme and port, so it wins
+   * over the local listener's scheme when the operator did not configure an explicit
+   * origin. The rp id is the origin's hostname unless INUMIO_WEBAUTHN_RP_ID overrides it.
+   */
+  function passkeyContext(req: http.IncomingMessage): { origin: string; rpId: string } {
+    let origin = config.webAuthnOrigin;
+    if (!origin) {
+      const header = req.headers.origin;
+      const requestOrigin = typeof header === 'string' && header.length > 0 ? header : undefined;
+      if (requestOrigin) origin = requestOrigin;
+      else if (config.publicOrigin) origin = config.publicOrigin;
+      else {
+        const host = req.headers.host;
+        if (!host) throw new HttpError(400, 'missing host header');
+        origin = `${config.cookieSecure ? 'https' : 'http'}://${host}`;
+      }
+    }
+    let url: URL;
+    try {
+      url = new URL(origin);
+    } catch {
+      throw new HttpError(500, 'passkey origin is misconfigured');
+    }
+    const rpId = config.webAuthnRpId ?? url.hostname.toLowerCase();
+    const hostname = url.hostname.toLowerCase();
+    if (hostname !== rpId && !hostname.endsWith(`.${rpId}`)) {
+      throw new HttpError(500, 'passkey relying party is misconfigured');
+    }
+    return { origin: url.origin, rpId };
+  }
+
+  function passkeyInfo(row: PasskeyRow): PasskeyInfo {
+    let transports: PasskeyTransport[] = [];
+    try {
+      const parsed = JSON.parse(row.transports) as unknown;
+      if (Array.isArray(parsed)) {
+        transports = parsed.filter(
+          (value): value is PasskeyTransport =>
+            typeof value === 'string' &&
+            (PASSKEY_TRANSPORTS as readonly string[]).includes(value),
+        );
+      }
+    } catch {
+      transports = [];
+    }
+    return {
+      id: row.id,
+      name: row.name,
+      createdAt: row.created_at,
+      lastUsedAt: row.last_used_at,
+      transports,
+    };
+  }
+
+  function passkeyList(userId: string): PasskeyInfo[] {
+    return listUserPasskeys(db, userId).map(passkeyInfo);
+  }
+
+  function passkeyCredentialDescriptors(userId: string): PasskeyCredentialDescriptor[] {
+    return listUserPasskeys(db, userId).map((row) => {
+      const info = passkeyInfo(row);
+      return {
+        id: row.credential_id,
+        type: 'public-key',
+        ...(info.transports.length > 0 ? { transports: info.transports } : {}),
+      };
+    });
+  }
+
+  function passkeyDisplayName(value: unknown): string {
+    if (value === undefined || value === null) return 'Passkey';
+    if (typeof value !== 'string') throw new HttpError(400, 'passkey name must be text');
+    const name = value.trim().replace(/\s+/g, ' ');
+    if (!name) return 'Passkey';
+    if (name.length > 60) throw new HttpError(400, 'passkey name must be 60 characters or fewer');
+    return name;
+  }
+
+  /** Verify the current password for a passkey management action. */
+  async function verifyPasskeyManagementPassword(
+    req: http.IncomingMessage,
+    user: PublicUser,
+    body: Record<string, unknown>,
+  ): Promise<void> {
+    const currentPassword = passwordRequired(body, 'currentPassword');
+    const attemptKey = credentialKey('password', req, user.id);
+    assertAttemptAllowed(passwordLimiter, attemptKey);
+    const row = findUserById(db, user.id);
+    if (!row || !(await verifyPassword(row.password_hash, currentPassword))) {
+      passwordLimiter.failure(attemptKey);
+      throw new HttpError(403, 'current password is incorrect');
+    }
+    passwordLimiter.success(attemptKey);
   }
 
   /** Admin user rows carry the live login-lockout deadline (in-memory, not stored). */
@@ -2119,6 +2249,132 @@ export async function createApp(
       return true;
     }
 
+    if (pathname === '/api/auth/passkey/options' && req.method === 'POST') {
+      const contentType = String(req.headers['content-type'] ?? '').toLowerCase();
+      const body = contentType.startsWith('application/json')
+        ? bodyRecord((await readJson(req, config.maxBodyBytes)) ?? {})
+        : {};
+      const username = typeof body.username === 'string' ? body.username.trim() : '';
+      const attemptKey = credentialKey(
+        'passkey',
+        req,
+        username ? username.toLowerCase() : 'discoverable',
+      );
+      assertAttemptAllowed(passkeyLimiter, attemptKey);
+      const context = passkeyContext(req);
+      const row = username ? findUserForLogin(db, username) : undefined;
+      let allowCredentials: PasskeyCredentialDescriptor[] | undefined;
+      if (username) {
+        const credentials = row ? passkeyCredentialDescriptors(row.id) : [];
+        // With a username typed in, the browser must not silently offer another
+        // account's discoverable passkey. A random descriptor keeps the response shape
+        // identical for unknown usernames and accounts without passkeys.
+        allowCredentials =
+          credentials.length > 0
+            ? credentials
+            : [{ id: crypto.randomBytes(16).toString('base64url'), type: 'public-key' }];
+      }
+      const flow = createPasskeyChallenge(db, {
+        type: 'authentication',
+        ...(username ? { username } : {}),
+      });
+      passkeyLimiter.failure(attemptKey);
+      const options: PasskeyRequestOptions = {
+        challenge: flow.challenge,
+        rpId: context.rpId,
+        timeout: 60_000,
+        userVerification: 'required',
+        ...(allowCredentials ? { allowCredentials } : {}),
+      };
+      json(res, 200, { flowId: flow.flowId, options });
+      return true;
+    }
+
+    if (pathname === '/api/auth/passkey/login' && req.method === 'POST') {
+      const body = bodyRecord(await readJson(req, config.maxBodyBytes));
+      const flowId = typeof body.flowId === 'string' ? body.flowId : '';
+      if (!flowId) throw new HttpError(400, 'passkey flowId is required');
+      const challenge = consumePasskeyChallenge(db, flowId, 'authentication');
+      const attemptKey = credentialKey(
+        'passkey',
+        req,
+        challenge?.username_lower ?? 'discoverable',
+      );
+      assertAttemptAllowed(passkeyLimiter, attemptKey);
+      if (!challenge) {
+        throw new HttpError(400, 'passkey sign-in expired; try again', {
+          code: 'passkey_challenge_expired',
+        });
+      }
+      const credentialRecord =
+        body.credential && typeof body.credential === 'object' && !Array.isArray(body.credential)
+          ? (body.credential as Record<string, unknown>)
+          : undefined;
+      const credentialId = typeof credentialRecord?.id === 'string' ? credentialRecord.id : '';
+      const stored = credentialId && credentialId.length <= 2048
+        ? findPasskeyForLogin(db, credentialId)
+        : undefined;
+      if (
+        !stored ||
+        (challenge.username_lower !== null && stored.username_lower !== challenge.username_lower)
+      ) {
+        passkeyLimiter.failure(attemptKey);
+        throw new HttpError(401, 'passkey sign-in failed');
+      }
+      const context = passkeyContext(req);
+      let verified: ReturnType<typeof verifyPasskeyAssertion>;
+      try {
+        verified = verifyPasskeyAssertion({
+          credential: body.credential,
+          challenge: challenge.challenge,
+          origin: context.origin,
+          rpId: context.rpId,
+          stored: {
+            userId: stored.user_id,
+            credentialId: stored.credential_id,
+            publicKey: stored.public_key,
+            algorithm: stored.algorithm,
+            signCount: stored.sign_count,
+          },
+        });
+      } catch (error) {
+        passkeyLimiter.failure(attemptKey);
+        console.log(
+          `passkey sign-in failed for ${stored.username}: ${
+            error instanceof Error ? error.message : 'invalid credential'
+          }`,
+        );
+        throw new HttpError(401, 'passkey sign-in failed');
+      }
+      passkeyLimiter.success(attemptKey);
+      loginLimiter.clearIdentity(stored.username_lower);
+      updatePasskeyUsage(db, stored.id, verified.signCount);
+      deleteExpiredSessions(db);
+      const row = findUserById(db, stored.user_id);
+      if (!row) {
+        throw new HttpError(401, 'passkey sign-in failed');
+      }
+      const session = issueSession(db, config, row.id, req.headers['user-agent'] ?? null);
+      const user = toPublicUser(row);
+      console.log(`${row.username} signed in with a passkey`);
+      json(
+        res,
+        200,
+        {
+          user,
+          states: presence.states(),
+          detailedReadReceipts: detailedReadReceiptsEnabled(db),
+          markdownEnabled: markdownEnabled(db),
+          ...securityFor(row.id),
+          ...adminRegistrationField(user),
+        },
+        {
+          'Set-Cookie': sessionCookie(config, session.token, Math.floor(config.sessionTtlMs / 1000)),
+        },
+      );
+      return true;
+    }
+
     if (pathname === '/api/auth/recover' && req.method === 'POST') {
       const body = (await readJson(req, config.maxBodyBytes)) as
         | { username?: unknown; code?: unknown; newPassword?: unknown }
@@ -2149,6 +2405,7 @@ export async function createApp(
           userId: row.id,
           passwordHash,
           mustChange: false,
+          clearPasskeys: true,
           recoveryCodeToUse: codeRow.id,
         });
       } catch (error) {
@@ -2206,6 +2463,117 @@ export async function createApp(
         ...securityFor(user.id),
         ...adminRegistrationField(user),
       });
+      return true;
+    }
+
+    if (pathname === '/api/me/passkeys' && req.method === 'GET') {
+      const user = currentUser(req);
+      json(res, 200, { passkeys: passkeyList(user.id) });
+      return true;
+    }
+
+    if (pathname === '/api/me/passkeys/options' && req.method === 'POST') {
+      const user = currentUser(req);
+      const body = bodyRecord(await readJson(req, config.maxBodyBytes));
+      await verifyPasskeyManagementPassword(req, user, body);
+      if (listUserPasskeys(db, user.id).length >= MAX_PASSKEYS_PER_USER) {
+        throw new HttpError(
+          409,
+          `An account can have at most ${MAX_PASSKEYS_PER_USER} passkeys. Remove one before adding another.`,
+          { code: 'passkey_limit' },
+        );
+      }
+      const context = passkeyContext(req);
+      const flow = createPasskeyChallenge(db, {
+        type: 'registration',
+        userId: user.id,
+      });
+      const options: PasskeyCreationOptions = {
+        challenge: flow.challenge,
+        rp: { id: context.rpId, name: 'Inumio' },
+        user: {
+          id: Buffer.from(user.id, 'utf8').toString('base64url'),
+          name: user.username,
+          displayName: user.displayName,
+        },
+        pubKeyCredParams: SUPPORTED_ALGORITHMS.map((alg) => ({ type: 'public-key' as const, alg })),
+        timeout: 60_000,
+        attestation: 'none',
+        authenticatorSelection: {
+          residentKey: 'preferred',
+          userVerification: 'required',
+        },
+        excludeCredentials: passkeyCredentialDescriptors(user.id),
+      };
+      json(res, 200, { flowId: flow.flowId, options });
+      return true;
+    }
+
+    if (pathname === '/api/me/passkeys' && req.method === 'POST') {
+      const user = currentUser(req);
+      const body = bodyRecord(await readJson(req, config.maxBodyBytes));
+      const flowId = typeof body.flowId === 'string' ? body.flowId : '';
+      if (!flowId) throw new HttpError(400, 'passkey flowId is required');
+      const name = passkeyDisplayName(body.name);
+      const challenge = consumePasskeyChallenge(db, flowId, 'registration');
+      if (!challenge || challenge.user_id !== user.id) {
+        throw new HttpError(400, 'passkey registration expired; try again', {
+          code: 'passkey_challenge_expired',
+        });
+      }
+      const context = passkeyContext(req);
+      let verified: ReturnType<typeof verifyPasskeyRegistration>;
+      try {
+        verified = verifyPasskeyRegistration({
+          credential: body.credential,
+          challenge: challenge.challenge,
+          origin: context.origin,
+          rpId: context.rpId,
+        });
+      } catch (error) {
+        if (error instanceof PasskeyVerificationError) {
+          console.log(`passkey registration failed for ${user.username}: ${error.message}`);
+          throw new HttpError(400, 'passkey registration failed');
+        }
+        throw error;
+      }
+      let created: PasskeyRow;
+      try {
+        created = createUserPasskey(db, {
+          userId: user.id,
+          credentialId: verified.credentialId,
+          publicKey: verified.publicKey,
+          algorithm: verified.algorithm,
+          signCount: verified.signCount,
+          name,
+          transports: verified.transports,
+          aaguid: verified.aaguid,
+        });
+      } catch (error) {
+        if (error instanceof PasskeyConflictError) {
+          throw new HttpError(409, 'This passkey is already registered.', {
+            code: 'passkey_conflict',
+          });
+        }
+        if (error instanceof PasskeyLimitError) {
+          throw new HttpError(409, error.message, { code: 'passkey_limit' });
+        }
+        throw error;
+      }
+      console.log(`${user.username} added passkey "${name}"`);
+      json(res, 201, { passkey: passkeyInfo(created), passkeys: passkeyList(user.id) });
+      return true;
+    }
+
+    const passkeyDeleteMatch = /^\/api\/me\/passkeys\/([^/]+)$/.exec(pathname);
+    if (passkeyDeleteMatch && req.method === 'DELETE') {
+      const user = currentUser(req);
+      const body = bodyRecord(await readJson(req, config.maxBodyBytes));
+      await verifyPasskeyManagementPassword(req, user, body);
+      const id = decodePart(passkeyDeleteMatch[1]);
+      if (!deleteUserPasskey(db, user.id, id)) throw new HttpError(404, 'passkey not found');
+      console.log(`${user.username} removed a passkey`);
+      json(res, 200, { ok: true, passkeys: passkeyList(user.id) });
       return true;
     }
 
@@ -5369,6 +5737,7 @@ export async function createApp(
           passwordHash,
           mustChange: body.requirePasswordChange !== false,
           clearRecoveryCodes: true,
+          clearPasskeys: true,
         });
         // The reset ends every existing session and every unused recovery code: an
         // administrator reset is the fallback when the old credential may be lost or
@@ -5384,12 +5753,13 @@ export async function createApp(
         const updated = getPublicUser(db, target.id);
         if (!updated) throw new HttpError(404, 'user not found');
         console.log(
-          `admin ${admin.username} reset the password for ${target.username}; ${consequence.sessionsRevoked} session(s) ended, ${consequence.recoveryCodesCleared} recovery code(s) burned and any login lockout cleared`,
+          `admin ${admin.username} reset the password for ${target.username}; ${consequence.sessionsRevoked} session(s) ended, ${consequence.recoveryCodesCleared} recovery code(s) burned, ${consequence.passkeysRemoved} passkey(s) removed and any login lockout cleared`,
         );
         json(res, 200, {
           user: { ...withLoginLockout(updated), ...securityFor(target.id) },
           sessionsRevoked: consequence.sessionsRevoked,
           recoveryCodesCleared: consequence.recoveryCodesCleared,
+          passkeysRemoved: consequence.passkeysRemoved,
           loginLockoutCleared: true,
         });
         return true;

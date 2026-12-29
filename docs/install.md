@@ -208,6 +208,18 @@ While setup is pending, the normal login and application APIs are unavailable an
 routes lead to the setup page. This is deliberate: a fresh deployment has no usable account
 until the host-authorized link is completed. The setup page is not a public sign-up form.
 
+### Optional passkeys
+
+Password sign-in is unchanged. After setup, any account can add an optional passkey from
+**My Account → Password & recovery → Passkeys**; the sign-in page then shows **Sign in with
+a passkey**. Passkeys require an HTTPS domain name (or `http://localhost`); browsers do
+not accept a raw IP address as the WebAuthn relying-party id, so a direct plain-HTTP LAN
+address will not offer them. The installer records the chosen public URL as
+`INUMIO_PUBLIC_ORIGIN` for WebAuthn. If the proxy presents a different public origin or a
+parent-domain relying party, set `INUMIO_WEBAUTHN_ORIGIN` and
+`INUMIO_WEBAUTHN_RP_ID` in the service environment. Both must reflect the browser-facing
+origin; the relying-party id must equal or be a parent of the origin's hostname.
+
 ## Optional: set up the AI agent
 
 The success view offers **Set up the AI agent** when setup signed this browser in. It is

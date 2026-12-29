@@ -268,6 +268,8 @@ export interface PasswordChangeInput {
   keepTokenHash?: string;
   /** Administrator resets invalidate the whole code set. */
   clearRecoveryCodes?: boolean;
+  /** A reset or recovery also retires every registered passkey. */
+  clearPasskeys?: boolean;
   /** A recovery sign-in marks only the presented code used; the rest stay valid. */
   recoveryCodeToUse?: string;
   at?: string;
@@ -287,7 +289,7 @@ export class RecoveryCodeConflictError extends Error {
 export function applyPasswordChange(
   db: DB,
   input: PasswordChangeInput,
-): { sessionsRevoked: number; recoveryCodesCleared: number } {
+): { sessionsRevoked: number; recoveryCodesCleared: number; passkeysRemoved: number } {
   db.exec('BEGIN');
   try {
     setUserPassword(
@@ -301,6 +303,13 @@ export function applyPasswordChange(
       ? deleteOtherSessionsForUser(db, input.userId, input.keepTokenHash)
       : deleteAllSessionsForUser(db, input.userId);
     let recoveryCodesCleared = 0;
+    let passkeysRemoved = 0;
+    if (input.clearPasskeys) {
+      passkeysRemoved = Number(
+        db.prepare('DELETE FROM user_passkeys WHERE user_id = ?').run(input.userId).changes,
+      );
+      db.prepare('DELETE FROM passkey_challenges WHERE user_id = ?').run(input.userId);
+    }
     if (input.recoveryCodeToUse) {
       // The conditional UPDATE is the single-use gate: a second concurrent request sees 0
       // changes, rolls the password write back and gets the generic recovery error.
@@ -311,7 +320,7 @@ export function applyPasswordChange(
       recoveryCodesCleared = deleteRecoveryCodesForUser(db, input.userId);
     }
     db.exec('COMMIT');
-    return { sessionsRevoked, recoveryCodesCleared };
+    return { sessionsRevoked, recoveryCodesCleared, passkeysRemoved };
   } catch (error) {
     db.exec('ROLLBACK');
     throw error;
@@ -504,6 +513,10 @@ function addEphemeralRows(
 function deleteEphemeralUserRows(db: DB, userId: string): DeletedUserEphemeralRows {
   const remove = (table: string): number =>
     Number(db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(userId).changes);
+  // Passkeys are credentials, not preferences: once the account is gone they must not
+  // remain usable. The users row is a tombstone, so ON DELETE CASCADE does not fire.
+  db.prepare('DELETE FROM user_passkeys WHERE user_id = ?').run(userId);
+  db.prepare('DELETE FROM passkey_challenges WHERE user_id = ?').run(userId);
   return {
     notificationsRemoved: remove('notifications'),
     notificationSettingsRemoved: remove('user_notification_settings'),
