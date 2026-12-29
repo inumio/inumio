@@ -64,7 +64,7 @@ test('every Aperture rule is scoped to the phone or tablet layout', () => {
   for (const rule of rules) {
     assert.match(
       rule.selector,
-      /html\[data-layout="(?:phone|tablet)"\]/,
+      /(?:html:is\(\[data-layout="phone"\], \[data-layout="tablet"\]\)|html\[data-layout="(?:phone|tablet)"\])/,
       `unscoped selector: ${rule.selector}`,
     );
   }
@@ -74,13 +74,15 @@ test('Aperture keeps safe areas, blur fallbacks and touch-visible message action
   assert.match(css, /env\(safe-area-inset-(?:top|bottom|left|right)/);
   assert.match(css, /-webkit-backdrop-filter:/);
   assert.match(css, /@supports not \(\(-webkit-backdrop-filter/);
-  assert.match(css, /html\[data-layout="phone"\] \.message\.actions-open \.message-actions\s*\{[^}]*display:\s*flex/);
+  assert.match(css, /\.message\.actions-open \.message-actions\s*\{[^}]*display:\s*flex/);
   assert.match(css, /\.message-touch-menu/);
   assert.match(css, /--ap-touch:\s*44px/);
   assert.match(css, /min-height:\s*var\(--ap-touch\)/);
   assert.match(css, /font-size:\s*1rem/);
 });
 
-test('the tablet room-list threshold is the plan value', () => {
+test('tablet shell uses the plan width and the 980 px list threshold', () => {
   assert.equal(TABLET_ROOM_LIST_MIN_WIDTH, 980);
+  assert.match(css, /@media \(max-width: 979\.98px\)/);
+  assert.match(css, /html\[data-layout="tablet"\] \.sidebar\s*\{[^}]*width:\s*330px/);
 });

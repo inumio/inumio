@@ -134,8 +134,10 @@ button {
 .aperture-nav,
 .aperture-chats-header,
 .aperture-search,
+.aperture-filters,
 .aperture-room-sub,
-.message-touch-menu {
+.message-touch-menu,
+.aperture-room-list-backdrop {
   display: none;
 }
 

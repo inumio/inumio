@@ -46,3 +46,15 @@ test('every page that renders the client or auth loads the boot script and Apert
     }
   }
 });
+
+test('the single client DOM carries the Aperture navigation, filters and tablet overlay', () => {
+  const html = fs.readFileSync(path.join(repoRoot, 'public', 'index.html'), 'utf8');
+  assert.match(html, /<nav class="aperture-nav" aria-label="Primary">/);
+  assert.match(html, /data-aperture-nav="chats"/);
+  assert.match(html, /id="aperture-room-list-backdrop"/);
+  assert.match(html, /data-aperture-filter="unread"/);
+  assert.match(html, /id="aperture-filters"|class="aperture-filters"/);
+  assert.match(html, /id="composer-send"/);
+  assert.match(html, /id="aperture-settings-modal"/);
+  assert.match(html, /id="aperture-room-actions-modal"/);
+});

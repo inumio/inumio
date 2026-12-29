@@ -303,6 +303,8 @@ type ApertureView =
   | 'image-playground'
   | 'community-gallery';
 
+type ApertureRoomFilter = 'all' | 'unread' | 'channels' | 'direct';
+
 interface State {
   user?: PublicUser;
   /** Live profile plus presence, keyed by user id; updated by ready/presence frames. */
@@ -314,6 +316,12 @@ interface State {
   fontSize: FontSizePercent;
   /** The Aperture phone/tablet view; the same DOM and state drive every layout. */
   apertureView: ApertureView;
+  /** True while the tablet portrait room-list overlay is open. */
+  apertureRoomListOpen: boolean;
+  /** Client-side Chats filter: All, Unread, Rooms or Direct. */
+  apertureRoomFilter: ApertureRoomFilter;
+  /** The last room open in Aperture, so Chats can restore it after a pane. */
+  lastApertureRoomId?: string;
   rooms: Room[];
   room?: Room;
   /** The Directory page rows, loaded from GET /api/directory. */
@@ -433,6 +441,8 @@ const state: State = {
   forcedPassword: false,
   fontSize: DEFAULT_FONT_SIZE,
   apertureView: 'chats',
+  apertureRoomListOpen: false,
+  apertureRoomFilter: 'all',
   rooms: [],
   directoryChannels: [],
   directoryHasNew: false,
@@ -744,6 +754,11 @@ const apertureHeaderAvatar = $<HTMLButtonElement>('#aperture-header-avatar');
 const apertureHeaderAvatarMark = $<HTMLSpanElement>('#aperture-header-avatar-mark');
 const apertureNewDm = $<HTMLButtonElement>('#aperture-new-dm');
 const apertureSearch = $<HTMLButtonElement>('#aperture-search');
+const apertureFilters = [
+  ...document.querySelectorAll<HTMLButtonElement>('[data-aperture-filter]'),
+];
+const apertureUnreadFilterCount = $<HTMLElement>('#aperture-unread-filter-count');
+const apertureRoomListBackdrop = $<HTMLDivElement>('#aperture-room-list-backdrop');
 const apertureBackButton = $<HTMLButtonElement>('#aperture-back-button');
 const apertureRoomMenuButton = $<HTMLButtonElement>('#aperture-room-menu');
 const apertureRoomSub = $<HTMLSpanElement>('#aperture-room-sub');
@@ -1805,9 +1820,12 @@ function showLogin(message?: string): void {
   state.adminRoom = undefined;
   state.pendingUpload = undefined;
   state.uploading = false;
+  state.apertureRoomFilter = 'all';
+  state.lastApertureRoomId = undefined;
   renderComposerAttachment();
   closeAllModals();
   closeUserMenu();
+  closeMobileNav();
   delete document.body.dataset.socket;
   delete document.body.dataset.subscribed;
   // The tab title carries the signed-in unread count. Clear it with the workspace so a
@@ -1889,6 +1907,10 @@ function isPhoneLayout(): boolean {
   return apertureLayout?.getMode() === 'phone';
 }
 
+function isTabletLayout(): boolean {
+  return apertureLayout?.getMode() === 'tablet';
+}
+
 function isApertureLayout(): boolean {
   const mode = apertureLayout?.getMode();
   return mode === 'phone' || mode === 'tablet';
@@ -1916,6 +1938,26 @@ function renderApertureNav(): void {
     if (active) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   }
+  updateApertureGalleryTab();
+}
+
+function updateApertureGalleryTab(): void {
+  const button = apertureNavButtons.find(
+    (entry) => entry.dataset.apertureNav === 'gallery',
+  );
+  if (!button) return;
+  if (
+    state.apertureView === 'image-playground' ||
+    state.apertureView === 'community-gallery'
+  ) {
+    button.hidden = false;
+    return;
+  }
+  const community = state.communityGalleryStatus?.available === true;
+  const playground = state.imagePlayground;
+  const privateAvailable =
+    !playground || playground.generationAvailable || playground.galleryCount > 0;
+  button.hidden = !community && !privateAvailable;
 }
 
 function setApertureView(view: ApertureView): void {
@@ -1939,6 +1981,70 @@ function showApertureChatsList(options: { history?: 'push' | 'replace' | 'none' 
   setApertureView('chats');
   if (options.history === 'push') history.pushState({ apertureChats: true }, '', '/');
   else if (options.history === 'replace') history.replaceState({ apertureChats: true }, '', '/');
+}
+
+let apertureRoomListFocusBefore: HTMLElement | undefined;
+
+function apertureRoomListFocusables(): HTMLElement[] {
+  const sidebar = document.querySelector<HTMLElement>('.sidebar');
+  if (!sidebar) return [];
+  return [...sidebar.querySelectorAll<HTMLElement>(
+    'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+  )].filter(
+    (element) =>
+      !element.hasAttribute('disabled') &&
+      !element.hidden &&
+      element.getClientRects().length > 0,
+  );
+}
+
+function openApertureRoomList(): void {
+  if (!isTabletLayout() || window.innerWidth >= 980 || state.apertureRoomListOpen) return;
+  state.apertureRoomListOpen = true;
+  apertureRoomListFocusBefore =
+    document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+  appView.classList.add('room-list-open');
+  apertureRoomListBackdrop.hidden = false;
+  mobileNavButton.setAttribute('aria-expanded', 'true');
+  requestAnimationFrame(() => {
+    const active = roomList.querySelector<HTMLElement>('.sidebar-item.active');
+    const first = roomList.querySelector<HTMLElement>('.sidebar-item');
+    (active ?? first ?? apertureSearch).focus({ preventScroll: true });
+  });
+}
+
+function closeApertureRoomList(options: { restoreFocus?: boolean } = {}): void {
+  if (!state.apertureRoomListOpen) return;
+  state.apertureRoomListOpen = false;
+  appView.classList.remove('room-list-open');
+  apertureRoomListBackdrop.hidden = true;
+  mobileNavButton.setAttribute('aria-expanded', 'false');
+  const target = apertureRoomListFocusBefore;
+  apertureRoomListFocusBefore = undefined;
+  if (options.restoreFocus && target?.isConnected) target.focus({ preventScroll: true });
+}
+
+function toggleApertureRoomList(): void {
+  if (state.apertureRoomListOpen) closeApertureRoomList({ restoreFocus: true });
+  else openApertureRoomList();
+}
+
+function apertureRoomListTrapTab(event: KeyboardEvent): void {
+  if (!state.apertureRoomListOpen || event.key !== 'Tab') return;
+  const elements = apertureRoomListFocusables();
+  if (elements.length === 0) return;
+  const first = elements[0]!;
+  const last = elements[elements.length - 1]!;
+  const active = document.activeElement;
+  if (event.shiftKey) {
+    if (!active || !(active instanceof Node) || !document.querySelector('.sidebar')?.contains(active) || active === first) {
+      event.preventDefault();
+      last.focus();
+    }
+  } else if (active === last) {
+    event.preventDefault();
+    first.focus();
+  }
 }
 
 function backToApertureChats(): void {
@@ -2003,6 +2109,7 @@ function syncApertureViewForLayout(): void {
 function applyApertureLayout(mode: LayoutMode): void {
   if (appView.hidden) return;
   if (mode === 'desktop') {
+    closeApertureRoomList();
     // Leaving the phone Chats screen for the desktop workspace: restore the desktop
     // root behavior without reloading the app or dropping the open room.
     if (location.pathname === '/') {
@@ -2016,10 +2123,26 @@ function applyApertureLayout(mode: LayoutMode): void {
         if (landing) void selectRoom(landing, false);
       }
     }
+    renderRooms();
     return;
   }
   closeMobileNav();
   syncApertureViewForLayout();
+  if (mode === 'tablet' && location.pathname === '/') {
+    if (state.room) {
+      history.replaceState({ room: state.room.id }, '', roomPath(state.room));
+      setApertureView('room');
+    } else if (
+      !state.directoryOpen &&
+      !state.imagePlaygroundOpen &&
+      !state.communityGalleryOpen
+    ) {
+      const landing = landingRoom(state.rooms);
+      if (landing) void selectRoom(landing, false);
+      else void openDirectory(false);
+    }
+  }
+  renderRooms();
 }
 
 function updateUnreadTitle(): void {
@@ -2293,19 +2416,49 @@ function renderRooms(): void {
   // The sidebar is the person's membership, not the workspace catalogue. Public
   // channels the viewer has not joined live in the Directory behind the globe icon.
   const joined = state.rooms.filter((room) => isJoined(room));
-  const favorites = joined.filter((room) => room.isFavorite);
-  const channels = joined.filter((room) => !room.isFavorite && room.kind === 'channel');
-  const dms = joined.filter((room) => !room.isFavorite && room.kind === 'dm');
+  const unreadTotal = joined.reduce(
+    (total, room) => total + (room.unreadCount > 0 || room.mentionCount > 0 ? 1 : 0),
+    0,
+  );
+  apertureUnreadFilterCount.textContent = String(unreadTotal);
+  apertureUnreadFilterCount.hidden = unreadTotal === 0;
+  const activeFilter = isApertureLayout() ? state.apertureRoomFilter : 'all';
+  for (const button of apertureFilters) {
+    const active = button.dataset.apertureFilter === activeFilter;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+  const visible = joined.filter((room) => {
+    if (activeFilter === 'unread') {
+      return room.unreadCount > 0 || room.mentionCount > 0;
+    }
+    if (activeFilter === 'channels') return room.kind === 'channel';
+    if (activeFilter === 'direct') return room.kind === 'dm';
+    return true;
+  });
+  const favorites = visible.filter((room) => room.isFavorite);
+  const channels = visible.filter((room) => !room.isFavorite && room.kind === 'channel');
+  const dms = visible.filter((room) => !room.isFavorite && room.kind === 'dm');
   appendRoomSection('Favorites', favorites);
   appendRoomSection('Channels', channels);
   appendRoomSection('Direct Messages', dms);
   if (favorites.length === 0 && channels.length === 0 && dms.length === 0) {
     const empty = h('div', 'empty-room');
-    empty.append(h('p', 'empty-room-title', 'No channels yet.'));
-    const browse = h('button', 'directory-link', 'Browse channels');
-    browse.type = 'button';
-    browse.addEventListener('click', () => void openDirectory(true));
-    empty.append(browse);
+    const emptyTitle =
+      activeFilter === 'unread'
+        ? 'No unread conversations.'
+        : activeFilter === 'direct'
+          ? 'No direct messages yet.'
+          : activeFilter === 'channels'
+            ? 'No rooms yet.'
+            : 'No channels yet.';
+    empty.append(h('p', 'empty-room-title', emptyTitle));
+    if (activeFilter === 'all' || activeFilter === 'channels') {
+      const browse = h('button', 'directory-link', 'Browse channels');
+      browse.type = 'button';
+      browse.addEventListener('click', () => void openDirectory(true));
+      empty.append(browse);
+    }
     roomList.append(empty);
   }
   updateUnreadTitle();
@@ -3333,6 +3486,7 @@ function renderImagePlaygroundBootstrap(): void {
   renderImagePlaygroundRecent();
   updateImagePlaygroundControls();
   renderImagePlaygroundAdvanced();
+  updateApertureGalleryTab();
 }
 
 function renderImagePlaygroundFull(): void {
@@ -3890,9 +4044,11 @@ async function refreshCommunityGalleryStatus(): Promise<CommunityGalleryStatus |
     state.communityGalleryStatus = status;
     updateCommunityGalleryHint();
     refreshPrivateGalleryShareControls();
+    updateApertureGalleryTab();
     return status;
   } catch {
     updateCommunityGalleryHint();
+    updateApertureGalleryTab();
     return undefined;
   }
 }
@@ -6119,6 +6275,7 @@ async function selectRoom(room: Room, push: boolean): Promise<void> {
   updateMessageCounter(composerCounter, '');
   autosizeComposerInput();
   state.room = target;
+  state.lastApertureRoomId = target.id;
   setApertureView('room');
   // Tell the server which room this page is actually looking at before the fetch starts;
   // the server must already know if the room is focused while a message arrives.
@@ -11646,6 +11803,7 @@ async function uploadFiles(files: File[]): Promise<void> {
 function closeMobileNav(): void {
   appView.classList.remove('nav-open');
   mobileBackdrop.hidden = true;
+  closeApertureRoomList();
 }
 
 function toggleMobileNav(): void {
@@ -17243,6 +17401,24 @@ apertureHeaderAvatar.addEventListener('click', () => openApertureSettingsHub());
 apertureRailAvatar.addEventListener('click', () => openApertureSettingsHub());
 apertureNewDm.addEventListener('click', () => void openDmModal());
 apertureSearch.addEventListener('click', () => openSearchModal());
+for (const button of apertureFilters) {
+  button.addEventListener('click', () => {
+    const filter = button.dataset.apertureFilter;
+    if (
+      filter !== 'all' &&
+      filter !== 'unread' &&
+      filter !== 'channels' &&
+      filter !== 'direct'
+    ) {
+      return;
+    }
+    state.apertureRoomFilter = filter;
+    renderRooms();
+  });
+}
+apertureRoomListBackdrop.addEventListener('click', () =>
+  closeApertureRoomList({ restoreFocus: true }),
+);
 apertureBackButton.addEventListener('click', () => backToApertureChats());
 apertureRoomMenuButton.addEventListener('click', () => openApertureRoomActions());
 apertureNotifications.addEventListener('click', () => void openNotifications());
@@ -17294,12 +17470,23 @@ for (const button of apertureNavButtons) {
   button.addEventListener('click', () => {
     const target = button.dataset.apertureNav;
     if (target === 'chats') {
-      if (state.apertureView === 'chats') return;
-      if (state.apertureView === 'room') {
-        showApertureChatsList({ history: 'push' });
-      } else {
-        showApertureChatsList({ history: 'push' });
+      if (isTabletLayout()) {
+        if (state.apertureView === 'room' || state.apertureView === 'chats') {
+          if (window.innerWidth < 980) openApertureRoomList();
+          return;
+        }
+        const last = state.lastApertureRoomId
+          ? state.rooms.find(
+              (room) => room.id === state.lastApertureRoomId && isJoined(room),
+            )
+          : undefined;
+        const next =
+          last ?? state.rooms.find((room) => isJoined(room));
+        if (next) void selectRoom(next, true);
+        return;
       }
+      if (state.apertureView === 'chats') return;
+      showApertureChatsList({ history: 'push' });
       return;
     }
     if (target === 'directory') {
@@ -17460,7 +17647,13 @@ roomInfoMembers.addEventListener('click', () => {
 roomInfoSave.addEventListener('click', () => void saveRoomInfo());
 roomInfoDelete.addEventListener('click', () => void deleteRoomFromInfo());
 searchInput.addEventListener('input', () => scheduleSearch());
-mobileNavButton.addEventListener('click', () => toggleMobileNav());
+mobileNavButton.addEventListener('click', () => {
+  if (isTabletLayout()) {
+    toggleApertureRoomList();
+    return;
+  }
+  toggleMobileNav();
+});
 mobileBackdrop.addEventListener('click', () => closeMobileNav());
 composerEmoji.addEventListener('click', (event) => {
   event.stopPropagation();
@@ -17611,9 +17804,18 @@ document.addEventListener('keydown', (event) => {
     return;
   }
   if (state.forcedPassword) return;
+  const anyModalOpen = [...document.querySelectorAll<HTMLElement>('.modal')].some(
+    (modal) => !modal.hidden,
+  );
+  if (state.apertureRoomListOpen && !anyModalOpen) {
+    event.preventDefault();
+    closeApertureRoomList({ restoreFocus: true });
+    return;
+  }
   closeAllModals();
   closeUserMenu();
 });
+document.addEventListener('keydown', apertureRoomListTrapTab);
 
 for (const button of document.querySelectorAll<HTMLButtonElement>('.admin-tab')) {
   button.addEventListener('click', () => {
@@ -17885,6 +18087,10 @@ window.addEventListener('popstate', () => {
 
 apertureLayout = initLayout();
 apertureLayout.subscribe((mode) => applyApertureLayout(mode));
+const tabletRoomListQuery = window.matchMedia('(min-width: 980px)');
+tabletRoomListQuery.addEventListener('change', (event) => {
+  if (event.matches) closeApertureRoomList();
+});
 appView.dataset.apertureView = state.apertureView;
 renderApertureNav();
 applyFontSize(loadStoredFontSize());
