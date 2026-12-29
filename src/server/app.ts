@@ -618,6 +618,9 @@ function requestNotModified(req: http.IncomingMessage, validators: CacheValidato
 const PUBLIC_DAY_CACHE = 'public, max-age=86400';
 const PUBLIC_IMMUTABLE_CACHE = 'public, max-age=31536000, immutable';
 const PRIVATE_IMMUTABLE_CACHE = 'private, max-age=31536000, immutable';
+// Private media that can be withdrawn, blocked or expire must recheck availability before
+// reuse, but validators let that recheck answer 304 instead of resending the whole image.
+const PRIVATE_REVALIDATE_CACHE = 'private, no-cache';
 
 /**
  * Serve a file from disk with validators, conditional revalidation and an explicit
@@ -1632,27 +1635,20 @@ export async function createApp(
   }
 
   /** Serve contribution content, rechecking availability and current publication. */
-  async function sendCommunityGalleryImage(
+  function sendCommunityGalleryImage(
+    req: http.IncomingMessage,
     res: http.ServerResponse,
     reference: { stored_name: string; mime: string; contribution: { id: string } },
-    method: string,
     download: boolean,
-  ): Promise<void> {
-    let data: Buffer;
-    try {
-      data = await fs.promises.readFile(imagePlaygroundFile(reference.stored_name));
-    } catch {
-      throw new HttpError(404, 'image not found');
-    }
+  ): void {
     const filename = `inumio-community-gallery-${reference.contribution.id}.${communityGalleryImageExtension(reference.mime)}`;
-    res.writeHead(200, {
-      ...SECURITY_HEADERS,
-      'Content-Type': reference.mime,
-      'Content-Length': data.length,
-      'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(filename)}`,
-      'Cache-Control': 'private, no-store',
+    sendFile(req, res, imagePlaygroundFile(reference.stored_name), {
+      cacheControl: PRIVATE_REVALIDATE_CACHE,
+      headers: {
+        'Content-Type': reference.mime,
+        'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(filename)}`,
+      },
     });
-    res.end(method === 'HEAD' ? undefined : data);
   }
 
   function unlinkRoomIcon(file: string | null): void {
@@ -3619,10 +3615,10 @@ export async function createApp(
         decodePart(communityContentMatch[1]),
       );
       if (!reference) throw new HttpError(404, 'image not found');
-      await sendCommunityGalleryImage(
+      sendCommunityGalleryImage(
+        req,
         res,
         reference,
-        req.method,
         communityContentMatch[2] === 'download',
       );
       return true;
@@ -3840,21 +3836,14 @@ export async function createApp(
         if (removed) unlinkImagePlaygroundFiles([row.stored_name]);
         throw new HttpError(410, 'this image preview has expired');
       }
-      let data: Buffer;
-      try {
-        data = await fs.promises.readFile(imagePlaygroundFile(row.stored_name));
-      } catch {
-        throw new HttpError(404, 'image not found');
-      }
       const disposition = url.searchParams.get('download') === '1' ? 'attachment' : 'inline';
-      res.writeHead(200, {
-        ...SECURITY_HEADERS,
-        'Content-Type': row.mime,
-        'Content-Length': data.length,
-        'Content-Disposition': `${disposition}; filename*=UTF-8''${encodeURIComponent(row.filename)}`,
-        'Cache-Control': 'private, no-store',
+      sendFile(req, res, imagePlaygroundFile(row.stored_name), {
+        cacheControl: PRIVATE_REVALIDATE_CACHE,
+        headers: {
+          'Content-Type': row.mime,
+          'Content-Disposition': `${disposition}; filename*=UTF-8''${encodeURIComponent(row.filename)}`,
+        },
       });
-      res.end(req.method === 'HEAD' ? undefined : data);
       return true;
     }
 
@@ -4232,7 +4221,7 @@ export async function createApp(
           decodePart(adminCommunityContentMatch[1]),
         );
         if (!reference) throw new HttpError(404, 'contribution not found');
-        await sendCommunityGalleryImage(res, reference, req.method, false);
+        sendCommunityGalleryImage(req, res, reference, false);
         return true;
       }
 

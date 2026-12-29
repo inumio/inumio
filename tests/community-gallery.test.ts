@@ -163,8 +163,11 @@ async function rawDownload(
   context: TestContext,
   cookie: string,
   pathPart: string,
+  headers: Record<string, string> = {},
 ): Promise<Response> {
-  return fetch(`${context.baseUrl}${pathPart}`, { headers: { Cookie: cookie } });
+  return fetch(`${context.baseUrl}${pathPart}`, {
+    headers: { Cookie: cookie, ...headers },
+  });
 }
 
 async function adminPayload(
@@ -817,8 +820,20 @@ test('content and download recheck publication; download is an attachment with s
     assert.equal(inline.headers.get('content-type'), 'image/png');
     assert.match(inline.headers.get('content-disposition') ?? '', /^inline;/);
     assert.equal(inline.headers.get('x-content-type-options'), 'nosniff');
-    assert.equal(inline.headers.get('cache-control'), 'private, no-store');
+    assert.equal(inline.headers.get('cache-control'), 'private, no-cache');
+    const inlineEtag = inline.headers.get('etag');
+    assert.ok(inlineEtag, 'gallery content carries an ETag');
+    assert.ok(inline.headers.get('last-modified'), 'gallery content carries Last-Modified');
     assert.deepEqual(Buffer.from(await inline.arrayBuffer()), PNG);
+
+    const revalidated = await rawDownload(
+      f.context,
+      f.bobCookie,
+      `/api/community-gallery/items/${contributionId}/content`,
+      { 'If-None-Match': inlineEtag! },
+    );
+    assert.equal(revalidated.status, 304);
+    assert.equal((await revalidated.arrayBuffer()).byteLength, 0);
 
     const download = await rawDownload(
       f.context,
@@ -831,7 +846,8 @@ test('content and download recheck publication; download is an attachment with s
     assert.match(disposition, /^attachment;/);
     assert.match(disposition, new RegExp(`filename\\*=UTF-8''inumio-community-gallery-${contributionId}\\.png`));
     assert.equal(download.headers.get('x-content-type-options'), 'nosniff');
-    assert.equal(download.headers.get('cache-control'), 'private, no-store');
+    assert.equal(download.headers.get('cache-control'), 'private, no-cache');
+    assert.ok(download.headers.get('etag'), 'gallery downloads carry an ETag');
     assert.deepEqual(Buffer.from(await download.arrayBuffer()), PNG);
 
     // Withdrawal is effective immediately for both routes.
@@ -848,6 +864,13 @@ test('content and download recheck publication; download is an attachment with s
       `/api/community-gallery/items/${contributionId}/content`,
     );
     assert.equal(after.status, 404);
+    const afterWithValidator = await rawDownload(
+      f.context,
+      f.bobCookie,
+      `/api/community-gallery/items/${contributionId}/content`,
+      { 'If-None-Match': inlineEtag! },
+    );
+    assert.equal(afterWithValidator.status, 404, 'withdrawal still wins over a cached validator');
     const afterDownload = await rawDownload(
       f.context,
       f.bobCookie,

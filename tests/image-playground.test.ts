@@ -187,9 +187,10 @@ async function content(
   context: Awaited<ReturnType<typeof createTestApp>>,
   cookie: string | undefined,
   image: ImagePlaygroundImage,
+  headers: Record<string, string> = {},
 ): Promise<Response> {
   return fetch(`${context.baseUrl}${image.imageUrl}`, {
-    headers: cookie ? { Cookie: cookie } : {},
+    headers: { ...(cookie ? { Cookie: cookie } : {}), ...headers },
   });
 }
 
@@ -246,9 +247,16 @@ test('generation uses the independent ComfyUI workflow and creates no chat recor
   const owned = await content(context, aliceSession.cookie, image);
   assert.equal(owned.status, 200);
   assert.equal(owned.headers.get('content-type'), 'image/png');
-  assert.equal(owned.headers.get('cache-control'), 'private, no-store');
+  assert.equal(owned.headers.get('cache-control'), 'private, no-cache');
   assert.equal(owned.headers.get('x-content-type-options'), 'nosniff');
+  const ownedEtag = owned.headers.get('etag');
+  assert.ok(ownedEtag, 'private gallery images carry an ETag');
   assert.deepEqual([...Buffer.from(await owned.arrayBuffer()).subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
+  const ownedAgain = await content(context, aliceSession.cookie, image, {
+    'If-None-Match': ownedEtag!,
+  });
+  assert.equal(ownedAgain.status, 304);
+  assert.equal((await ownedAgain.arrayBuffer()).byteLength, 0);
 
   const download = await fetch(`${context.baseUrl}${image.imageUrl}?download=1`, {
     headers: { Cookie: aliceSession.cookie },

@@ -221,7 +221,9 @@ names, paths, email addresses, owner private data, and generation internals. The
 content and download routes recheck account, feature availability, and current published
 state on every request; hiding a card client-side is never the control. Download returns the
 original bytes as an attachment with a safe generated filename, correct MIME, `nosniff`, and
-no-store caching so withdrawal is effective.
+`private, no-cache` responses with ETag / Last-Modified validators. Browsers keep the bytes
+and revalidate them before reuse, so a repeat view answers 304 instead of resending the
+image while withdrawal, blocking or expiry still takes effect on the next request.
 
 ### Live behavior
 
