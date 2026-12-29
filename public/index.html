@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Inumio</title>
     <link rel="icon" href="/favicon.ico" sizes="any">
     <link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32x32.png">
@@ -11,7 +11,9 @@
     <meta name="theme-color" content="#0163eb">
     <link rel="preload" href="/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="preload" href="/brand/inumio-mark-512.png" as="image" type="image/png">
+    <script src="/layout-boot.js"></script>
     <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="/aperture.css">
   </head>
   <body>
     <div id="login" class="login" hidden>
@@ -70,7 +72,54 @@
     </div>
 
     <div id="app" class="app" hidden>
+      <nav class="aperture-nav" aria-label="Primary">
+        <div class="aperture-nav-brand" aria-hidden="true">
+          <img src="/brand/favicon-32x32.png" alt="" width="28" height="28">
+        </div>
+        <div class="aperture-nav-tabs">
+          <button class="aperture-tab" type="button" data-aperture-nav="chats" aria-current="page">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v11H9l-4 3V5Z"></path></svg>
+            <span>Chats</span>
+          </button>
+          <button class="aperture-tab" type="button" data-aperture-nav="directory">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M3 12h18M12 3c2.5 2.6 4 5.7 4 9s-1.5 6.4-4 9c-2.5-2.6-4-5.7-4-9s1.5-6.4 4-9Z"></path></svg>
+            <span>Directory</span>
+          </button>
+          <button class="aperture-tab" type="button" data-aperture-nav="gallery">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><circle cx="8.5" cy="10" r="1.5"></circle><path d="m4 17 5-4 4 3 3-2 4 4"></path></svg>
+            <span>Gallery</span>
+          </button>
+          <button class="aperture-tab" type="button" data-aperture-nav="settings">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1a1.7 1.7 0 0 0 1.9.3A1.7 1.7 0 0 0 10 3v-.2h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z"></path></svg>
+            <span>Settings</span>
+          </button>
+        </div>
+        <button class="aperture-nav-bell" type="button" id="aperture-notifications" title="Notifications" aria-label="Notifications">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6Z"></path><path d="M10 19a2 2 0 0 0 4 0"></path></svg>
+        </button>
+        <button class="aperture-nav-avatar" type="button" id="aperture-rail-avatar" aria-label="Account and settings">
+          <span class="aperture-avatar-mark" id="aperture-rail-avatar-mark"></span>
+        </button>
+      </nav>
       <aside class="sidebar" aria-label="Rooms">
+        <header class="aperture-chats-header">
+          <div class="aperture-chats-heading">
+            <p class="aperture-eyebrow">inumio · self-hosted</p>
+            <h1>Chats</h1>
+          </div>
+          <div class="aperture-chats-actions">
+            <button class="aperture-round" type="button" id="aperture-new-dm" aria-label="New conversation">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
+            </button>
+            <button class="aperture-round aperture-me" type="button" id="aperture-header-avatar" aria-label="Account and settings">
+              <span class="aperture-avatar-mark" id="aperture-header-avatar-mark"></span>
+            </button>
+          </div>
+        </header>
+        <button class="aperture-search" type="button" id="aperture-search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"></circle><path d="m16 16 4 4"></path></svg>
+          <span>Search people, rooms, messages</span>
+        </button>
         <div class="sidebar-topbar">
           <div class="sidebar-topbar-inner">
             <div class="brand-wrap">
@@ -128,6 +177,9 @@
         </div>
         <header class="room-header">
           <div class="room-header-inner">
+            <button class="icon-button aperture-back-button" type="button" id="aperture-back-button" title="Chats" aria-label="Back to chats">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"></path></svg>
+            </button>
             <button class="icon-button mobile-nav-button" type="button" id="mobile-nav-button" title="Rooms" aria-label="Rooms">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"></path></svg>
             </button>
@@ -138,6 +190,7 @@
               <button class="icon-button star-button" type="button" title="Favorite" aria-label="Favorite" aria-pressed="false">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3Z"></path></svg>
               </button>
+              <span class="aperture-room-sub" id="aperture-room-sub"></span>
             </div>
             <div class="header-actions">
               <button class="icon-button" type="button" id="files-button" title="Files" aria-label="Channel files">
@@ -162,6 +215,9 @@
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5v16h-5"></path><path d="M10 8l4 4-4 4"></path><path d="M14 12H3"></path></svg>
               </button>
             </div>
+            <button class="icon-button aperture-room-menu-button" type="button" id="aperture-room-menu" title="Room actions" aria-label="Room actions" aria-haspopup="dialog">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"></circle><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"></circle><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"></circle></svg>
+            </button>
           </div>
         </header>
 
@@ -381,10 +437,13 @@
             <button class="icon-button composer-icon composer-emoji" type="button" id="composer-emoji" title="Emoji" aria-label="Emoji" aria-haspopup="dialog" aria-expanded="false">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M8.5 10h.01M15.5 10h.01"></path><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0"></path></svg>
             </button>
-            <textarea class="composer-input" id="composer-input" name="message" rows="1" placeholder="Message" autocomplete="off" spellcheck="true" aria-autocomplete="list" aria-controls="mention-menu emoji-menu"></textarea>
+            <textarea class="composer-input" id="composer-input" name="message" rows="1" placeholder="Message" autocomplete="off" spellcheck="true" enterkeyhint="send" aria-autocomplete="list" aria-controls="mention-menu emoji-menu"></textarea>
             <span class="composer-counter" id="composer-counter" aria-live="polite" hidden></span>
             <button class="icon-button composer-icon composer-plus" type="button" id="composer-attach" title="Add attachment" aria-label="Add attachment">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
+            </button>
+            <button class="icon-button composer-icon composer-send" type="submit" id="composer-send" title="Send" aria-label="Send">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12 20 4l-4 16-4-7-8-1Z"></path></svg>
             </button>
           </form>
           <input class="composer-file" id="composer-file" type="file" multiple hidden>
@@ -1273,6 +1332,7 @@
         <div class="admin-tabs account-tabs">
           <button class="admin-tab active" type="button" data-account-tab="profile">Profile</button>
           <button class="admin-tab" type="button" data-account-tab="security">Password &amp; recovery</button>
+          <button class="admin-tab" type="button" data-account-tab="display">Display</button>
         </div>
         <div class="modal-body">
           <div id="account-profile-section">
@@ -1357,6 +1417,37 @@
                   <button class="account-photo-button secondary" type="button" id="account-recovery-copy">Copy all</button>
                   <button class="account-photo-button" type="button" id="account-recovery-done">I saved them</button>
                 </div>
+              </div>
+            </div>
+          </section>
+          <section class="account-security" id="account-display-section" aria-labelledby="account-display-title" hidden>
+            <h3 class="account-security-title" id="account-display-title">Display</h3>
+            <fieldset class="account-status-group">
+              <legend class="account-field-label">Layout</legend>
+              <label class="account-status-option">
+                <input type="radio" name="layout-preference" value="auto">
+                <span class="account-status-copy"><strong>Automatic</strong><span>Choose from this device and its window size.</span></span>
+              </label>
+              <label class="account-status-option">
+                <input type="radio" name="layout-preference" value="phone">
+                <span class="account-status-copy"><strong>Phone</strong><span>One screen at a time, with the floating dock.</span></span>
+              </label>
+              <label class="account-status-option">
+                <input type="radio" name="layout-preference" value="tablet">
+                <span class="account-status-copy"><strong>Tablet</strong><span>Navigation rail with the room list beside the conversation.</span></span>
+              </label>
+              <label class="account-status-option">
+                <input type="radio" name="layout-preference" value="desktop">
+                <span class="account-status-copy"><strong>Desktop</strong><span>The full desktop workspace.</span></span>
+              </label>
+            </fieldset>
+            <button class="account-photo-button secondary" type="button" id="layout-reset">Reset to automatic</button>
+            <div class="account-recovery">
+              <h4 class="account-security-subtitle">Text size</h4>
+              <p class="account-help">Text is currently <strong id="display-font-size-value">100%</strong>. This preference is saved in this browser.</p>
+              <div class="account-recovery-actions">
+                <button class="account-photo-button secondary" type="button" id="display-font-size-increase">Increase text size</button>
+                <button class="account-photo-button secondary" type="button" id="display-font-size-reset">Reset to 100%</button>
               </div>
             </div>
           </section>
@@ -2007,6 +2098,43 @@
           <button class="image-viewer-button image-viewer-rotate" id="image-viewer-rotate-right" type="button" aria-label="Rotate right" title="Rotate right (R)" aria-keyshortcuts="R" disabled>↻</button>
         </div>
       </footer>
+    </div>
+
+    <div class="modal" id="aperture-settings-modal" hidden>
+      <div class="modal-card aperture-sheet-card" role="dialog" aria-modal="true" aria-labelledby="aperture-settings-title">
+        <header class="modal-header">
+          <h2 class="modal-title" id="aperture-settings-title">Settings</h2>
+          <button class="icon-button modal-close" type="button" data-close="aperture-settings-modal" aria-label="Close">×</button>
+        </header>
+        <div class="modal-body">
+          <div class="aperture-sheet-list">
+            <button class="aperture-sheet-item" type="button" id="aperture-settings-account">My Account</button>
+            <button class="aperture-sheet-item" type="button" id="aperture-settings-sessions">Active sessions</button>
+            <button class="aperture-sheet-item" type="button" id="aperture-settings-admin" hidden>Admin</button>
+            <button class="aperture-sheet-item danger" type="button" id="aperture-settings-logout">Log out</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal" id="aperture-room-actions-modal" hidden>
+      <div class="modal-card aperture-sheet-card" role="dialog" aria-modal="true" aria-labelledby="aperture-room-actions-title">
+        <header class="modal-header">
+          <h2 class="modal-title" id="aperture-room-actions-title">Room actions</h2>
+          <button class="icon-button modal-close" type="button" data-close="aperture-room-actions-modal" aria-label="Close">×</button>
+        </header>
+        <div class="modal-body">
+          <div class="aperture-sheet-list">
+            <button class="aperture-sheet-item" type="button" id="aperture-action-favorite">Favorite</button>
+            <button class="aperture-sheet-item" type="button" id="aperture-action-files">Files</button>
+            <button class="aperture-sheet-item" type="button" id="aperture-action-info">Room info</button>
+            <button class="aperture-sheet-item" type="button" id="aperture-action-members">Members</button>
+            <button class="aperture-sheet-item" type="button" id="aperture-action-notifications">Notifications</button>
+            <button class="aperture-sheet-item" type="button" id="aperture-action-prune" hidden>Prune messages</button>
+            <button class="aperture-sheet-item danger" type="button" id="aperture-action-leave">Leave</button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <div class="mobile-backdrop" id="mobile-backdrop" hidden></div>

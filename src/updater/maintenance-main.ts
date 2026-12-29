@@ -28,6 +28,20 @@ try {
 } catch {
   // The page still works if the product mark is missing from the release tree.
 }
+const assetFiles = new Map<string, { body: Buffer; type: string }>();
+for (const [route, file, type] of [
+  ['/aperture.css', 'aperture.css', 'text/css; charset=utf-8'],
+  ['/layout-boot.js', 'layout-boot.js', 'text/javascript; charset=utf-8'],
+] as const) {
+  try {
+    assetFiles.set(route, {
+      body: fs.readFileSync(path.resolve(here, '..', '..', 'public', file)),
+      type,
+    });
+  } catch {
+    // The page still works without an asset the release tree may not carry.
+  }
+}
 
 const host = process.env.HOST || '127.0.0.1';
 const rawPort = process.env.PORT || '3300';
@@ -49,7 +63,7 @@ const securityHeaders: Record<string, string> = {
   'X-Robots-Tag': 'noindex',
 };
 const maintenanceCsp =
-  "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
+  "default-src 'none'; script-src 'self'; style-src 'unsafe-inline' 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 
 const server = http.createServer((request, response) => {
   const url = new URL(request.url ?? '/', 'http://localhost');
@@ -65,6 +79,17 @@ const server = http.createServer((request, response) => {
       'Cache-Control': 'no-store',
     });
     response.end(request.method === 'HEAD' ? undefined : mark);
+    return;
+  }
+  const asset = assetFiles.get(url.pathname);
+  if (asset && (request.method === 'GET' || request.method === 'HEAD')) {
+    response.writeHead(200, {
+      ...securityHeaders,
+      'Content-Type': asset.type,
+      'Content-Length': String(asset.body.length),
+      'Cache-Control': 'no-store',
+    });
+    response.end(request.method === 'HEAD' ? undefined : asset.body);
     return;
   }
   const api =

@@ -71,6 +71,13 @@ export interface Room {
   /** The viewer's last read marker; drives the first-unread divider. */
   lastReadAt: string | null;
   lastMessageAt: string | null;
+  /**
+   * Plain-text preview of the latest non-deleted message. Attachment-only
+   * messages use "Photo", "Video" or "File". Truncated server-side.
+   */
+  lastMessagePreview?: string | null;
+  /** Display name (or alias) of the latest message's author; null when there is none. */
+  lastMessageAuthor?: string | null;
   otherUser: PublicUser | null;
 }
 

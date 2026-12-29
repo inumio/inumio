@@ -126,6 +126,40 @@ button {
   overscroll-behavior: none;
 }
 
+/*
+ * Aperture-only chrome exists in the same DOM but stays hidden until
+ * html[data-layout="phone"|"tablet"] in aperture.css turns it on. The desktop
+ * interface is therefore unchanged.
+ */
+.aperture-nav,
+.aperture-chats-header,
+.aperture-search,
+.aperture-room-sub,
+.message-touch-menu {
+  display: none;
+}
+
+.icon-button.aperture-back-button,
+.icon-button.aperture-room-menu-button,
+.icon-button.composer-send {
+  display: none;
+}
+
+.room-preview,
+.room-time {
+  display: none;
+}
+
+.presence-dot.room-presence {
+  display: none;
+}
+
+/* A neutral wrapper keeps the desktop rows byte-for-byte equivalent while the
+   Aperture presentation can lay both badges out as one cell. */
+.room-badges {
+  display: contents;
+}
+
 /* --------------------------------------------------------------------- sidebar */
 
 .sidebar {

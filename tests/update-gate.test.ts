@@ -63,7 +63,12 @@ test('the update gate blocks APIs, pages and new sockets while keeping health av
     body,
     /<img class="mark" src="\/brand\/inumio-mark-512\.png" alt="" width="34" height="34">/,
   );
-  assert.equal(body.includes('<script'), false);
+  assert.match(body, /<script src="\/layout-boot\.js"><\/script>/);
+  assert.equal(
+    /<script(?![^>]*src="\/layout-boot\.js")/.test(body),
+    false,
+    'the maintenance page carries only the static layout boot script',
+  );
 
   const mark = await fetch(`${context.baseUrl}/brand/inumio-mark-512.png`, {
     headers: { Accept: 'image/png' },

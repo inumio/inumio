@@ -5840,6 +5840,27 @@ export async function createApp(
       res.end(req.method === 'HEAD' ? undefined : maintenanceMark);
       return;
     }
+    const maintenanceAsset =
+      url.pathname === '/aperture.css'
+        ? { file: 'aperture.css', type: 'text/css; charset=utf-8' }
+        : url.pathname === '/layout-boot.js'
+          ? { file: 'layout-boot.js', type: 'text/javascript; charset=utf-8' }
+          : undefined;
+    if (maintenanceAsset && (req.method === 'GET' || req.method === 'HEAD')) {
+      try {
+        const body = fs.readFileSync(path.join(config.publicDir, maintenanceAsset.file));
+        res.writeHead(200, {
+          ...SECURITY_HEADERS,
+          'Content-Type': maintenanceAsset.type,
+          'Content-Length': String(body.length),
+          'Cache-Control': 'no-store',
+        });
+        res.end(req.method === 'HEAD' ? undefined : body);
+        return;
+      } catch {
+        // Fall through to the normal maintenance response when the asset is absent.
+      }
+    }
     const api = url.pathname === '/api' || url.pathname.startsWith('/api/') || url.pathname === '/mcp';
     const acceptsHtml = String(req.headers.accept ?? '').includes('text/html');
     if (!api && acceptsHtml) {
@@ -5850,7 +5871,7 @@ export async function createApp(
         'Content-Length': String(body.length),
         'Cache-Control': 'no-store',
         'Content-Security-Policy':
-          "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+          "default-src 'none'; script-src 'self'; style-src 'unsafe-inline' 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
         'Retry-After': '5',
         Refresh: '5',
         'X-Robots-Tag': 'noindex',
@@ -6117,6 +6138,14 @@ export async function createApp(
         }
         if (pathname === '/styles.css') {
           sendFile(req, res, path.join(config.publicDir, 'styles.css'));
+          return;
+        }
+        if (pathname === '/aperture.css') {
+          sendFile(req, res, path.join(config.publicDir, 'aperture.css'));
+          return;
+        }
+        if (pathname === '/layout-boot.js') {
+          sendFile(req, res, path.join(config.publicDir, 'layout-boot.js'));
           return;
         }
         // Product mark assets are public before login and before setup is complete.

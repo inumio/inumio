@@ -970,6 +970,87 @@ function roomsForRows(db: DB, rows: RoomRow[], userId: string): Room[] {
   );
 }
 
+const ROOM_PREVIEW_MAX_LENGTH = 120;
+
+interface RoomPreviewRow {
+  roomId: string;
+  body: string;
+  alias: string | null;
+  authorDisplayName: string;
+  username: string;
+  filename: string | null;
+  mime: string | null;
+}
+
+function attachmentPreviewLabel(mime: string | null): string {
+  const type = (mime ?? '').toLowerCase();
+  if (type.startsWith('image/')) return 'Photo';
+  if (type.startsWith('video/')) return 'Video';
+  return 'File';
+}
+
+function previewFromLatestMessage(row: RoomPreviewRow): string {
+  const body = row.body.replace(/\s+/g, ' ').trim();
+  // An attachment-only message stores the first filename as its body. Show the
+  // attachment's kind instead of echoing that filename back as a caption.
+  if (row.filename && body === row.filename.trim()) {
+    return attachmentPreviewLabel(row.mime);
+  }
+  if (!body) return attachmentPreviewLabel(row.mime);
+  if (body.length <= ROOM_PREVIEW_MAX_LENGTH) return body;
+  return `${body.slice(0, ROOM_PREVIEW_MAX_LENGTH - 1).trimEnd()}…`;
+}
+
+/**
+ * Add the optional preview fields to a room list page in one batched query. The
+ * latest message is chosen with the same ordering rule as message history, and
+ * deleted messages are skipped. Membership is already enforced by the room query
+ * the caller used; this only decorates rooms it is handed.
+ */
+function attachRoomPreviews(db: DB, rooms: Room[]): Room[] {
+  if (rooms.length === 0) return rooms;
+  // Only joined rooms may expose a snippet. A public channel the viewer has not
+  // joined is in the sidebar so it can be joined, but its message text is not.
+  const previewIds = rooms.filter((room) => room.joined).map((room) => room.id);
+  if (previewIds.length === 0) {
+    return rooms.map((room) => ({ ...room, lastMessagePreview: null, lastMessageAuthor: null }));
+  }
+  const placeholders = previewIds.map(() => '?').join(',');
+  const rows = db
+    .prepare(
+      `SELECT m.room_id AS roomId, m.body, m.alias,
+              u.display_name AS authorDisplayName, u.username,
+              (SELECT up.filename FROM message_uploads mu
+                 JOIN uploads up ON up.id = mu.upload_id
+                WHERE mu.message_id = m.id
+                ORDER BY mu.position ASC LIMIT 1) AS filename,
+              (SELECT up.mime FROM message_uploads mu
+                 JOIN uploads up ON up.id = mu.upload_id
+                WHERE mu.message_id = m.id
+                ORDER BY mu.position ASC LIMIT 1) AS mime
+         FROM messages m JOIN users u ON u.id = m.user_id
+        WHERE m.deleted_at IS NULL
+          AND m.room_id IN (${placeholders})
+          AND m.id = (
+            SELECT m2.id FROM messages m2
+             WHERE m2.room_id = m.room_id AND m2.deleted_at IS NULL
+             ORDER BY m2.created_at DESC, m2.id DESC LIMIT 1
+          )`,
+    )
+    .all(...previewIds) as unknown as RoomPreviewRow[];
+  const byRoom = new Map<string, RoomPreviewRow>();
+  for (const row of rows) byRoom.set(row.roomId, row);
+  return rooms.map((room) => {
+    const latest = byRoom.get(room.id);
+    if (!latest) return { ...room, lastMessagePreview: null, lastMessageAuthor: null };
+    return {
+      ...room,
+      lastMessagePreview: previewFromLatestMessage(latest),
+      lastMessageAuthor: latest.alias?.trim() || latest.authorDisplayName || latest.username,
+    };
+  });
+}
+
 export function listRoomsForUser(db: DB, userId: string): Room[] {
   const rows = db
     .prepare(
@@ -979,7 +1060,7 @@ export function listRoomsForUser(db: DB, userId: string): Room[] {
         ORDER BY COALESCE(m.is_favorite, 0) DESC, r.created_at ASC, r.rowid ASC`,
     )
     .all(userId, userId, userId) as unknown as RoomRow[];
-  return roomsForRows(db, rows, userId);
+  return attachRoomPreviews(db, roomsForRows(db, rows, userId));
 }
 
 /**

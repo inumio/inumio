@@ -1,0 +1,1203 @@
+/*
+ * Aperture — the phone and tablet presentation.
+ *
+ * styles.css stays the desktop stylesheet. Every rule here is scoped to
+ * html[data-layout="phone"] or html[data-layout="tablet"], so the desktop
+ * interface is untouched. Text is in rem so the page font-size control keeps
+ * working; heights are flexible for the same reason.
+ */
+
+html[data-layout="phone"] {
+  --ap-ink: #0c1b33;
+  --ap-muted: #5f718a;
+  --ap-accent: #0163eb;
+  --ap-accent-end: #3f8cff;
+  --ap-presence: #2de0a5;
+  --ap-hairline: rgba(12, 27, 51, 0.06);
+  --ap-canvas:
+    radial-gradient(20rem 17.5rem at 92% -6%, rgba(126, 170, 255, 0.55), rgba(126, 170, 255, 0) 70%),
+    radial-gradient(17.5rem 18.75rem at -16% 30%, rgba(167, 146, 255, 0.34), rgba(167, 146, 255, 0) 70%),
+    radial-gradient(21.25rem 20rem at 68% 104%, rgba(96, 196, 255, 0.3), rgba(96, 196, 255, 0) 70%),
+    linear-gradient(165deg, #f5f9ff 0%, #eaf1ff 50%, #e8f1ff 100%);
+  --ap-card: rgba(255, 255, 255, 0.58);
+  --ap-card-solid: #f7faff;
+  --ap-surface: rgba(255, 255, 255, 0.7);
+  --ap-surface-strong: rgba(255, 255, 255, 0.94);
+  --ap-border: rgba(255, 255, 255, 0.92);
+  --ap-shadow: 0 0.75rem 1.875rem rgba(31, 74, 141, 0.1);
+  --ap-shadow-strong: 0 1.125rem 2.5rem rgba(31, 74, 141, 0.2);
+  --ap-radius-panel: 1.75rem;
+  --ap-radius-row: 1.25rem;
+  --ap-radius-bubble: 1.125rem;
+  --ap-radius-dock: 2rem;
+  --ap-font-row: 0.96875rem;
+  --ap-font-preview: 0.8125rem;
+  --ap-font-meta: 0.6875rem;
+  --ap-font-title: 2.0625rem;
+  --ap-dock-height: 64px;
+  --ap-touch: 44px;
+  --ap-dock-reserve: 96px;
+  --ap-safe-top: env(safe-area-inset-top, 0px);
+  --ap-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --ap-safe-left: env(safe-area-inset-left, 0px);
+  --ap-safe-right: env(safe-area-inset-right, 0px);
+  --ap-vv-height: 100dvh;
+  --ap-vv-top: 0px;
+}
+
+html[data-layout="phone"] body {
+  background: var(--ap-canvas);
+  color: var(--ap-ink);
+}
+
+html[data-layout="phone"] .app {
+  top: var(--ap-vv-top, 0px);
+  bottom: auto;
+  height: var(--ap-vv-height, 100dvh);
+  background: var(--ap-canvas);
+  color: var(--ap-ink);
+}
+
+html[data-layout="phone"] .app {
+  padding-left: var(--ap-safe-left);
+  padding-right: var(--ap-safe-right);
+}
+
+/* ------------------------------------------------------------ shared chrome */
+
+html[data-layout="phone"] .aperture-chats-header {
+  display: flex;
+  flex: none;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  padding: calc(var(--ap-safe-top) + 12px) 16px 8px;
+}
+
+html[data-layout="phone"] .aperture-chats-heading h1 {
+  margin: 0;
+  color: var(--ap-ink);
+  font-size: var(--ap-font-title);
+  font-weight: 760;
+  line-height: 1;
+  letter-spacing: -0.035em;
+}
+
+html[data-layout="phone"] .aperture-eyebrow {
+  margin: 0 0 0.375rem;
+  color: #6c7e97;
+  font-size: 0.59375rem;
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+html[data-layout="phone"] .aperture-chats-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 4px;
+}
+
+html[data-layout="phone"] .aperture-round {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--ap-touch);
+  height: var(--ap-touch);
+  min-width: var(--ap-touch);
+  min-height: var(--ap-touch);
+  padding: 0;
+  border: 1px solid var(--ap-border);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.62);
+  color: var(--ap-ink);
+  box-shadow: 0 0.25rem 0.875rem rgba(31, 74, 141, 0.1);
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+}
+
+html[data-layout="phone"] .aperture-round svg {
+  width: 1.25rem;
+  height: 1.25rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+html[data-layout="phone"] .aperture-me {
+  border-color: transparent;
+  background: linear-gradient(140deg, #2f7bff, #0163eb);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.9), 0 0.375rem 1rem rgba(1, 99, 235, 0.25);
+}
+
+html[data-layout="phone"] .aperture-avatar-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+  color: #ffffff;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+html[data-layout="phone"] .aperture-avatar-mark img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+
+/* --------------------------------------------------------------- phone shell */
+
+html[data-layout="phone"] .sidebar {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  /* The legacy 640 px drawer translates the sidebar off-screen; Aperture owns it. */
+  transform: none;
+  transition: none;
+  z-index: auto;
+  background: transparent;
+  color: var(--ap-ink);
+}
+
+html[data-layout="phone"] .sidebar-topbar,
+html[data-layout="phone"] .sidebar-footer {
+  display: none;
+}
+
+html[data-layout="phone"] .sidebar-scroll {
+  padding: 0 16px calc(var(--ap-dock-reserve) + var(--ap-safe-bottom));
+  background: transparent;
+}
+
+html[data-layout="phone"] .aperture-search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  width: auto;
+  min-height: 46px;
+  margin: 12px 16px 0;
+  padding: 0 16px;
+  border: 1px solid var(--ap-border);
+  border-radius: 1.4375rem;
+  background: rgba(255, 255, 255, 0.62);
+  color: #6a7b93;
+  font-size: 0.875rem;
+  text-align: left;
+  box-shadow: 0 0.5rem 1.5rem rgba(31, 74, 141, 0.08);
+  -webkit-backdrop-filter: blur(22px);
+  backdrop-filter: blur(22px);
+}
+
+html[data-layout="phone"] .aperture-search svg {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.7;
+}
+
+html[data-layout="phone"] .aperture-search span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-layout="phone"] .sidebar-section-title {
+  min-height: 0;
+  margin: 16px 5px 7px;
+  padding: 0;
+  color: #7c8ea6;
+  font-size: 0.625rem;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+html[data-layout="phone"] .sidebar-item {
+  display: grid;
+  grid-template-columns: var(--ap-touch) minmax(0, 1fr) auto;
+  grid-template-areas:
+    "avatar name time"
+    "avatar preview badges";
+  align-items: center;
+  column-gap: 11px;
+  row-gap: 3px;
+  width: 100%;
+  height: auto;
+  min-height: 64px;
+  margin: 0 0 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--ap-border);
+  border-radius: var(--ap-radius-row);
+  background: var(--ap-card);
+  color: var(--ap-ink);
+  font-size: var(--ap-font-row);
+  line-height: 1.25;
+  text-align: left;
+  box-shadow: 0 0.75rem 1.875rem rgba(31, 74, 141, 0.08);
+}
+
+html[data-layout="phone"] .sidebar-item:hover {
+  background: rgba(255, 255, 255, 0.76);
+}
+
+html[data-layout="phone"] .sidebar-item.active {
+  background: rgba(255, 255, 255, 0.88);
+  color: var(--ap-ink);
+}
+
+html[data-layout="phone"] .sidebar-item .room-avatar {
+  grid-area: avatar;
+  width: var(--ap-touch);
+  height: var(--ap-touch);
+  border-radius: 14px;
+  color: #ffffff;
+  font-size: 0.9375rem;
+}
+
+html[data-layout="phone"] .sidebar-item .room-hash {
+  display: none;
+}
+
+html[data-layout="phone"] .sidebar-item .room-name {
+  grid-area: name;
+  flex: none;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--ap-ink);
+  font-size: var(--ap-font-row);
+  font-weight: 650;
+  letter-spacing: -0.005em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-layout="phone"] .sidebar-item.active .room-name,
+html[data-layout="phone"] .sidebar-item.active .room-hash {
+  color: var(--ap-ink);
+}
+
+html[data-layout="phone"] .sidebar-item .room-avatar + .room-name {
+  margin-left: 0;
+}
+
+html[data-layout="phone"] .sidebar-item .room-time {
+  display: block;
+  grid-area: time;
+  justify-self: end;
+  color: #8697ae;
+  font-size: var(--ap-font-meta);
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+html[data-layout="phone"] .sidebar-item .room-preview {
+  display: block;
+  grid-area: preview;
+  min-width: 0;
+  overflow: hidden;
+  color: #63748c;
+  font-size: var(--ap-font-preview);
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-layout="phone"] .sidebar-item .room-badges {
+  display: flex;
+  grid-area: badges;
+  align-items: center;
+  justify-content: flex-end;
+  justify-self: end;
+  gap: 0.25rem;
+}
+
+html[data-layout="phone"] .sidebar-item .room-badge {
+  min-width: 1.25rem;
+  min-height: 1.25rem;
+  margin: 0;
+  padding: 0 0.375rem;
+  border-radius: 0.625rem;
+  background: linear-gradient(140deg, #0163eb, #3d8bff);
+  font-size: 0.65625rem;
+  box-shadow: 0 0.25rem 0.625rem rgba(1, 99, 235, 0.3);
+}
+
+html[data-layout="phone"] .sidebar-item .room-badge.mention-badge {
+  background: #f5455c;
+}
+
+html[data-layout="phone"] .sidebar-item .room-join-mark {
+  grid-area: badges;
+  justify-self: end;
+  margin: 0;
+  padding: 0 0.375rem;
+  border-color: rgba(12, 27, 51, 0.12);
+  color: var(--ap-muted);
+  font-size: 0.625rem;
+  line-height: 1.25rem;
+}
+
+html[data-layout="phone"] .sidebar-item .presence-dot.room-presence {
+  display: inline-block;
+  border-color: #f4f8ff;
+}
+
+html[data-layout="phone"] .sidebar-scroll .empty-room {
+  padding: 1.5rem 0.5rem;
+  color: var(--ap-muted);
+}
+
+html[data-layout="phone"] .empty-room-title {
+  color: var(--ap-muted);
+}
+
+html[data-layout="phone"] .directory-link {
+  color: var(--ap-accent);
+}
+
+/* Phone dock / tablet rail share one element. The phone shows the dock. */
+html[data-layout="phone"] .aperture-nav {
+  display: flex;
+  position: fixed;
+  right: calc(var(--ap-safe-right) + 16px);
+  bottom: calc(var(--ap-safe-bottom) + 16px);
+  left: calc(var(--ap-safe-left) + 16px);
+  z-index: 40;
+  align-items: center;
+  height: var(--ap-dock-height);
+  padding: 6px;
+  border: 1px solid var(--ap-border);
+  border-radius: var(--ap-radius-dock);
+  background: rgba(255, 255, 255, 0.7);
+  box-shadow: var(--ap-shadow-strong);
+  -webkit-backdrop-filter: blur(28px) saturate(1.35);
+  backdrop-filter: blur(28px) saturate(1.35);
+}
+
+html[data-layout="phone"] .aperture-nav-tabs {
+  display: flex;
+  flex: 1;
+  gap: 2px;
+  height: 100%;
+}
+
+html[data-layout="phone"] .aperture-tab {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  min-height: var(--ap-touch);
+  padding: 0;
+  border: 0;
+  border-radius: 1.5rem;
+  background: transparent;
+  color: #5d6f87;
+  font-size: 0.625rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+html[data-layout="phone"] .aperture-tab svg {
+  width: 1.25rem;
+  height: 1.25rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+html[data-layout="phone"] .aperture-tab.active {
+  background: linear-gradient(140deg, #0163eb, #3f8bff);
+  color: #ffffff;
+  box-shadow: 0 0.5rem 1.25rem rgba(1, 99, 235, 0.35);
+}
+
+html[data-layout="phone"] .aperture-nav-brand,
+html[data-layout="phone"] .aperture-nav-bell,
+html[data-layout="phone"] .aperture-nav-avatar {
+  display: none;
+}
+
+html[data-layout="phone"] .app[data-aperture-view="chats"] .main {
+  display: none;
+}
+
+html[data-layout="phone"] .app:not([data-aperture-view="chats"]) .sidebar {
+  display: none;
+}
+
+html[data-layout="phone"] .app[data-aperture-view="room"] .aperture-nav {
+  display: none;
+}
+
+html[data-layout="phone"] .main {
+  width: 100%;
+  min-width: 0;
+  background: transparent;
+}
+
+html[data-layout="phone"] .directory-pane,
+html[data-layout="phone"] .image-playground-pane,
+html[data-layout="phone"] .community-gallery-pane {
+  padding-top: var(--ap-safe-top);
+  background: transparent;
+}
+
+html[data-layout="phone"] .directory-scroll,
+html[data-layout="phone"] .image-playground-scroll,
+html[data-layout="phone"] .community-gallery-scroll {
+  padding-bottom: calc(var(--ap-dock-reserve) + var(--ap-safe-bottom));
+}
+
+/* ------------------------------------------------------------- conversation */
+
+html[data-layout="phone"] .room-header {
+  height: auto;
+  min-height: 62px;
+  padding-top: var(--ap-safe-top);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.6);
+  background: rgba(255, 255, 255, 0.42);
+  box-shadow: none;
+  -webkit-backdrop-filter: blur(22px) saturate(1.2);
+  backdrop-filter: blur(22px) saturate(1.2);
+}
+
+html[data-layout="phone"] .room-header-inner {
+  gap: 8px;
+  min-height: 62px;
+  padding: 0 8px;
+}
+
+html[data-layout="phone"] .mobile-nav-button {
+  display: none;
+}
+
+html[data-layout="phone"] .icon-button.aperture-back-button,
+html[data-layout="phone"] .icon-button.aperture-room-menu-button {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--ap-touch);
+  height: var(--ap-touch);
+  min-width: var(--ap-touch);
+  min-height: var(--ap-touch);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.55);
+  color: var(--ap-ink);
+}
+
+html[data-layout="phone"] .icon-button.aperture-back-button svg,
+html[data-layout="phone"] .icon-button.aperture-room-menu-button svg {
+  width: 1.1875rem;
+  height: 1.1875rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+html[data-layout="phone"] .room-header .room-avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 14px;
+  font-size: 1rem;
+}
+
+html[data-layout="phone"] .room-header .room-hash,
+html[data-layout="phone"] .room-header .star-button {
+  display: none;
+}
+
+html[data-layout="phone"] .room-title-row {
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  margin-left: 0;
+}
+
+html[data-layout="phone"] .room-title {
+  max-width: 100%;
+  color: var(--ap-ink);
+  font-size: var(--ap-font-row);
+  font-weight: 680;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+}
+
+html[data-layout="phone"] .aperture-room-sub {
+  display: block;
+  color: #6e8098;
+  font-size: 0.625rem;
+  line-height: 1.25;
+}
+
+html[data-layout="phone"] .header-actions {
+  gap: 0;
+  margin-left: 0;
+}
+
+html[data-layout="phone"] .header-actions > .icon-button:not(#header-search-button) {
+  display: none;
+}
+
+html[data-layout="phone"] .header-actions > #header-search-button {
+  display: flex;
+}
+
+html[data-layout="phone"] .header-actions .icon-button {
+  width: var(--ap-touch);
+  height: var(--ap-touch);
+  min-width: var(--ap-touch);
+  min-height: var(--ap-touch);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.55);
+  color: var(--ap-ink);
+}
+
+html[data-layout="phone"] .messages-scroll {
+  background: transparent;
+}
+
+html[data-layout="phone"] .messages {
+  padding: 0 0 8px;
+}
+
+html[data-layout="phone"] .message {
+  position: relative;
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) var(--ap-touch);
+  column-gap: 8px;
+  row-gap: 2px;
+  padding: 5px 12px;
+  color: var(--ap-ink);
+}
+
+html[data-layout="phone"] .message-avatar {
+  position: static;
+  grid-column: 1;
+  grid-row: 1 / span 4;
+  align-self: start;
+  width: 32px;
+  height: 32px;
+  margin-top: 2px;
+  border-radius: 50%;
+  font-size: 0.6875rem;
+}
+
+html[data-layout="phone"] .message-title {
+  grid-column: 2;
+  justify-self: start;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 3px 2px;
+  color: #5c6f88;
+  font-size: var(--ap-font-meta);
+}
+
+html[data-layout="phone"] .message-username {
+  max-width: 100%;
+  color: #5c6f88;
+  font-size: var(--ap-font-meta);
+}
+
+html[data-layout="phone"] .message-time,
+html[data-layout="phone"] .message-badge,
+html[data-layout="phone"] .message-edited {
+  color: #8697ae;
+  font-size: 0.625rem;
+}
+
+html[data-layout="phone"] .message-body {
+  grid-column: 2;
+  justify-self: start;
+  max-width: 100%;
+  padding: 8px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.98);
+  border-radius: var(--ap-radius-bubble) var(--ap-radius-bubble) var(--ap-radius-bubble) 0.4375rem;
+  background: rgba(255, 255, 255, 0.78);
+  color: #142640;
+  font-size: 0.875rem;
+  line-height: 1.38;
+  box-shadow: 0 0.5rem 1.375rem rgba(31, 74, 141, 0.08);
+  overflow-wrap: anywhere;
+}
+
+html[data-layout="phone"] .message.message-own .message-title,
+html[data-layout="phone"] .message.message-own .message-avatar {
+  display: none;
+}
+
+html[data-layout="phone"] .message.message-own .message-body {
+  justify-self: end;
+  border-color: transparent;
+  border-radius: var(--ap-radius-bubble) var(--ap-radius-bubble) 0.4375rem var(--ap-radius-bubble);
+  background: linear-gradient(140deg, #0a6bff, #0163eb);
+  color: #ffffff;
+  box-shadow: 0 0.625rem 1.5rem rgba(1, 99, 235, 0.3);
+}
+
+html[data-layout="phone"] .message-attachment-wrap {
+  grid-column: 2;
+  justify-self: start;
+  max-width: 100%;
+  margin-top: 0;
+}
+
+html[data-layout="phone"] .message-attachment.image img {
+  max-width: 100%;
+  max-height: 20rem;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  border-radius: 1rem;
+}
+
+html[data-layout="phone"] .attachment-head {
+  color: var(--ap-ink);
+  font-size: 0.75rem;
+}
+
+html[data-layout="phone"] .attachment-head .attachment-size,
+html[data-layout="phone"] .attachment-open {
+  color: var(--ap-muted);
+}
+
+html[data-layout="phone"] .attachment-download {
+  width: var(--ap-touch);
+  height: var(--ap-touch);
+  color: var(--ap-muted);
+}
+
+html[data-layout="phone"] .read-receipt {
+  display: none;
+}
+
+html[data-layout="phone"] .message-edit {
+  grid-column: 2;
+}
+
+html[data-layout="phone"] .message-edit textarea {
+  min-height: 5rem;
+  padding: 8px;
+  border: 1px solid rgba(12, 27, 51, 0.12);
+  border-radius: 0.75rem;
+  background: rgba(255, 255, 255, 0.86);
+  font-size: 1rem;
+}
+
+html[data-layout="phone"] .date-separator {
+  margin: 0.5rem 0;
+}
+
+html[data-layout="phone"] .date-separator-label,
+html[data-layout="phone"] .unread-divider-label {
+  padding: 0.25rem 0.625rem;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.55);
+  color: #6d7f97;
+  font-size: 0.53125rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+html[data-layout="phone"] .unread-divider::before,
+html[data-layout="phone"] .unread-divider::after {
+  background: rgba(12, 27, 51, 0.1);
+}
+
+html[data-layout="phone"] .unread-bar {
+  right: 0.75rem;
+  bottom: 0.5rem;
+  left: 0.75rem;
+  border-radius: 1rem;
+  background: var(--ap-surface-strong);
+  box-shadow: var(--ap-shadow);
+}
+
+html[data-layout="phone"] .unread-bar button {
+  min-height: var(--ap-touch);
+  border-radius: 0.75rem;
+}
+
+html[data-layout="phone"] .load-older {
+  min-height: var(--ap-touch);
+  border-radius: 1rem;
+}
+
+html[data-layout="phone"] .typing-indicator {
+  top: 0.25rem;
+  margin-left: 1rem;
+  color: var(--ap-muted);
+}
+
+html[data-layout="phone"] .message-actions {
+  display: none;
+  position: absolute;
+  right: 0.75rem;
+  bottom: 0.25rem;
+  z-index: 25;
+  gap: 0.125rem;
+  padding: 0.125rem;
+  border: 1px solid var(--ap-border);
+  border-radius: 1rem;
+  background: var(--ap-surface-strong);
+  box-shadow: var(--ap-shadow);
+}
+
+html[data-layout="phone"] .message:not(.actions-open) .message-actions,
+html[data-layout="phone"] .message:hover .message-actions,
+html[data-layout="phone"] .message:focus-within .message-actions {
+  display: none;
+}
+
+html[data-layout="phone"] .message.actions-open .message-actions {
+  display: flex;
+}
+
+html[data-layout="phone"] .message-action {
+  min-width: var(--ap-touch);
+  min-height: var(--ap-touch);
+  padding: 0 0.625rem;
+  border-radius: 0.75rem;
+  color: var(--ap-ink);
+  font-size: 0.8125rem;
+}
+
+html[data-layout="phone"] .message-touch-menu {
+  display: flex;
+  position: static;
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  align-self: start;
+  justify-self: end;
+  align-items: center;
+  justify-content: center;
+  width: var(--ap-touch);
+  height: var(--ap-touch);
+  margin-top: 0.125rem;
+  padding: 0;
+  border: 1px solid var(--ap-border);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.8);
+  color: #63758e;
+  font-size: 1.125rem;
+}
+
+html[data-layout="phone"] .message.actions-open .message-touch-menu {
+  display: none;
+}
+
+html[data-layout="phone"] .message-menu {
+  top: auto;
+  right: 0.75rem;
+  bottom: calc(var(--ap-touch) + 8px);
+  z-index: 30;
+  min-width: 8rem;
+  padding: 0.25rem;
+  border: 1px solid var(--ap-border);
+  border-radius: 1rem;
+  background: var(--ap-surface-strong);
+  box-shadow: var(--ap-shadow);
+}
+
+html[data-layout="phone"] .message-menu-item {
+  min-height: var(--ap-touch);
+  padding: 0 0.75rem;
+  border-radius: 0.75rem;
+  color: var(--ap-ink);
+  font-size: 0.875rem;
+}
+
+html[data-layout="phone"] .dm-intro {
+  padding: 1.5rem 1rem 1rem;
+  color: var(--ap-muted);
+}
+
+html[data-layout="phone"] .dm-intro-title {
+  color: var(--ap-muted);
+}
+
+html[data-layout="phone"] .dm-intro-target {
+  color: var(--ap-ink);
+}
+
+html[data-layout="phone"] .composer {
+  min-height: 0;
+  padding: 8px 14px calc(8px + var(--ap-safe-bottom));
+  background: transparent;
+}
+
+html[data-layout="phone"] .composer-box {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 52px;
+  padding: 0 6px;
+  border: 1px solid rgba(255, 255, 255, 0.96);
+  border-radius: 1.75rem;
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: var(--ap-shadow);
+  -webkit-backdrop-filter: blur(28px) saturate(1.3);
+  backdrop-filter: blur(28px) saturate(1.3);
+}
+
+html[data-layout="phone"] .composer-box .composer-icon:first-child {
+  margin-right: 0;
+}
+
+html[data-layout="phone"] .composer-icon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--ap-touch);
+  height: var(--ap-touch);
+  min-width: var(--ap-touch);
+  min-height: var(--ap-touch);
+  margin: 0;
+  color: #63758e;
+}
+
+html[data-layout="phone"] .composer-input {
+  order: 2;
+  min-height: 1.5rem;
+  max-height: 7rem;
+  padding: 6px 4px;
+  color: var(--ap-ink);
+  font-size: 1rem;
+  line-height: 1.375rem;
+}
+
+html[data-layout="phone"] .composer-input::placeholder {
+  color: #8b9aae;
+}
+
+html[data-layout="phone"] .composer-emoji {
+  order: 3;
+}
+
+html[data-layout="phone"] .composer-plus {
+  order: 1;
+  margin-left: 0;
+}
+
+html[data-layout="phone"] .icon-button.composer-send {
+  display: flex;
+  order: 4;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--ap-touch);
+  height: var(--ap-touch);
+  min-width: var(--ap-touch);
+  min-height: var(--ap-touch);
+  border-radius: 50%;
+  background: linear-gradient(140deg, #0163eb, #4a92ff);
+  color: #ffffff;
+  box-shadow: 0 0.5rem 1.125rem rgba(1, 99, 235, 0.35);
+}
+
+html[data-layout="phone"] .composer-send svg {
+  width: 1.1875rem;
+  height: 1.1875rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+html[data-layout="phone"] .composer-counter,
+html[data-layout="phone"] .composer-toolbar {
+  display: none;
+}
+
+html[data-layout="phone"] .composer.has-attachment {
+  min-height: 0;
+}
+
+html[data-layout="phone"] .composer-attachment {
+  margin-bottom: 0.375rem;
+  border-radius: 1rem;
+}
+
+html[data-layout="phone"] .emoji-picker,
+html[data-layout="phone"] .mention-menu,
+html[data-layout="phone"] .emoji-menu {
+  max-width: calc(100vw - 2rem);
+  max-height: min(45vh, 20rem);
+  border-radius: 1.25rem;
+}
+
+/* --------------------------------------------------------------- sheets/modal */
+
+html[data-layout="phone"] .modal {
+  align-items: stretch;
+  justify-content: stretch;
+  padding: 0;
+  background: rgba(12, 27, 51, 0.32);
+}
+
+html[data-layout="phone"] .modal-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  overflow: hidden;
+  border-radius: 0;
+  background: var(--ap-card-solid);
+}
+
+html[data-layout="phone"] .modal-card .modal-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  flex: none;
+  padding: calc(var(--ap-safe-top) + 12px) 16px 12px;
+  border-bottom: 1px solid var(--ap-hairline);
+  background: rgba(247, 250, 255, 0.94);
+}
+
+html[data-layout="phone"] .modal-title {
+  color: var(--ap-ink);
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+
+html[data-layout="phone"] .icon-button.modal-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ap-touch);
+  height: var(--ap-touch);
+  min-height: var(--ap-touch);
+  border: 1px solid var(--ap-border);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--ap-ink);
+  font-size: 1.5rem;
+}
+
+html[data-layout="phone"] .modal-card > .modal-body,
+html[data-layout="phone"] .modal-card > .admin-tabs {
+  flex: none;
+}
+
+html[data-layout="phone"] .modal-body {
+  flex: 1;
+  min-height: 0;
+  padding: 16px 16px calc(16px + var(--ap-safe-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+html[data-layout="phone"] .modal-actions {
+  position: sticky;
+  bottom: 0;
+  flex: none;
+  padding: 12px 16px calc(12px + var(--ap-safe-bottom));
+  border-top: 1px solid var(--ap-hairline);
+  background: rgba(247, 250, 255, 0.96);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+
+html[data-layout="phone"] .modal-actions .admin-submit {
+  min-height: var(--ap-touch);
+  padding: 0 1rem;
+  border-radius: 0.875rem;
+}
+
+html[data-layout="phone"] .admin-tabs {
+  overflow-x: auto;
+  padding: 0.5rem 1rem;
+  background: rgba(247, 250, 255, 0.9);
+}
+
+html[data-layout="phone"] .admin-tab {
+  min-height: var(--ap-touch);
+  white-space: nowrap;
+}
+
+html[data-layout="phone"] .aperture-sheet-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+html[data-layout="phone"] .aperture-sheet-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 16px;
+  border: 1px solid var(--ap-border);
+  border-radius: 1rem;
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--ap-ink);
+  font-size: 1rem;
+  font-weight: 600;
+  text-align: left;
+}
+
+html[data-layout="phone"] .aperture-sheet-item.danger {
+  color: #c92a2a;
+}
+
+html[data-layout="phone"] .modal .modal-card.files-confirm-card,
+html[data-layout="phone"] .modal .modal-card.prune-confirm-card,
+html[data-layout="phone"] .modal .modal-card.community-share-card,
+html[data-layout="phone"] .modal .modal-card.community-remove-card,
+html[data-layout="phone"] .modal .modal-card.image-playground-prune-card {
+  align-self: flex-end;
+  height: auto;
+  max-height: 85dvh;
+  border-radius: 1.5rem 1.5rem 0 0;
+}
+
+html[data-layout="phone"] .modal .modal-card.files-confirm-card .modal-body,
+html[data-layout="phone"] .modal .modal-card.prune-confirm-card .modal-body,
+html[data-layout="phone"] .modal .modal-card.community-share-card .modal-body,
+html[data-layout="phone"] .modal .modal-card.community-remove-card .modal-body,
+html[data-layout="phone"] .modal .modal-card.image-playground-prune-card .modal-body {
+  padding-bottom: 1rem;
+}
+
+/* ---------------------------------------------------------- phone auth pages */
+
+html[data-layout="phone"] .setup-body,
+html[data-layout="phone"] .not-found-body {
+  background: var(--ap-canvas);
+}
+
+html[data-layout="phone"] .setup-main,
+html[data-layout="phone"] .login-main {
+  background: transparent;
+}
+
+html[data-layout="phone"] .setup-stage,
+html[data-layout="phone"] .login-stage {
+  border: 1px solid var(--ap-border);
+  border-radius: 1.5rem;
+  background: rgba(255, 255, 255, 0.82);
+  box-shadow: var(--ap-shadow);
+}
+
+html[data-layout="phone"] .login {
+  background: var(--ap-canvas);
+}
+
+html[data-layout="phone"] .login-stage {
+  max-width: none;
+}
+
+html[data-layout="phone"] .not-found-card {
+  border: 1px solid var(--ap-border);
+  border-radius: 1.5rem;
+  background: rgba(255, 255, 255, 0.86);
+  box-shadow: var(--ap-shadow);
+}
+
+/* --------------------------------------------------------- touch ergonomics */
+
+html[data-layout="phone"] button {
+  min-height: var(--ap-touch);
+}
+
+html[data-layout="phone"] .icon-button {
+  width: var(--ap-touch);
+  height: var(--ap-touch);
+  min-width: var(--ap-touch);
+  min-height: var(--ap-touch);
+}
+
+html[data-layout="phone"] :is(
+    input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]),
+    textarea,
+    select
+  ) {
+  font-size: 1rem;
+}
+
+html[data-layout="phone"] :is(.admin-input, .login-input, .directory-search-input) {
+  min-height: var(--ap-touch);
+}
+
+html[data-layout="phone"] .account-status-option,
+html[data-layout="phone"] .account-photo-button {
+  min-height: var(--ap-touch);
+}
+
+html[data-layout="phone"] .account-tabs .admin-tab {
+  min-width: var(--ap-touch);
+}
+
+/* ------------------------------------------------------------ modal fallback */
+
+@supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  html[data-layout="phone"] .aperture-nav,
+  html[data-layout="phone"] .aperture-round,
+  html[data-layout="phone"] .aperture-search,
+  html[data-layout="phone"] .room-header,
+  html[data-layout="phone"] .composer-box,
+  html[data-layout="phone"] .modal-actions {
+    background: #f7faff;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-layout="phone"] * {
+    scroll-behavior: auto !important;
+    transition-duration: 0.001ms !important;
+    animation-duration: 0.001ms !important;
+  }
+}
+
+/* At the narrowest supported width the room subtitle would wrap under the title;
+   the title and its action buttons are the priority. */
+@media (max-width: 360px) {
+  html[data-layout="phone"] .aperture-room-sub {
+    display: none;
+  }
+
+  html[data-layout="phone"] .room-header .room-avatar {
+    display: none;
+  }
+
+  html[data-layout="phone"] .aperture-tab {
+    font-size: 0.5625rem;
+  }
+}

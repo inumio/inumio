@@ -114,6 +114,7 @@ test('the maintenance front serves only the maintenance surface on the public po
   assert.equal(page.headers.get('retry-after'), '5');
   assert.match(page.headers.get('content-type') ?? '', /text\/html/);
   assert.match(page.headers.get('content-security-policy') ?? '', /default-src 'none'/);
+  assert.match(page.headers.get('content-security-policy') ?? '', /script-src 'self'/);
   const html = await page.text();
   assert.match(html, /Inumio is updating/);
   assert.match(html, /Chat is briefly unavailable/);
@@ -132,6 +133,21 @@ test('the maintenance front serves only the maintenance surface on the public po
     Buffer.from(await mark.arrayBuffer()),
     fs.readFileSync(path.join(repoRoot, 'public', 'brand', 'inumio-mark-512.png')),
   );
+
+  for (const [route, type, file] of [
+    ['/layout-boot.js', /javascript/, 'layout-boot.js'],
+    ['/aperture.css', /text\/css/, 'aperture.css'],
+  ] as const) {
+    const asset = await fetch(`${base}${route}`, { headers: { accept: type.source } });
+    assert.equal(asset.status, 200, route);
+    assert.match(asset.headers.get('content-type') ?? '', type, route);
+    assert.equal(asset.headers.get('cache-control'), 'no-store', route);
+    assert.deepEqual(
+      Buffer.from(await asset.arrayBuffer()),
+      fs.readFileSync(path.join(repoRoot, 'public', file)),
+      route,
+    );
+  }
 
   const rooms = await fetch(`${base}/api/rooms`, { redirect: 'manual' });
   assert.equal(rooms.status, 503);

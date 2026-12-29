@@ -17,7 +17,12 @@ test('unknown browser paths return the Inumio not-found page without leaking the
   assert.match(html, /Inumio/);
   assert.match(html, /\/room\/announcements/);
   assert.match(html, /href="\/"/);
-  assert.equal(html.includes('<script'), false, 'the 404 page carries no script');
+  assert.match(html, /<script src="\/layout-boot\.js"><\/script>/);
+  assert.equal(
+    /<script(?![^>]*src="\/layout-boot\.js")/.test(html),
+    false,
+    'the 404 page carries only the static layout boot script',
+  );
 
   const escaped = await fetch(`${context.baseUrl}/room/ranch&chat`, {
     headers: { Accept: 'text/html' },

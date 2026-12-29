@@ -151,6 +151,8 @@ import type {
   UpdateUploadView,
 } from '../shared/updater.js';
 import { typingNames } from '../shared/typing.js';
+import type { LayoutMode, LayoutPreference } from '../shared/layout.js';
+import { initLayout, type LayoutController } from './layout.js';
 import { ReconnectSchedule } from './reconnect-schedule.js';
 import {
   isSafeHref,
@@ -293,6 +295,14 @@ interface ClientSettings {
   markdownEnabled: boolean;
 }
 
+/** Which Aperture screen the phone shell is showing. Desktop CSS ignores it. */
+type ApertureView =
+  | 'chats'
+  | 'room'
+  | 'directory'
+  | 'image-playground'
+  | 'community-gallery';
+
 interface State {
   user?: PublicUser;
   /** Live profile plus presence, keyed by user id; updated by ready/presence frames. */
@@ -302,6 +312,8 @@ interface State {
   forcedPassword: boolean;
   /** The page font-size preference, restored from this browser on load. */
   fontSize: FontSizePercent;
+  /** The Aperture phone/tablet view; the same DOM and state drive every layout. */
+  apertureView: ApertureView;
   rooms: Room[];
   room?: Room;
   /** The Directory page rows, loaded from GET /api/directory. */
@@ -420,6 +432,7 @@ const state: State = {
   recoveryCodesRemaining: 0,
   forcedPassword: false,
   fontSize: DEFAULT_FONT_SIZE,
+  apertureView: 'chats',
   rooms: [],
   directoryChannels: [],
   directoryHasNew: false,
@@ -477,6 +490,9 @@ const state: State = {
   emojiDisplayPresets: EMOJI_SIZE_PRESETS,
   emojiDisplayLimits: { min: 8, max: 128 },
 };
+
+/** Initialized once the DOM refs are in place; the boot script already painted. */
+let apertureLayout: LayoutController | undefined;
 
 function $<T extends Element>(selector: string): T {
   const element = document.querySelector(selector);
@@ -678,6 +694,14 @@ const accountTabs = [
 ];
 const accountProfileSection = $<HTMLDivElement>('#account-profile-section');
 const accountSecuritySection = $<HTMLElement>('#account-security-section');
+const accountDisplaySection = $<HTMLElement>('#account-display-section');
+const layoutPreferenceInputs = [
+  ...document.querySelectorAll<HTMLInputElement>('input[name="layout-preference"]'),
+];
+const layoutReset = $<HTMLButtonElement>('#layout-reset');
+const displayFontSizeValue = $<HTMLElement>('#display-font-size-value');
+const displayFontSizeIncrease = $<HTMLButtonElement>('#display-font-size-increase');
+const displayFontSizeReset = $<HTMLButtonElement>('#display-font-size-reset');
 const accountStatusInputs = [
   ...document.querySelectorAll<HTMLInputElement>('input[name="account-status"]'),
 ];
@@ -710,6 +734,32 @@ const searchInput = $<HTMLInputElement>('#search-input');
 const searchResults = $<HTMLDivElement>('#search-results');
 const mobileNavButton = $<HTMLButtonElement>('#mobile-nav-button');
 const mobileBackdrop = $<HTMLDivElement>('#mobile-backdrop');
+const apertureNavButtons = [
+  ...document.querySelectorAll<HTMLButtonElement>('[data-aperture-nav]'),
+];
+const apertureNotifications = $<HTMLButtonElement>('#aperture-notifications');
+const apertureRailAvatar = $<HTMLButtonElement>('#aperture-rail-avatar');
+const apertureRailAvatarMark = $<HTMLSpanElement>('#aperture-rail-avatar-mark');
+const apertureHeaderAvatar = $<HTMLButtonElement>('#aperture-header-avatar');
+const apertureHeaderAvatarMark = $<HTMLSpanElement>('#aperture-header-avatar-mark');
+const apertureNewDm = $<HTMLButtonElement>('#aperture-new-dm');
+const apertureSearch = $<HTMLButtonElement>('#aperture-search');
+const apertureBackButton = $<HTMLButtonElement>('#aperture-back-button');
+const apertureRoomMenuButton = $<HTMLButtonElement>('#aperture-room-menu');
+const apertureRoomSub = $<HTMLSpanElement>('#aperture-room-sub');
+const apertureSettingsModal = $<HTMLDivElement>('#aperture-settings-modal');
+const apertureSettingsAccount = $<HTMLButtonElement>('#aperture-settings-account');
+const apertureSettingsSessions = $<HTMLButtonElement>('#aperture-settings-sessions');
+const apertureSettingsAdmin = $<HTMLButtonElement>('#aperture-settings-admin');
+const apertureSettingsLogout = $<HTMLButtonElement>('#aperture-settings-logout');
+const apertureRoomActionsModal = $<HTMLDivElement>('#aperture-room-actions-modal');
+const apertureActionFavorite = $<HTMLButtonElement>('#aperture-action-favorite');
+const apertureActionFiles = $<HTMLButtonElement>('#aperture-action-files');
+const apertureActionInfo = $<HTMLButtonElement>('#aperture-action-info');
+const apertureActionMembers = $<HTMLButtonElement>('#aperture-action-members');
+const apertureActionNotifications = $<HTMLButtonElement>('#aperture-action-notifications');
+const apertureActionPrune = $<HTMLButtonElement>('#aperture-action-prune');
+const apertureActionLeave = $<HTMLButtonElement>('#aperture-action-leave');
 const composer = $<HTMLElement>('#composer');
 const composerAttach = $<HTMLButtonElement>('#composer-attach');
 const composerFile = $<HTMLInputElement>('#composer-file');
@@ -1569,6 +1619,25 @@ function applyFontSize(percent: FontSizePercent): void {
       : `Increase font size to ${next}% (currently ${percent}%)`;
   fontSizeButton.title = label;
   fontSizeButton.setAttribute('aria-label', label);
+  renderApertureDisplayControls();
+}
+
+function renderApertureDisplayControls(): void {
+  const preference = apertureLayout?.getPreference() ?? 'auto';
+  for (const input of layoutPreferenceInputs) input.checked = input.value === preference;
+  layoutReset.disabled = preference === 'auto';
+  displayFontSizeValue.textContent = `${state.fontSize}%`;
+}
+
+function chooseLayoutPreference(preference: LayoutPreference): void {
+  if (!apertureLayout) return;
+  apertureLayout.setPreference(preference);
+  renderApertureDisplayControls();
+  showToast(
+    preference === 'auto'
+      ? 'Layout follows this device again.'
+      : `Layout set to ${preference} on this device.`,
+  );
 }
 
 function formatTime(iso: string): string {
@@ -1799,6 +1868,158 @@ function updateUserPill(user: PublicUser): void {  userMark.replaceChildren();
   }
   adminButton.hidden = user.role !== 'admin';
   applyOwnPresence(state.userStates.get(user.id));
+  renderApertureUserMark(apertureHeaderAvatarMark, user);
+  renderApertureUserMark(apertureRailAvatarMark, user);
+}
+
+function renderApertureUserMark(element: HTMLElement, user: PublicUser): void {
+  element.replaceChildren();
+  const avatarUrl = safeRenderUrl(user.avatarUrl);
+  if (avatarUrl) {
+    const image = document.createElement('img');
+    image.src = avatarUrl;
+    image.alt = '';
+    element.append(image);
+    return;
+  }
+  element.textContent = (user.displayName || user.username).slice(0, 1).toUpperCase();
+}
+
+function isPhoneLayout(): boolean {
+  return apertureLayout?.getMode() === 'phone';
+}
+
+function isApertureLayout(): boolean {
+  const mode = apertureLayout?.getMode();
+  return mode === 'phone' || mode === 'tablet';
+}
+
+function roomPath(room: Room): string {
+  return room.kind === 'dm'
+    ? `/direct/${encodeURIComponent(room.id)}`
+    : `/channel/${encodeURIComponent(room.name)}`;
+}
+
+function renderApertureNav(): void {
+  for (const button of apertureNavButtons) {
+    const target = button.dataset.apertureNav;
+    const active =
+      target === 'chats'
+        ? state.apertureView === 'chats' || state.apertureView === 'room'
+        : target === 'directory'
+          ? state.apertureView === 'directory'
+          : target === 'gallery'
+            ? state.apertureView === 'image-playground' ||
+              state.apertureView === 'community-gallery'
+            : false;
+    button.classList.toggle('active', active);
+    if (active) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
+}
+
+function setApertureView(view: ApertureView): void {
+  state.apertureView = view;
+  appView.dataset.apertureView = view;
+  renderApertureNav();
+}
+
+/**
+ * Return the phone shell to the Chats list. The room, its messages and the draft
+ * stay in memory so re-entering the same room resumes where the reader was.
+ */
+function showApertureChatsList(options: { history?: 'push' | 'replace' | 'none' } = {}): void {
+  closeImageViewer({ restoreFocus: false });
+  clearRoomNotFound();
+  hideDirectory();
+  hideImagePlayground();
+  hideCommunityGallery();
+  closeMobileNav();
+  stopTyping();
+  setApertureView('chats');
+  if (options.history === 'push') history.pushState({ apertureChats: true }, '', '/');
+  else if (options.history === 'replace') history.replaceState({ apertureChats: true }, '', '/');
+}
+
+function backToApertureChats(): void {
+  const fromChats =
+    (history.state as { apertureFromChats?: boolean } | null)?.apertureFromChats === true;
+  if (fromChats) {
+    history.back();
+    return;
+  }
+  showApertureChatsList({ history: 'replace' });
+}
+
+function openRoomFromList(room: Room): void {
+  if (isPhoneLayout() && state.apertureView === 'chats' && state.room?.id === room.id) {
+    setApertureView('room');
+    history.pushState({ room: room.id, apertureFromChats: true }, '', roomPath(room));
+    requestAnimationFrame(() => {
+      if (state.room?.id === room.id) scrollToBottom();
+    });
+    return;
+  }
+  void selectRoom(room, true);
+}
+
+function syncApertureViewForLayout(): void {
+  if (!apertureLayout || apertureLayout.getMode() === 'desktop') return;
+  if (state.directoryOpen) {
+    setApertureView('directory');
+    return;
+  }
+  if (state.imagePlaygroundOpen) {
+    setApertureView('image-playground');
+    return;
+  }
+  if (state.communityGalleryOpen) {
+    setApertureView('community-gallery');
+    return;
+  }
+  if (location.pathname === '/directory') {
+    setApertureView('directory');
+    return;
+  }
+  if (location.pathname === '/image-playground') {
+    setApertureView('image-playground');
+    return;
+  }
+  if (location.pathname === '/community-gallery') {
+    setApertureView('community-gallery');
+    return;
+  }
+  if (location.pathname === '/') {
+    setApertureView('chats');
+    return;
+  }
+  if (isRoomRoute()) {
+    setApertureView('room');
+    return;
+  }
+  setApertureView(state.room ? 'room' : 'chats');
+}
+
+function applyApertureLayout(mode: LayoutMode): void {
+  if (appView.hidden) return;
+  if (mode === 'desktop') {
+    // Leaving the phone Chats screen for the desktop workspace: restore the desktop
+    // root behavior without reloading the app or dropping the open room.
+    if (location.pathname === '/') {
+      if (state.room) history.replaceState({ room: state.room.id }, '', roomPath(state.room));
+      else if (
+        !state.directoryOpen &&
+        !state.imagePlaygroundOpen &&
+        !state.communityGalleryOpen
+      ) {
+        const landing = landingRoom(state.rooms);
+        if (landing) void selectRoom(landing, false);
+      }
+    }
+    return;
+  }
+  closeMobileNav();
+  syncApertureViewForLayout();
 }
 
 function updateUnreadTitle(): void {
@@ -1825,6 +2046,29 @@ function updateHeader(room: Room): void {
   const leaveLabel = room.kind === 'dm' ? 'Leave direct message' : 'Leave channel';
   leaveRoomButton.title = leaveLabel;
   leaveRoomButton.setAttribute('aria-label', leaveLabel);
+  apertureRoomSub.textContent =
+    room.kind === 'dm' ? 'Direct message' : room.isPrivate ? 'Private channel' : 'Channel';
+}
+
+function openApertureSettingsHub(): void {
+  closeUserMenu();
+  apertureSettingsAdmin.hidden = state.user?.role !== 'admin';
+  openModal(apertureSettingsModal);
+}
+
+function openApertureRoomActions(): void {
+  const room = state.room;
+  if (!room) return;
+  apertureActionFavorite.textContent = room.isFavorite
+    ? 'Remove from favorites'
+    : 'Add to favorites';
+  apertureActionPrune.hidden =
+    room.kind !== 'channel' ||
+    !(state.user?.role === 'admin' || room.createdBy === state.user?.id);
+  apertureActionLeave.hidden = !isJoined(room);
+  apertureActionLeave.textContent =
+    room.kind === 'dm' ? 'Leave direct message' : 'Leave channel';
+  openModal(apertureRoomActionsModal);
 }
 
 let favoritePending = false;
@@ -1941,6 +2185,40 @@ async function leaveCurrentRoom(): Promise<void> {
   }
 }
 
+function formatRoomListTime(iso: string): string {
+  const date = new Date(iso);
+  const now = new Date();
+  if (date.toDateString() === now.toDateString()) {
+    return new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' }).format(date);
+  }
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+  }).format(date);
+}
+
+function roomPreviewLabel(room: Room): string {
+  const preview = room.lastMessagePreview?.trim();
+  if (!preview) return '';
+  const author =
+    room.kind === 'channel' && room.lastMessageAuthor ? `${room.lastMessageAuthor}: ` : '';
+  return `${author}${preview}`;
+}
+
+function messagePreviewText(message: Message): string {
+  const body = message.body.replace(/\s+/g, ' ').trim();
+  const first = message.attachments[0];
+  if (first && body === first.filename.trim()) {
+    return first.mime.toLowerCase().startsWith('image/')
+      ? 'Photo'
+      : first.mime.toLowerCase().startsWith('video/')
+        ? 'Video'
+        : 'File';
+  }
+  if (!body) return first ? 'File' : '';
+  return body.length <= 120 ? body : `${body.slice(0, 119).trimEnd()}…`;
+}
+
 function makeRoomButton(room: Room): HTMLButtonElement {
   const button = h('button', 'sidebar-item');
   button.type = 'button';
@@ -1966,7 +2244,7 @@ function makeRoomButton(room: Room): HTMLButtonElement {
   const name = h('span', 'room-name', room.displayName);
   button.append(name);
   button.addEventListener('click', () => {
-    if (state.room?.id !== room.id) void selectRoom(room, true);
+    openRoomFromList(room);
   });
 
   if (!isJoined(room)) {
@@ -1975,14 +2253,32 @@ function makeRoomButton(room: Room): HTMLButtonElement {
     return button;
   }
 
+  if (room.kind === 'dm' && room.otherUser) {
+    const presence = makePresenceDot(room.otherUser.id);
+    presence.classList.add('room-presence');
+    avatar.append(presence);
+  }
+
+  if (room.lastMessageAt) {
+    const time = document.createElement('time');
+    time.className = 'room-time';
+    time.dateTime = room.lastMessageAt;
+    time.textContent = formatRoomListTime(room.lastMessageAt);
+    button.append(time);
+  }
+  const preview = h('span', 'room-preview', roomPreviewLabel(room));
+  button.append(preview);
+
+  const badges = h('span', 'room-badges');
   if (room.mentionCount > 0) {
-    button.append(
+    badges.append(
       h('span', 'room-badge mention-badge', `@${room.mentionCount > 99 ? '99+' : room.mentionCount}`),
     );
   }
   if (room.unreadCount > 0) {
-    button.append(h('span', 'room-badge', room.unreadCount > 99 ? '99+' : String(room.unreadCount)));
+    badges.append(h('span', 'room-badge', room.unreadCount > 99 ? '99+' : String(room.unreadCount)));
   }
+  if (badges.childElementCount > 0) button.append(badges);
   return button;
 }
 
@@ -2265,6 +2561,7 @@ async function openDirectory(push: boolean): Promise<void> {
   stopTyping();
   state.directoryOpen = true;
   state.room = undefined;
+  setApertureView('directory');
   state.messages = [];
   state.hasMore = false;
   state.loadingOlder = false;
@@ -3109,6 +3406,7 @@ async function openImagePlayground(push: boolean): Promise<void> {
   stopTyping();
   state.imagePlaygroundOpen = true;
   state.room = undefined;
+  setApertureView('image-playground');
   state.messages = [];
   state.hasMore = false;
   state.loadingOlder = false;
@@ -4047,6 +4345,7 @@ async function openCommunityGallery(push: boolean): Promise<void> {
   stopTyping();
   state.communityGalleryOpen = true;
   state.room = undefined;
+  setApertureView('community-gallery');
   state.messages = [];
   state.hasMore = false;
   state.loadingOlder = false;
@@ -5093,6 +5392,13 @@ function closeMessageMenu(): void {
   }
 }
 
+function closeMessageActions(): void {
+  for (const element of document.querySelectorAll<HTMLElement>('.message.actions-open')) {
+    element.classList.remove('actions-open');
+    element.querySelector('.message-touch-menu')?.setAttribute('aria-expanded', 'false');
+  }
+}
+
 interface OpenMiniProfile {
   card: HTMLElement;
   trigger: HTMLElement;
@@ -5295,6 +5601,7 @@ function syncMessageGrouping(): void {
 function makeMessageElement(message: Message): HTMLDivElement {
   const element = h('div', 'message');
   element.dataset.messageId = message.id;
+  if (state.user?.id === message.author.id) element.classList.add('message-own');
 
   const displayName = message.alias?.trim() || message.author.displayName || message.author.username;
   const avatar = h('div', 'message-avatar');
@@ -5367,6 +5674,21 @@ function makeMessageElement(message: Message): HTMLDivElement {
       element.append(menu);
     }
     element.append(actions);
+    // Touch devices have no hover, so this affordance opens the same actions row.
+    const touchMenu = h('button', 'message-touch-menu', '⋯') as HTMLButtonElement;
+    touchMenu.type = 'button';
+    touchMenu.title = 'Message actions';
+    touchMenu.setAttribute('aria-label', 'Message actions');
+    touchMenu.setAttribute('aria-expanded', 'false');
+    touchMenu.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const opening = !element.classList.contains('actions-open');
+      closeMessageActions();
+      if (!opening) return;
+      element.classList.add('actions-open');
+      touchMenu.setAttribute('aria-expanded', 'true');
+    });
+    element.append(touchMenu);
   }
   return element;
 }
@@ -5579,7 +5901,12 @@ async function markRoomRead(roomId: string, force = false): Promise<void> {
 
 function appendMessage(message: Message): void {
   const room = state.rooms.find((entry) => entry.id === message.roomId);
-  if (room) room.lastMessageAt = message.createdAt;
+  if (room) {
+    room.lastMessageAt = message.createdAt;
+    room.lastMessagePreview = messagePreviewText(message);
+    room.lastMessageAuthor =
+      message.alias?.trim() || message.author.displayName || message.author.username;
+  }
   const ownMessage = message.author.id === state.user?.id;
 
   if (room && ownMessage) {
@@ -5758,6 +6085,7 @@ async function focusMessageInView(messageId: string, roomId: string): Promise<vo
 }
 
 async function selectRoom(room: Room, push: boolean): Promise<void> {
+  const fromChats = isPhoneLayout() && state.apertureView === 'chats';
   closeImageViewer({ restoreFocus: false });
   clearRoomNotFound();
   // A search hit may ask for a specific message; capture it before the join/load awaits.
@@ -5791,6 +6119,7 @@ async function selectRoom(room: Room, push: boolean): Promise<void> {
   updateMessageCounter(composerCounter, '');
   autosizeComposerInput();
   state.room = target;
+  setApertureView('room');
   // Tell the server which room this page is actually looking at before the fetch starts;
   // the server must already know if the room is focused while a message arrives.
   reportViewing();
@@ -5806,12 +6135,22 @@ async function selectRoom(room: Room, push: boolean): Promise<void> {
   updateHeader(target);
   renderRooms();
   renderTypingIndicator();
-  const path =
-    target.kind === 'dm'
-      ? `/direct/${encodeURIComponent(target.id)}`
-      : `/channel/${encodeURIComponent(target.name)}`;
-  if (push) history.pushState({ room: target.id }, '', path);
-  else history.replaceState({ room: target.id }, '', path);
+  const path = roomPath(target);
+  if (push) {
+    history.pushState(
+      { room: target.id, ...(fromChats ? { apertureFromChats: true } : {}) },
+      '',
+      path,
+    );
+  } else {
+    const keepFromChats =
+      (history.state as { apertureFromChats?: boolean } | null)?.apertureFromChats === true;
+    history.replaceState(
+      { room: target.id, ...(keepFromChats ? { apertureFromChats: true } : {}) },
+      '',
+      path,
+    );
+  }
   subscribeToRoom(target);
   messageList.replaceChildren(h('div', 'empty-room', 'Loading messages…'));
   try {
@@ -6459,17 +6798,24 @@ async function startApp(
   } else if (location.pathname === '/directory') {
     await openDirectory(false);
   } else {
-    // A brand-new account has no memberships, so it lands on the Directory. Otherwise
-    // an unread DM is the exception; the first favorite/joined sidebar row is the norm.
-    const landing = landingRoom(state.rooms);
-    if (landing) await selectRoom(landing, false);
-    else await openDirectory(false);
+    if (isPhoneLayout()) {
+      // The phone opens on the Chats list; a room is a deliberate choice or a deep link.
+      showApertureChatsList({
+        history: location.pathname === '/login' ? 'replace' : 'none',
+      });
+    } else {
+      // A brand-new account has no memberships, so it lands on the Directory. Otherwise
+      // an unread DM is the exception; the first favorite/joined sidebar row is the norm.
+      const landing = landingRoom(state.rooms);
+      if (landing) await selectRoom(landing, false);
+      else await openDirectory(false);
+    }
   }
   beginConnection();
   if (state.user?.role === 'admin') void loadAdminUpdates();
   if (inviteTokenAtStart) {
     void openInviteFromLink(inviteTokenAtStart);
-  } else if (state.room) {
+  } else if (state.room && !isPhoneLayout()) {
     composerInput.focus();
   }
 }
@@ -6513,6 +6859,7 @@ function showRoomNotFound(): void {
   closeMobileNav();
   stopTyping();
   state.room = undefined;
+  setApertureView('room');
   reportViewing();
   state.messages = [];
   state.hasMore = false;
@@ -10767,6 +11114,8 @@ function closeAllModals(): void {
   closeModal(communityShareModal);
   closeModal(communityRemoveModal);
   closeModal(imagePlaygroundPruneModal);
+  closeModal(apertureSettingsModal);
+  closeModal(apertureRoomActionsModal);
   if (!state.forcedPassword) closeModal(forcePasswordModal);
 }
 
@@ -10825,13 +11174,15 @@ function applyAccountSecurity(security: AccountSecurity): void {
   state.recoveryCodesRemaining = security.recoveryCodesRemaining;
 }
 
-function switchAccountTab(tab: 'profile' | 'security'): void {
+function switchAccountTab(tab: 'profile' | 'security' | 'display'): void {
   for (const button of accountTabs) {
     button.classList.toggle('active', button.dataset.accountTab === tab);
   }
   accountProfileSection.hidden = tab !== 'profile';
   accountSecuritySection.hidden = tab !== 'security';
+  accountDisplaySection.hidden = tab !== 'display';
   accountSave.hidden = tab !== 'profile';
+  if (tab === 'display') renderApertureDisplayControls();
 }
 
 function openAccount(): void {
@@ -16672,7 +17023,8 @@ accountPasswordForm.addEventListener('submit', (event) => {
 });
 for (const button of accountTabs) {
   button.addEventListener('click', () => {
-    switchAccountTab(button.dataset.accountTab === 'security' ? 'security' : 'profile');
+    const tab = button.dataset.accountTab;
+    switchAccountTab(tab === 'security' ? 'security' : tab === 'display' ? 'display' : 'profile');
   });
 }
 accountRecoveryGenerate.addEventListener('click', () => void generateRecoveryCodes());
@@ -16870,6 +17222,97 @@ fontSizeButton.addEventListener('click', () => {
   saveFontSize(next);
   showToast(`Font size ${next}%.`);
 });
+for (const input of layoutPreferenceInputs) {
+  input.addEventListener('change', () => {
+    if (input.checked) chooseLayoutPreference(input.value as LayoutPreference);
+  });
+}
+layoutReset.addEventListener('click', () => chooseLayoutPreference('auto'));
+displayFontSizeIncrease.addEventListener('click', () => {
+  const next = nextFontSize(state.fontSize);
+  applyFontSize(next);
+  saveFontSize(next);
+  showToast(`Font size ${next}%.`);
+});
+displayFontSizeReset.addEventListener('click', () => {
+  applyFontSize(DEFAULT_FONT_SIZE);
+  saveFontSize(DEFAULT_FONT_SIZE);
+  showToast(`Font size ${DEFAULT_FONT_SIZE}%.`);
+});
+apertureHeaderAvatar.addEventListener('click', () => openApertureSettingsHub());
+apertureRailAvatar.addEventListener('click', () => openApertureSettingsHub());
+apertureNewDm.addEventListener('click', () => void openDmModal());
+apertureSearch.addEventListener('click', () => openSearchModal());
+apertureBackButton.addEventListener('click', () => backToApertureChats());
+apertureRoomMenuButton.addEventListener('click', () => openApertureRoomActions());
+apertureNotifications.addEventListener('click', () => void openNotifications());
+apertureSettingsAccount.addEventListener('click', () => {
+  closeModal(apertureSettingsModal);
+  openAccount();
+});
+apertureSettingsSessions.addEventListener('click', () => {
+  closeModal(apertureSettingsModal);
+  void openSessions();
+});
+apertureSettingsAdmin.addEventListener('click', () => {
+  closeModal(apertureSettingsModal);
+  void openAdmin();
+});
+apertureSettingsLogout.addEventListener('click', () => {
+  closeModal(apertureSettingsModal);
+  void signOut();
+});
+apertureActionFavorite.addEventListener('click', () => {
+  closeModal(apertureRoomActionsModal);
+  void toggleFavorite();
+});
+apertureActionFiles.addEventListener('click', () => {
+  closeModal(apertureRoomActionsModal);
+  void openFiles();
+});
+apertureActionInfo.addEventListener('click', () => {
+  closeModal(apertureRoomActionsModal);
+  void openRoomInfo();
+});
+apertureActionMembers.addEventListener('click', () => {
+  closeModal(apertureRoomActionsModal);
+  void openMembers();
+});
+apertureActionNotifications.addEventListener('click', () => {
+  closeModal(apertureRoomActionsModal);
+  void openNotifications();
+});
+apertureActionPrune.addEventListener('click', () => {
+  closeModal(apertureRoomActionsModal);
+  void openPrune();
+});
+apertureActionLeave.addEventListener('click', () => {
+  closeModal(apertureRoomActionsModal);
+  void leaveCurrentRoom();
+});
+for (const button of apertureNavButtons) {
+  button.addEventListener('click', () => {
+    const target = button.dataset.apertureNav;
+    if (target === 'chats') {
+      if (state.apertureView === 'chats') return;
+      if (state.apertureView === 'room') {
+        showApertureChatsList({ history: 'push' });
+      } else {
+        showApertureChatsList({ history: 'push' });
+      }
+      return;
+    }
+    if (target === 'directory') {
+      void openDirectory(true);
+      return;
+    }
+    if (target === 'gallery') {
+      void openImagePlayground(true);
+      return;
+    }
+    if (target === 'settings') openApertureSettingsHub();
+  });
+}
 membersButton.addEventListener('click', () => void openMembers());
 membersSearch.addEventListener('input', () => {
   membersQuery = membersSearch.value;
@@ -17028,6 +17471,17 @@ emojiPickerSearch.addEventListener('input', () => {
   state.emojiPickerQuery = emojiPickerSearch.value;
   renderEmojiPicker();
 });
+document.addEventListener('pointerdown', (event) => {
+  const target = event.target;
+  if (
+    target instanceof Node &&
+    document.querySelector('.message.actions-open') &&
+    !(target instanceof Element && (target.closest('.message-actions') || target.closest('.message-touch-menu')))
+  ) {
+    closeMessageActions();
+  }
+});
+
 document.addEventListener('pointerdown', (event) => {
   if (emojiPicker.hidden) return;
   const target = event.target;
@@ -17398,6 +17852,10 @@ adminCreateUser.addEventListener('submit', (event) => {
 
 window.addEventListener('popstate', () => {
   closeImageViewer({ restoreFocus: false });
+  if (isPhoneLayout() && location.pathname === '/') {
+    showApertureChatsList();
+    return;
+  }
   if (location.pathname === '/community-gallery') {
     void openCommunityGallery(false);
     return;
@@ -17417,6 +17875,7 @@ window.addEventListener('popstate', () => {
   }
   if (room) {
     if (room.id !== state.room?.id || state.directoryOpen) void selectRoom(room, false);
+    else if (isPhoneLayout() && state.apertureView !== 'room') setApertureView('room');
     return;
   }
   const landing = landingRoom(state.rooms);
@@ -17424,7 +17883,18 @@ window.addEventListener('popstate', () => {
   else void openDirectory(false);
 });
 
+apertureLayout = initLayout();
+apertureLayout.subscribe((mode) => applyApertureLayout(mode));
+appView.dataset.apertureView = state.apertureView;
+renderApertureNav();
 applyFontSize(loadStoredFontSize());
+window.visualViewport?.addEventListener('resize', () => {
+  if (!isApertureLayout()) return;
+  if (!(document.activeElement === composerInput || composer.contains(document.activeElement))) return;
+  requestAnimationFrame(() => {
+    if (followLatest || isNearBottom()) scrollToBottom();
+  });
+});
 updateImagePlaygroundCounter();
 updateImagePlaygroundChrome();
 updateImagePlaygroundControls();

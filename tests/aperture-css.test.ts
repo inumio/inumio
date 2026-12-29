@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { TABLET_ROOM_LIST_MIN_WIDTH } from '../src/shared/layout.js';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const css = fs.readFileSync(path.join(repoRoot, 'public', 'aperture.css'), 'utf8');
+
+/** Split a selector list on top-level commas only (commas inside :is() stay put). */
+function splitSelectors(prelude: string): string[] {
+  const selectors: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let index = 0; index < prelude.length; index += 1) {
+    const char = prelude[index];
+    if (char === '(' || char === '[') depth += 1;
+    else if (char === ')' || char === ']') depth -= 1;
+    else if (char === ',' && depth === 0) {
+      selectors.push(prelude.slice(start, index).trim());
+      start = index + 1;
+    }
+  }
+  const last = prelude.slice(start).trim();
+  if (last) selectors.push(last);
+  return selectors;
+}
+
+function styleRules(source: string): Array<{ selector: string; body: string }> {
+  const clean = source.replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules: Array<{ selector: string; body: string }> = [];
+  function scan(text: string): void {
+    let index = 0;
+    while (index < text.length) {
+      while (index < text.length && /\s/.test(text[index] ?? '')) index += 1;
+      if (index >= text.length) return;
+      const open = text.indexOf('{', index);
+      if (open < 0) return;
+      const prelude = text.slice(index, open).trim();
+      let depth = 1;
+      let close = open + 1;
+      while (close < text.length && depth > 0) {
+        if (text[close] === '{') depth += 1;
+        else if (text[close] === '}') depth -= 1;
+        close += 1;
+      }
+      const body = text.slice(open + 1, close - 1);
+      if (prelude.startsWith('@')) {
+        if (/^@(media|supports|layer)\b/.test(prelude)) scan(body);
+      } else {
+        for (const selector of splitSelectors(prelude)) rules.push({ selector, body });
+      }
+      index = close;
+    }
+  }
+  scan(clean);
+  return rules;
+}
+
+test('every Aperture rule is scoped to the phone or tablet layout', () => {
+  const rules = styleRules(css);
+  assert.ok(rules.length > 50, 'the stylesheet has real rules');
+  for (const rule of rules) {
+    assert.match(
+      rule.selector,
+      /html\[data-layout="(?:phone|tablet)"\]/,
+      `unscoped selector: ${rule.selector}`,
+    );
+  }
+});
+
+test('Aperture keeps safe areas, blur fallbacks and touch-visible message actions', () => {
+  assert.match(css, /env\(safe-area-inset-(?:top|bottom|left|right)/);
+  assert.match(css, /-webkit-backdrop-filter:/);
+  assert.match(css, /@supports not \(\(-webkit-backdrop-filter/);
+  assert.match(css, /html\[data-layout="phone"\] \.message\.actions-open \.message-actions\s*\{[^}]*display:\s*flex/);
+  assert.match(css, /\.message-touch-menu/);
+  assert.match(css, /--ap-touch:\s*44px/);
+  assert.match(css, /min-height:\s*var\(--ap-touch\)/);
+  assert.match(css, /font-size:\s*1rem/);
+});
+
+test('the tablet room-list threshold is the plan value', () => {
+  assert.equal(TABLET_ROOM_LIST_MIN_WIDTH, 980);
+});
