@@ -56,5 +56,8 @@ test('the single client DOM carries the Aperture navigation, filters and tablet 
   assert.match(html, /id="aperture-filters"|class="aperture-filters"/);
   assert.match(html, /id="composer-send"/);
   assert.match(html, /id="aperture-settings-modal"/);
+  assert.match(html, /id="aperture-settings-notifications"/);
+  assert.match(html, /id="aperture-header-notifications"/);
+  assert.match(html, /id="aperture-header-search"/);
   assert.match(html, /id="aperture-room-actions-modal"/);
 });

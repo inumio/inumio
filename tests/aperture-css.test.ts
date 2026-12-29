@@ -96,3 +96,9 @@ test('tablet shell uses the plan width and the 980 px list threshold', () => {
   assert.match(css, /@media \(max-width: 979\.98px\)/);
   assert.match(css, /html\[data-layout="tablet"\] \.sidebar\s*\{[^}]*width:\s*330px/);
 });
+
+test('short landscape phones compact the header and dock instead of losing the content', () => {
+  assert.match(css, /@media \(orientation: landscape\) and \(max-height: 480px\)/);
+  assert.match(css, /html\[data-layout="phone"\] \.aperture-chats-heading h1\s*\{[^}]*font-size:\s*1\.5rem/);
+  assert.match(css, /html\[data-layout="phone"\] \.aperture-nav\s*\{[^}]*bottom:/);
+});

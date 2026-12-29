@@ -748,6 +748,8 @@ const apertureNavButtons = [
   ...document.querySelectorAll<HTMLButtonElement>('[data-aperture-nav]'),
 ];
 const apertureNotifications = $<HTMLButtonElement>('#aperture-notifications');
+const apertureHeaderNotifications = $<HTMLButtonElement>('#aperture-header-notifications');
+const apertureHeaderSearch = $<HTMLButtonElement>('#aperture-header-search');
 const apertureRailAvatar = $<HTMLButtonElement>('#aperture-rail-avatar');
 const apertureRailAvatarMark = $<HTMLSpanElement>('#aperture-rail-avatar-mark');
 const apertureHeaderAvatar = $<HTMLButtonElement>('#aperture-header-avatar');
@@ -765,6 +767,7 @@ const apertureRoomSub = $<HTMLSpanElement>('#aperture-room-sub');
 const apertureSettingsModal = $<HTMLDivElement>('#aperture-settings-modal');
 const apertureSettingsAccount = $<HTMLButtonElement>('#aperture-settings-account');
 const apertureSettingsSessions = $<HTMLButtonElement>('#aperture-settings-sessions');
+const apertureSettingsNotifications = $<HTMLButtonElement>('#aperture-settings-notifications');
 const apertureSettingsAdmin = $<HTMLButtonElement>('#aperture-settings-admin');
 const apertureSettingsLogout = $<HTMLButtonElement>('#aperture-settings-logout');
 const apertureRoomActionsModal = $<HTMLDivElement>('#aperture-room-actions-modal');
@@ -17422,6 +17425,8 @@ apertureRoomListBackdrop.addEventListener('click', () =>
 apertureBackButton.addEventListener('click', () => backToApertureChats());
 apertureRoomMenuButton.addEventListener('click', () => openApertureRoomActions());
 apertureNotifications.addEventListener('click', () => void openNotifications());
+apertureHeaderNotifications.addEventListener('click', () => void openNotifications());
+apertureHeaderSearch.addEventListener('click', () => openSearchModal());
 apertureSettingsAccount.addEventListener('click', () => {
   closeModal(apertureSettingsModal);
   openAccount();
@@ -17429,6 +17434,10 @@ apertureSettingsAccount.addEventListener('click', () => {
 apertureSettingsSessions.addEventListener('click', () => {
   closeModal(apertureSettingsModal);
   void openSessions();
+});
+apertureSettingsNotifications.addEventListener('click', () => {
+  closeModal(apertureSettingsModal);
+  void openNotifications();
 });
 apertureSettingsAdmin.addEventListener('click', () => {
   closeModal(apertureSettingsModal);
