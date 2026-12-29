@@ -2,6 +2,11 @@ import crypto from 'node:crypto';
 import type { DB } from './db.js';
 import { aiBotId } from './bot-identity.js';
 import { MAX_ATTACHMENTS_PER_MESSAGE } from '../shared/uploads.js';
+import {
+  parseMarkdown,
+  type MarkdownBlock,
+  type RichToken,
+} from '../shared/richtext.js';
 import { readByEveryoneAt, recordSenderReceipt, roomReadPoint } from './read-receipts.js';
 import type {
   AccountSecurity,
@@ -989,8 +994,53 @@ function attachmentPreviewLabel(mime: string | null): string {
   return 'File';
 }
 
+function richTokenText(tokens: RichToken[]): string {
+  return tokens
+    .map((token) =>
+      token.type === 'strong' ||
+      token.type === 'emphasis' ||
+      token.type === 'strike'
+        ? richTokenText(token.children)
+        : token.text,
+    )
+    .join('');
+}
+
+function markdownPlainText(blocks: MarkdownBlock[]): string {
+  return blocks
+    .map((block) => {
+      switch (block.type) {
+        case 'paragraph':
+          return block.lines.map(richTokenText).join(' ');
+        case 'heading':
+          return richTokenText(block.inlines);
+        case 'code':
+          return block.text;
+        case 'quote':
+          return markdownPlainText(block.blocks);
+        case 'list':
+          return block.items
+            .map((item) => {
+              const text = markdownPlainText(item.blocks);
+              return item.checked === undefined ? text : `${item.checked ? '☑' : '☐'} ${text}`;
+            })
+            .join(' ');
+        case 'table':
+          return [
+            ...block.header.map(richTokenText),
+            ...block.rows.flatMap((row) => row.map(richTokenText)),
+          ].join(' ');
+        case 'rule':
+          return '';
+      }
+      return '';
+    })
+    .join(' ');
+}
+
 function previewFromLatestMessage(row: RoomPreviewRow): string {
-  const body = row.body.replace(/\s+/g, ' ').trim();
+  const parsed = markdownPlainText(parseMarkdown(row.body)).replace(/\s+/g, ' ').trim();
+  const body = (parsed || row.body.replace(/\s+/g, ' ').trim()).trim();
   // An attachment-only message stores the first filename as its body. Show the
   // attachment's kind instead of echoing that filename back as a caption.
   if (row.filename && body === row.filename.trim()) {

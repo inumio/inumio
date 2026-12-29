@@ -122,6 +122,24 @@ test('long previews are truncated server-side with an ellipsis', async (t) => {
   assert.ok(listed.lastMessagePreview.endsWith('…'));
 });
 
+test('markdown formatting does not leak into the plain-text preview', async (t) => {
+  const context = await createTestApp();
+  t.after(() => destroyTestApp(context));
+  const alice = await makeUser(context, 'alice');
+  const room = makeRoom(context, 'general', 'General', [alice]);
+  insertMessage(context.app.db, {
+    roomId: room.id,
+    userId: alice.id,
+    body: '## 40-minute version\n\n**You are in control.** [Open the note](https://example.com)',
+  });
+  const session = await login(context, 'alice');
+  const listed = roomById(await roomsFor(context, session.cookie), room.id);
+  assert.equal(
+    listed.lastMessagePreview,
+    '40-minute version You are in control. Open the note',
+  );
+});
+
 test('empty rooms have no preview and private rooms stay isolated', async (t) => {
   const context = await createTestApp();
   t.after(() => destroyTestApp(context));
