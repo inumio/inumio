@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { planUpgradePath, type PathRelease } from '../src/updater/path.js';
+import {
+  UPDATE_PACKAGE_FORMAT,
+  checkedUpgradePath,
+  type UpdateAttempt,
+  type UpdateRelease,
+} from '../src/shared/updater.js';
 
 function chain(last: number): PathRelease[] {
   const releases: PathRelease[] = [];
@@ -67,4 +73,37 @@ test('missing edges, duplicate versions and channel mismatches are refused', () 
       ),
     /selected channel/,
   );
+});
+
+test('a checked result without a recorded path falls back only to a direct source', () => {
+  const releaseBase = {
+    version: '0.5.0',
+    channel: 'stable',
+    releaseId: 'release-0.5.0',
+    publishedAt: '2026-12-29T00:00:00.000Z',
+    package: {
+      format: UPDATE_PACKAGE_FORMAT,
+      url: 'https://example.com/inumio-0.5.0.tar.gz',
+      size: 1,
+      sha256: 'a'.repeat(64),
+    },
+  } satisfies UpdateRelease;
+  const release = (directFrom?: string[]): UpdateRelease => ({
+    ...releaseBase,
+    ...(directFrom === undefined ? {} : { directFrom }),
+  });
+  const attempt = (checked: UpdateRelease, extra: Partial<UpdateAttempt> = {}): UpdateAttempt => ({
+    at: '2026-12-29T00:00:00.000Z',
+    currentVersion: '0.4.0',
+    outcome: 'available',
+    release: checked,
+    ...extra,
+  });
+
+  const direct = release(['0.4.0']);
+  assert.deepEqual(checkedUpgradePath(attempt(release(), { path: [direct] }), '0.4.0'), [direct]);
+  assert.deepEqual(checkedUpgradePath(attempt(release()), '0.4.0'), [release()]);
+  assert.deepEqual(checkedUpgradePath(attempt(direct), '0.4.0'), [direct]);
+  assert.equal(checkedUpgradePath(attempt(release(['0.3.0'])), '0.4.0'), undefined);
+  assert.equal(checkedUpgradePath(attempt(release()), '0.3.0'), undefined);
 });

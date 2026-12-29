@@ -242,6 +242,67 @@ test('an explicit feed download is verified against the checked release and plan
     true,
   );
   assert.equal(fs.readdirSync(path.join(dir, 'update-uploads')).filter((name) => name.startsWith('.download-')).length, 0);
+
+  // A check recorded before results carried a path, or from a feed without directFrom
+  // hints, still offers its single signed target for verification.
+  const pathPrepared = await request(context, '/api/admin/updates/preparations/feed-path', {
+    method: 'POST',
+    cookie,
+    body: { version: '99.0.0', releaseId: 'release-99.0.0' },
+  });
+  assert.equal(pathPrepared.status, 200, JSON.stringify(pathPrepared.body));
+  const steps = (pathPrepared.body as { steps?: Array<{ version?: string }> }).steps;
+  assert.equal(steps?.length, 1);
+  assert.equal(steps?.[0]?.version, '99.0.0');
+  assert.equal(requests, 2);
+});
+
+test('the feed path explains a checked release with no signed upgrade path', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inumio-feed-path-missing-'));
+  const fixture = buildRelease(loadConfig().version);
+  fs.mkdirSync(path.join(dir, 'staging'));
+  const statePath = path.join(dir, 'update-state.json');
+  writeUpdateState(statePath, {
+    formatVersion: 1,
+    autoCheck: false,
+    lastAttempt: {
+      at: new Date().toISOString(),
+      currentVersion: loadConfig().version,
+      outcome: 'available',
+      release: {
+        version: '99.0.0',
+        channel: 'stable',
+        releaseId: 'release-99.0.0',
+        publishedAt: new Date().toISOString(),
+        directFrom: ['0.2.0'],
+        package: {
+          format: UPDATE_PACKAGE_FORMAT,
+          url: 'https://example.com/inumio-99.0.0.tar.gz',
+          size: 1,
+          sha256: 'a'.repeat(64),
+        },
+      },
+    },
+  });
+  const context = await openTestApp(dir, {
+    update: installConfig(dir, fixture.trusted, path.join(dir, 'run', 'control.sock'), { statePath }),
+  });
+  t.after(async () => {
+    await context.app.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(fixture.base, { recursive: true, force: true });
+  });
+  await makeUser(context, 'admin', { role: 'admin' });
+  const cookie = (await login(context, 'admin')).cookie;
+  const missing = await request(context, '/api/admin/updates/preparations/feed-path', {
+    method: 'POST',
+    cookie,
+    body: { version: '99.0.0', releaseId: 'release-99.0.0' },
+  });
+  assert.equal(missing.status, 409);
+  assert.equal((missing.body as { code?: string }).code, 'update_path_unavailable');
+  assert.match(String((missing.body as { error?: string }).error), /no signed upgrade path/i);
+  assert.match(String((missing.body as { error?: string }).error), /0\.2\.0/);
 });
 
 test('starting an update requires the admin password and reaches the root controller', async (t) => {

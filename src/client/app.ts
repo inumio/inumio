@@ -140,15 +140,16 @@ import {
   type CommunityGalleryVote,
   type CommunityGalleryVoteSummary,
 } from '../shared/community-gallery.js';
-import type {
-  AdminUpdatesView,
-  UpdateControllerView,
-  UpdateHistoryView,
-  UpdatePathPreparationView,
-  UpdateJobView,
-  UpdatePreparationView,
-  UpdateRelease,
-  UpdateUploadView,
+import {
+  checkedUpgradePath,
+  type AdminUpdatesView,
+  type UpdateControllerView,
+  type UpdateHistoryView,
+  type UpdatePathPreparationView,
+  type UpdateJobView,
+  type UpdatePreparationView,
+  type UpdateRelease,
+  type UpdateUploadView,
 } from '../shared/updater.js';
 import { typingNames } from '../shared/typing.js';
 import type { LayoutMode, LayoutPreference } from '../shared/layout.js';
@@ -6546,13 +6547,8 @@ function handleSocketMessage(payload: SocketEvent): void {
     return;
   }
   if (payload.type === 'update_available' && payload.updateVersion && payload.updateReleaseId) {
-    state.availableUpdate = {
-      version: payload.updateVersion,
-      releaseId: payload.updateReleaseId,
-    };
-    renderAdminMenuBadges();
-    announceAvailableUpdate(payload.updateVersion, payload.updateReleaseId);
-    if (!adminModal.hidden) void loadAdminUpdates();
+    // Reload so only a release with a signed upgrade path becomes installable.
+    void loadAdminUpdates();
     return;
   }
   if (payload.type === 'user_deleted' && payload.userId) {
@@ -13054,6 +13050,14 @@ function announceAvailableUpdate(version: string, releaseId: string): void {
   showToast(`Inumio ${version} is available. Open Admin → Server to install it.`);
 }
 
+function checkedFeedUpdate(view: AdminUpdatesView | undefined) {
+  const attempt = view?.lastAttempt;
+  if (!attempt || !view) return undefined;
+  const release = attempt.release;
+  if (!release || !checkedUpgradePath(attempt, view.currentVersion)) return undefined;
+  return { attempt, release };
+}
+
 function renderAdminUpdates(): void {
   const view = state.adminUpdates;
   adminUpdateCheck.textContent = adminUpdateChecking ? 'Checking…' : 'Check for new versions';
@@ -13077,13 +13081,15 @@ function renderAdminUpdates(): void {
   } else {
     adminUpdateAuto.removeAttribute('title');
   }
-  const release =
-    view.lastAttempt?.outcome === 'available' ? view.lastAttempt.release : undefined;
-  state.availableUpdate = release
-    ? { version: release.version, releaseId: release.releaseId }
+  const attempt = view.lastAttempt;
+  const feedUpdate = checkedFeedUpdate(view);
+  state.availableUpdate = feedUpdate
+    ? { version: feedUpdate.release.version, releaseId: feedUpdate.release.releaseId }
     : undefined;
   renderAdminMenuBadges();
-  if (release) announceAvailableUpdate(release.version, release.releaseId);
+  if (feedUpdate) {
+    announceAvailableUpdate(feedUpdate.release.version, feedUpdate.release.releaseId);
+  }
   adminUpdateFeed.textContent = view.feedUrl
     ? `${
         view.feedSource === 'development'
@@ -13104,13 +13110,19 @@ function renderAdminUpdates(): void {
     adminUpdateStatus.textContent =
       view.unavailableReason ?? 'This installation cannot check for new versions.';
   } else {
-    const attempt = view.lastAttempt;
     if (!attempt) {
       adminUpdateStatus.textContent = view.autoCheck
         ? 'No check has been run yet. Automatic checks are on.'
         : 'No check has been run yet. Automatic checks are off.';
     } else if (attempt.outcome === 'available' && attempt.release) {
-      adminUpdateStatus.textContent = `Inumio ${attempt.release.version} is available (checked ${updateWhen(attempt.at)}).`;
+      if (feedUpdate) {
+        adminUpdateStatus.textContent = `Inumio ${attempt.release.version} is available (checked ${updateWhen(attempt.at)}).`;
+      } else if (!attempt.path || attempt.path.length === 0) {
+        adminUpdateStatus.dataset.tone = 'error';
+        adminUpdateStatus.textContent = `Inumio ${attempt.release.version} is available, but there is no signed upgrade path from v${view.currentVersion} to v${attempt.release.version}. Restore an earlier release first.`;
+      } else {
+        adminUpdateStatus.textContent = `Inumio ${attempt.release.version} is available, but it has no downloadable package. Upload a package instead.`;
+      }
     } else if (attempt.outcome === 'up-to-date') {
       adminUpdateStatus.textContent = `Inumio is up to date (checked ${updateWhen(attempt.at)}).`;
     } else {
@@ -13309,7 +13321,7 @@ function renderUpdateFeedChoice(): void {
   const view = state.adminUpdates;
   const attempt = view?.lastAttempt;
   const release = attempt?.outcome === 'available' ? attempt.release : undefined;
-  const usable = Boolean(release?.package);
+  const usable = Boolean(checkedFeedUpdate(view));
   updateFeedChoice.hidden = !usable;
   updateUploadDivider.hidden = !usable;
   updateFeedHint.hidden = usable;
@@ -13325,6 +13337,8 @@ function renderUpdateFeedChoice(): void {
     updateFeedHint.textContent = 'Update checking is unavailable on this installation. You can still upload a package.';
   } else if (attempt?.outcome === 'available' && attempt.release && !attempt.release.package) {
     updateFeedHint.textContent = 'The checked release has no downloadable package. Upload a package instead.';
+  } else if (attempt?.outcome === 'available' && attempt.release) {
+    updateFeedHint.textContent = `There is no signed upgrade path from v${view.currentVersion} to v${attempt.release.version}. Restore an earlier release first, or upload a package.`;
   } else {
     updateFeedHint.textContent = 'No feed release is ready. Run Check for new versions, or upload a package.';
   }
@@ -13658,9 +13672,9 @@ function startUpdateUpload(): void {
 }
 
 function startUpdateFeedDownload(): void {
-  const attempt = state.adminUpdates?.lastAttempt;
-  const release = attempt?.outcome === 'available' ? attempt.release : undefined;
-  if (!release?.package || updateWizardBusy) return;
+  const update = checkedFeedUpdate(state.adminUpdates);
+  if (!update || updateWizardBusy) return;
+  const release = update.release;
   updateWizardSource = 'feed';
   updateWizardFeedRelease = release;
   updateWizardPreparation = undefined;

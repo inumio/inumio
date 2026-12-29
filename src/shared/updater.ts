@@ -90,6 +90,32 @@ export interface UpdateAttempt {
   message?: string;
 }
 
+/**
+ * The path the browser may follow from a checked result. A result without a recorded
+ * path is still a one-step candidate when the feed predates directFrom hints, or when
+ * its directFrom list includes the running version. The signed release manifest makes
+ * the final direct-edge decision when the package is prepared.
+ */
+export function checkedUpgradePath(
+  attempt: UpdateAttempt | undefined,
+  currentVersion: string,
+): UpdateRelease[] | undefined {
+  if (
+    !attempt ||
+    attempt.currentVersion !== currentVersion ||
+    attempt.outcome !== 'available' ||
+    !attempt.release?.package
+  ) {
+    return undefined;
+  }
+  if (attempt.path && attempt.path.length > 0) return attempt.path;
+  const directFrom = attempt.release.directFrom;
+  if (directFrom === undefined || directFrom.includes(currentVersion)) {
+    return [attempt.release];
+  }
+  return undefined;
+}
+
 export type UpdateJobState =
   | 'queued'
   | 'running'

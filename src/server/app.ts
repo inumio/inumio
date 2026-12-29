@@ -4837,11 +4837,31 @@ export async function createApp(
         ) {
           throw new HttpError(400, 'version and releaseId are required');
         }
-        const pathReleases = updater.checkedPath();
-        if (!pathReleases || pathReleases.length === 0) {
-          throw new HttpError(409, 'No checked bridge path is ready. Check for new versions first.', {
+        const release = updater.checkedRelease();
+        if (!release?.package) {
+          throw new HttpError(409, 'No checked release package is ready. Check for new versions first.', {
             code: 'update_check_required',
           });
+        }
+        if (release.version !== body.version || release.releaseId !== body.releaseId) {
+          throw new HttpError(409, 'The checked release changed. Check for new versions again.', {
+            code: 'update_check_stale',
+          });
+        }
+        const pathReleases = updater.checkedPath();
+        if (!pathReleases || pathReleases.length === 0) {
+          const sources = (release.directFrom ?? []).slice(0, 5);
+          const sourceHint =
+            sources.length === 0
+              ? ''
+              : ` It can be installed directly from ${sources.map((version) => `v${version}`).join(', ')}${
+                  (release.directFrom?.length ?? 0) > sources.length ? ' or another listed release' : ''
+                }.`;
+          throw new HttpError(
+            409,
+            `The checked release v${release.version} has no signed upgrade path from v${config.version}.${sourceHint} Restore an earlier release first, then check again.`,
+            { code: 'update_path_unavailable' },
+          );
         }
         const target = pathReleases[pathReleases.length - 1]!;
         if (target.version !== body.version || target.releaseId !== body.releaseId) {

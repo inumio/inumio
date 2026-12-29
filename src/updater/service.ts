@@ -1,6 +1,7 @@
 import type { UpdateConfig } from '../server/config.js';
 import {
   UPDATE_AUTO_CHECK_INTERVAL_MS,
+  checkedUpgradePath,
   type AdminUpdatesView,
   type UpdateAttempt,
   type UpdateErrorCode,
@@ -177,21 +178,14 @@ export class UpdateService {
     return attempt.release;
   }
 
-  /** The signed bridge path to the selected release, when the feed declares direct edges. */
+  /**
+   * The signed path from the installed version to the selected release. A feed without a
+   * directFrom hint predates bridge planning; its target is still a valid one-step
+   * candidate because the signed release manifest decides whether the direct edge exists.
+   */
   checkedPath(): UpdateRelease[] | undefined {
     const read = this.readStateSafe();
-    const attempt = read.state?.lastAttempt;
-    if (
-      !attempt ||
-      attempt.currentVersion !== this.currentVersion ||
-      attempt.outcome !== 'available' ||
-      !attempt.release?.package ||
-      !attempt.path ||
-      attempt.path.length === 0
-    ) {
-      return undefined;
-    }
-    return attempt.path;
+    return checkedUpgradePath(read.state?.lastAttempt, this.currentVersion);
   }
 
   /** Run one deliberate manual check. Simultaneous requests share it. */
