@@ -5371,13 +5371,28 @@ function makeMessageElement(message: Message): HTMLDivElement {
   return element;
 }
 
+/**
+ * Lazy image attachments have no height until the browser decodes them. Scrolling to
+ * the bottom once during the first frame therefore lands on the collapsed list; each
+ * later decode grows the content above the viewport and leaves the reader on older
+ * messages. Keep the list pinned to the newest message while the reader is at the
+ * bottom, and let a deliberate scroll away release the pin.
+ */
+let followLatest = false;
+
 function isNearBottom(): boolean {
   return messagesScroll.scrollHeight - messagesScroll.scrollTop - messagesScroll.clientHeight < 80;
 }
 
 function scrollToBottom(): void {
+  followLatest = true;
   messagesScroll.scrollTop = messagesScroll.scrollHeight;
 }
+
+const messageListResizeObserver = new ResizeObserver(() => {
+  if (followLatest) scrollToBottom();
+});
+messageListResizeObserver.observe(messageList);
 
 function makeLoadOlderButton(): HTMLButtonElement {
   const button = h('button', 'load-older', state.loadingOlder ? 'Loading…' : 'Load older messages');
@@ -5782,6 +5797,7 @@ async function selectRoom(room: Room, push: boolean): Promise<void> {
   state.messages = [];
   state.hasMore = false;
   state.loadingOlder = false;
+  followLatest = false;
   mentionPeople = [];
   mentionPeopleRoom = undefined;
   mentionBusy = false;
@@ -16565,6 +16581,7 @@ unreadBarMark.addEventListener('click', () => {
 });
 messagesScroll.addEventListener('scroll', () => {
   closeMessageMenu();
+  followLatest = isNearBottom();
   if (messagesScroll.scrollTop < 80 && state.hasMore && !state.loadingOlder) {
     void loadOlder();
   }
