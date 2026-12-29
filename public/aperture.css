@@ -727,6 +727,23 @@ html:is([data-layout="phone"], [data-layout="tablet"]) .message.message-own .mes
   box-shadow: 0 0.625rem 1.5rem rgba(1, 99, 235, 0.3);
 }
 
+/* Links and mentions use the accent blue by default, which disappears against
+   the blue own-message bubble. Keep them white and underlined so they remain
+   legible and recognisable as links on touch screens without hover. */
+html:is([data-layout="phone"], [data-layout="tablet"]) .message.message-own .message-body .message-link,
+html:is([data-layout="phone"], [data-layout="tablet"]) .message.message-own .message-body .mention {
+  color: #ffffff;
+}
+
+html:is([data-layout="phone"], [data-layout="tablet"]) .message.message-own .message-body .message-link {
+  text-decoration: underline;
+  text-underline-offset: 0.125rem;
+}
+
+html:is([data-layout="phone"], [data-layout="tablet"]) .message.message-own .message-body .mention {
+  background: rgba(255, 255, 255, 0.18);
+}
+
 html:is([data-layout="phone"], [data-layout="tablet"]) .message-attachment-wrap {
   grid-column: 2;
   justify-self: start;

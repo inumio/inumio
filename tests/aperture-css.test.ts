@@ -102,3 +102,22 @@ test('short landscape phones compact the header and dock instead of losing the c
   assert.match(css, /html\[data-layout="phone"\] \.aperture-chats-heading h1\s*\{[^}]*font-size:\s*1\.5rem/);
   assert.match(css, /html\[data-layout="phone"\] \.aperture-nav\s*\{[^}]*bottom:/);
 });
+
+test('links and mentions stay legible inside the blue own-message bubble', () => {
+  const ownBubble = 'html:is\\(\\[data-layout="phone"\\], \\[data-layout="tablet"\\]\\) \\.message\\.message-own \\.message-body';
+  assert.match(
+    css,
+    new RegExp(`${ownBubble} \\.message-link,\\s*${ownBubble} \\.mention\\s*\\{[^}]*color:\\s*#ffffff`),
+    'the own-message bubble recolours links and mentions',
+  );
+  assert.match(
+    css,
+    new RegExp(`${ownBubble} \\.message-link\\s*\\{[^}]*text-decoration:\\s*underline`),
+    'links are underlined when colour no longer distinguishes them',
+  );
+  assert.match(
+    css,
+    new RegExp(`${ownBubble} \\.mention\\s*\\{[^}]*background:\\s*rgba\\(255, 255, 255, 0\\.18\\)`),
+    'the mention pill keeps its shape against the blue bubble',
+  );
+});
