@@ -197,6 +197,7 @@ interface ChatMediaSettings {
   allowImages: boolean;
   allowVideo: boolean;
   allowText: boolean;
+  optimizeImages: boolean;
   maxEmbedBytes: number;
   maxUploadBytes: number;
 }
@@ -482,6 +483,7 @@ const state: State = {
     allowImages: true,
     allowVideo: true,
     allowText: true,
+    optimizeImages: false,
     maxEmbedBytes: 5 * 1024 * 1024,
     maxUploadBytes: 10 * 1024 * 1024,
   },
@@ -1083,6 +1085,7 @@ const adminEmojiFoot = $<HTMLParagraphElement>('#admin-emoji-foot');
 const chatAllowImages = $<HTMLInputElement>('#chat-allow-images');
 const chatAllowVideo = $<HTMLInputElement>('#chat-allow-video');
 const chatAllowText = $<HTMLInputElement>('#chat-allow-text');
+const chatOptimizeImages = $<HTMLInputElement>('#chat-optimize-images');
 const chatMaxUpload = $<HTMLInputElement>('#chat-max-upload');
 const chatMaxEmbed = $<HTMLInputElement>('#chat-max-embed');
 const chatMediaNote = $<HTMLParagraphElement>('#chat-media-note');
@@ -11091,7 +11094,7 @@ function useCameraCapture(): void {
   const extension = cameraFileExtension(type);
   const file = new File([cameraBlob], `camera-${stamp}.${extension}`, { type });
   closeModal(uploadModal);
-  void uploadFiles([file]);
+  void uploadFiles([file], { camera: cameraCaptureKind === 'photo' });
 }
 
 function selectCameraMode(mode: 'photo' | 'video'): void {
@@ -11735,7 +11738,7 @@ function renderComposerAttachment(): void {
   composerAttachment.append(remove);
 }
 
-async function uploadFiles(files: File[]): Promise<void> {
+async function uploadFiles(files: File[], options: { camera?: boolean } = {}): Promise<void> {
   const room = state.room;
   if (!room || state.uploading || files.length === 0) return;
   if (files.length > MAX_ATTACHMENTS_PER_MESSAGE) {
@@ -11761,6 +11764,7 @@ async function uploadFiles(files: File[]): Promise<void> {
         headers: {
           'Content-Type': file.type || 'application/octet-stream',
           'X-File-Name': encodeURIComponent(file.name),
+          ...(options.camera ? { 'X-Image-Origin': 'camera' } : {}),
         },
         body: file,
       });
@@ -14335,6 +14339,7 @@ async function loadAdminChatMedia(): Promise<void> {
     chatAllowImages.checked = settings.allowImages;
     chatAllowVideo.checked = settings.allowVideo;
     chatAllowText.checked = settings.allowText;
+    chatOptimizeImages.checked = settings.optimizeImages;
     chatMaxUpload.value = String(settings.maxUploadBytes / (1024 * 1024));
     chatMaxEmbed.value = String(settings.maxEmbedBytes / (1024 * 1024));
     setChatMediaNote(
@@ -14401,6 +14406,7 @@ async function saveAdminChatMedia(): Promise<void> {
         allowImages: chatAllowImages.checked,
         allowVideo: chatAllowVideo.checked,
         allowText: chatAllowText.checked,
+        optimizeImages: chatOptimizeImages.checked,
         maxEmbedBytes,
         maxUploadBytes,
       }),

@@ -6,6 +6,8 @@ export interface ChatMediaSettings {
   allowImages: boolean;
   allowVideo: boolean;
   allowText: boolean;
+  /** Recompress images stored from chat uploads and new Image Playground work. */
+  optimizeImages: boolean;
   /** Maximum attachment size rendered inline. Larger files show as a file card. */
   maxEmbedBytes: number;
   /** Workspace upload ceiling, bounded by the operator's server ceiling. */
@@ -56,6 +58,7 @@ function defaults(maxUploadBytes: number): ChatMediaSettings {
     allowImages: true,
     allowVideo: true,
     allowText: true,
+    optimizeImages: false,
     maxEmbedBytes: Math.min(DEFAULT_MAX_EMBED, maxUploadBytes),
     maxUploadBytes,
   };
@@ -86,6 +89,7 @@ export function getChatMediaSettings(
       allowImages: parsed.allowImages !== false,
       allowVideo: parsed.allowVideo !== false,
       allowText: parsed.allowText !== false,
+      optimizeImages: parsed.optimizeImages === true,
       maxEmbedBytes: Math.min(MAX_EMBED, upload, storedEmbed ?? DEFAULT_MAX_EMBED),
       maxUploadBytes: upload,
     };
@@ -121,6 +125,7 @@ export function saveChatMediaSettings(
   const allowImages = bool('allowImages', current.allowImages);
   const allowVideo = bool('allowVideo', current.allowVideo);
   const allowText = bool('allowText', current.allowText);
+  const optimizeImages = bool('optimizeImages', current.optimizeImages);
   let maxUploadBytes = current.maxUploadBytes;
   if (input.maxUploadBytes !== undefined) {
     const value = input.maxUploadBytes;
@@ -157,7 +162,14 @@ export function saveChatMediaSettings(
     errors.push(`maxEmbedBytes must not exceed maxUploadBytes (${maxUploadBytes})`);
   }
   if (errors.length > 0) return { errors };
-  const settings = { allowImages, allowVideo, allowText, maxEmbedBytes, maxUploadBytes };
+  const settings = {
+    allowImages,
+    allowVideo,
+    allowText,
+    optimizeImages,
+    maxEmbedBytes,
+    maxUploadBytes,
+  };
   db.prepare(
     `INSERT INTO app_settings (key, value, updated_at, updated_by) VALUES (?, ?, ?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,

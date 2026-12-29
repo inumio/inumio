@@ -313,6 +313,7 @@ import { clearContextMessage, clearRoomAiContext } from '../ai/compaction.js';
 import { allowRate } from '../ai/rate.js';
 import { ENV_BACKED, SECTIONS, SETTINGS } from '../ai/settings.js';
 import { sniffImage } from './image-sniff.js';
+import { optimizeImage } from './image-optimize.js';
 import { passwordProblem } from '../shared/password.js';
 import { MAX_ATTACHMENTS_PER_MESSAGE } from '../shared/uploads.js';
 import { loadEmojiCatalog } from './emoji-catalog.js';
@@ -525,6 +526,12 @@ function cleanFilename(value: string): string {
 function fileExtension(filename: string): string {
   const extension = path.extname(filename).toLowerCase();
   return /^\.[a-z0-9]{1,10}$/.test(extension) ? extension : '';
+}
+
+function withFileExtension(filename: string, extension: string): string {
+  const current = path.extname(filename);
+  const base = current ? filename.slice(0, -current.length) : filename;
+  return `${(base || 'image').slice(0, 195)}.${extension}`;
 }
 
 async function readJson(req: http.IncomingMessage, maxBytes: number): Promise<unknown> {
@@ -3328,9 +3335,9 @@ export async function createApp(
       if (typeof rawFilename !== 'string' || rawFilename.length === 0) {
         throw new HttpError(400, 'x-file-name is required');
       }
-      const filename = cleanFilename(rawFilename);
+      let filename = cleanFilename(rawFilename);
       const rawMime = req.headers['content-type'];
-      const mime =
+      let mime =
         typeof rawMime === 'string' && rawMime.length > 0
           ? rawMime.split(';')[0]!.trim().slice(0, 120)
           : 'application/octet-stream';
@@ -3340,10 +3347,21 @@ export async function createApp(
       // Upload acceptance and inline rendering are separate policies. The workspace
       // upload limit is already bounded by the operator ceiling; the embed threshold
       // never changes which files are accepted.
-      const bytes = await readRawBody(req, mediaSettings.maxUploadBytes);
+      let bytes = await readRawBody(req, mediaSettings.maxUploadBytes);
       if (bytes.length === 0) throw new HttpError(400, 'upload is empty');
       if (!allowed) {
         throw new HttpError(415, `${mediaCategoryLabel(category)} are not allowed in chat`);
+      }
+      if (mediaSettings.optimizeImages && category === 'image') {
+        const requestedOrigin = req.headers['x-image-origin'];
+        const optimized = await optimizeImage(bytes, {
+          origin: requestedOrigin === 'camera' ? 'camera' : 'upload',
+        });
+        if (optimized) {
+          bytes = optimized.bytes;
+          mime = optimized.mime;
+          filename = withFileExtension(filename, optimized.extension);
+        }
       }
       const storedName = `${crypto.randomUUID()}${fileExtension(filename)}`;
       const release = await fileMutationGate.acquireWrite();
@@ -3772,11 +3790,28 @@ export async function createApp(
         }
         const now = Date.now();
         const id = crypto.randomUUID();
-        const storedName = `${id}.png`;
+        let storedName = `${id}.png`;
+        let filename = `image-${generated.seed}.png`;
+        let mime = 'image/png';
+        let imageBytes = generated.bytes;
+        let imageWidth = generated.width;
+        let imageHeight = generated.height;
+        const mediaSettings = getChatMediaSettings(db, config.maxUploadBytes);
+        if (mediaSettings.optimizeImages) {
+          const optimized = await optimizeImage(generated.bytes, { origin: 'generated' });
+          if (optimized) {
+            storedName = `${id}.${optimized.extension}`;
+            filename = `image-${generated.seed}.${optimized.extension}`;
+            mime = optimized.mime;
+            imageBytes = optimized.bytes;
+            imageWidth = optimized.width;
+            imageHeight = optimized.height;
+          }
+        }
         const file = imagePlaygroundFile(storedName);
         const release = await fileMutationGate.acquireWrite();
         try {
-          fs.writeFileSync(file, generated.bytes, { mode: 0o600 });
+          fs.writeFileSync(file, imageBytes, { mode: 0o600 });
         } finally {
           release();
         }
@@ -3787,11 +3822,11 @@ export async function createApp(
             prompt: generated.prompt,
             seed: generated.seed,
             storedName,
-            filename: `image-${generated.seed}.png`,
-            mime: 'image/png',
-            fileSize: generated.bytes.length,
-            width: generated.width,
-            height: generated.height,
+            filename,
+            mime,
+            fileSize: imageBytes.length,
+            width: imageWidth,
+            height: imageHeight,
             workflowName: workflow.name,
             workflowLabel: workflow.label,
             modelName: workflow.modelName,

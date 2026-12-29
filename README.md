@@ -90,6 +90,12 @@ generate — a Flux or SD 3 checkpoint is listed and explained, not silently att
 also sets the per-user private gallery limit. See
 [docs/image-workflows.md](docs/image-workflows.md).
 
+**Admin → Chat → Chat media** has an off-by-default **Optimize Image Upload Size** switch
+that also covers new Image Playground generations. When worthwhile, it converts new chat
+images to WebP at quality 80 and limits camera and camera-metadata photographs to 2048 px
+while leaving screenshot resolution alone. The conversion is best-effort, server-side, and
+runs before the file is stored. See [docs/image-optimization.md](docs/image-optimization.md).
+
 Each gallery is private to its owner. Saved images can also be **shared** to the Community
 Gallery from the private gallery: sharing publishes a reference to the saved image (not a
 copy) and shows its image, prompt, seed, current display name and avatar, and the share

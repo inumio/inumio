@@ -50,6 +50,13 @@ test('a captured camera photo or video keeps its MIME type and gets a matching e
   assert.match(extension, /case 'video\/webm':\s*\n\s*return 'webm';/);
 });
 
+test('a captured camera photo marks its upload as a camera image', () => {
+  const useCapture = clientFunction('useCameraCapture');
+  assert.match(useCapture, /uploadFiles\(\[file\], \{ camera: cameraCaptureKind === 'photo' \}\)/);
+  const send = clientFunction('uploadFiles');
+  assert.match(send, /options\.camera\s*\?\s*\{ 'X-Image-Origin': 'camera' \}/);
+});
+
 test('the uploader camera offers a video mode and keeps it gated by the video setting', () => {
   assert.match(markup, /id="camera-mode-photo"/);
   assert.match(markup, /id="camera-mode-video"/);

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
+import sharp from 'sharp';
 import {
   createTestApp,
   destroyTestApp,
@@ -42,13 +43,13 @@ import type { Message } from '../src/shared/types.js';
 const PNG_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lw1c9wAAAABJRU5ErkJggg==';
 
-async function mockComfy(): Promise<{
+async function mockComfy(pngOverride?: Buffer): Promise<{
   baseUrl: string;
   prompts: Array<Record<string, any>>;
   close: () => Promise<void>;
 }> {
   const prompts: Array<Record<string, any>> = [];
-  const png = Buffer.from(PNG_BASE64, 'base64');
+  const png = pngOverride ?? Buffer.from(PNG_BASE64, 'base64');
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -92,6 +93,18 @@ async function mockComfy(): Promise<{
     prompts,
     close: () => new Promise((resolve) => server.close(() => resolve())),
   };
+}
+
+async function graphicPng(width: number, height: number): Promise<Buffer> {
+  let shapes = '';
+  for (let index = 0; index < 40; index += 1) {
+    const shade = index % 3 === 0 ? '#2b5c8f' : index % 3 === 1 ? '#6b7280' : '#9aa5b1';
+    shapes += `<rect x="80" y="${40 + index * 28}" width="${800 + ((index * 137) % 900)}" height="8" rx="4" fill="${shade}"/>`;
+  }
+  const svg = Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="#f4f6fa"/>${shapes}</svg>`,
+  );
+  return sharp(svg).png().toBuffer();
 }
 
 async function mockEngine(): Promise<{
@@ -313,6 +326,61 @@ test('generation uses the independent ComfyUI workflow and creates no chat recor
   assert.equal(refused.status, 503);
   assert.equal(comfy.prompts.length, 1);
   assert.equal((await content(context, aliceSession.cookie, image)).status, 200);
+});
+
+test('Image Playground generations follow Optimize Image Upload Size', async (t) => {
+  const generatedPng = await graphicPng(2048, 1024);
+  const comfy = await mockComfy(generatedPng);
+  const context = await createTestApp({ image: { enabled: false, comfyUrl: '' } });
+  await makeUser(context, 'root', { role: 'admin' });
+  await makeUser(context, 'alice');
+  t.after(async () => {
+    await destroyTestApp(context);
+    await comfy.close();
+  });
+  const adminSession = await login(context, 'root');
+  const aliceSession = await login(context, 'alice');
+  await configureImage(context, adminSession.cookie, comfy.baseUrl);
+
+  const plain = await generate(context, aliceSession.cookie, 'a plain generation', 123);
+  assert.equal(plain.filename, 'image-123.png');
+  const plainBody = await content(context, aliceSession.cookie, plain);
+  assert.equal(plainBody.headers.get('content-type'), 'image/png');
+
+  const setting = await request(context, '/api/admin/chat/media', {
+    method: 'PATCH',
+    cookie: adminSession.cookie,
+    body: { optimizeImages: true },
+  });
+  assert.equal(setting.status, 200);
+
+  const optimized = await generate(context, aliceSession.cookie, 'an optimized generation', 456);
+  assert.equal(optimized.filename, 'image-456.webp');
+  assert.equal(optimized.width, 2048);
+  assert.equal(optimized.height, 1024);
+  assert.ok(optimized.fileSize < generatedPng.length);
+
+  const optimizedResponse = await content(context, aliceSession.cookie, optimized);
+  assert.equal(optimizedResponse.status, 200);
+  assert.equal(optimizedResponse.headers.get('content-type'), 'image/webp');
+  const optimizedBytes = Buffer.from(await optimizedResponse.arrayBuffer());
+  const metadata = await sharp(optimizedBytes).metadata();
+  assert.equal(metadata.format, 'webp');
+  assert.equal(metadata.width, 2048);
+  assert.equal(metadata.height, 1024);
+
+  const download = await fetch(`${context.baseUrl}${optimized.imageUrl}?download=1`, {
+    headers: { Cookie: aliceSession.cookie },
+  });
+  assert.equal(download.status, 200);
+  assert.match(
+    download.headers.get('content-disposition') ?? '',
+    /^attachment; filename\*=UTF-8''image-456\.webp$/,
+  );
+
+  const saved = await save(context, aliceSession.cookie, optimized.id);
+  assert.equal(saved.filename, 'image-456.webp');
+  assert.equal((await content(context, aliceSession.cookie, saved)).headers.get('content-type'), 'image/webp');
 });
 
 test('an omitted seed is random, invalid seeds are rejected, and a new preview replaces the old one', async (t) => {

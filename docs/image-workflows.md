@@ -169,6 +169,14 @@ a family entry if it needs different bounds or pixel caps. Nothing else in the a
 the id appears in the graph dropdown, and requests still cannot name anything outside the
 registry.
 
+## Stored image format
+
+New generations are stored as PNG by default. When **Admin → Chat → Chat media → Optimize
+Image Upload Size** is enabled, a generated image can instead be stored as WebP before its
+file and row are created. Its preview URL, saved gallery entry, download and Community Gallery
+share all use that same stored file. The conversion and its failure rules are described in
+[docs/image-optimization.md](image-optimization.md).
+
 ## Routes
 
 | Route | Who | What |
