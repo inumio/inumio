@@ -80,6 +80,20 @@ test('the update gate blocks APIs, pages and new sockets while keeping health av
     Buffer.from(await mark.arrayBuffer()),
     fs.readFileSync(path.join(repoRoot, 'public', 'brand', 'inumio-mark-512.png')),
   );
+  for (const [route, file] of [
+    ['/favicon.ico', 'favicon.ico'],
+    ['/brand/favicon-32x32.png', 'brand/favicon-32x32.png'],
+    ['/brand/apple-touch-icon.png', 'brand/apple-touch-icon.png'],
+  ] as const) {
+    const icon = await fetch(`${context.baseUrl}${route}`, { headers: { Accept: 'image/png' } });
+    assert.equal(icon.status, 200, route);
+    assert.equal(icon.headers.get('cache-control'), 'no-store', route);
+    assert.deepEqual(
+      Buffer.from(await icon.arrayBuffer()),
+      fs.readFileSync(path.join(repoRoot, 'public', file)),
+      route,
+    );
+  }
 
   const plain = await fetch(`${context.baseUrl}/styles.css`, { headers: { Accept: 'text/css' } });
   assert.equal(plain.status, 503);

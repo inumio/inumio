@@ -92,6 +92,65 @@ function readIco(bytes: Buffer): IcoEntry[] {
   return entries;
 }
 
+test('the canonical master centers the brand glyph', () => {
+  const master = readPng(path.join(publicDir, 'brand', 'inumio-mark-512.png'));
+  let minX = master.width;
+  let maxX = -1;
+  let minY = master.height;
+  let maxY = -1;
+  for (let y = 0; y < master.height; y += 1) {
+    for (let x = 0; x < master.width; x += 1) {
+      const [red, green, blue, alpha] = pixel(master, x, y) as [
+        number,
+        number,
+        number,
+        number,
+      ];
+      if (alpha !== 255 || red < 250 || green < 250 || blue < 250) continue;
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+    }
+  }
+  assert.ok(maxX >= minX, 'master contains a visible white glyph');
+  assert.equal(minX, master.width - 1 - maxX, 'glyph is horizontally centered');
+  assert.equal(minY, master.height - 1 - maxY, 'glyph is vertically centered');
+});
+
+test('every app layout uses the centered mark and app icon metadata', () => {
+  const pages = [
+    'index.html',
+    'setup.html',
+    'register.html',
+    'ai-setup.html',
+    'not-found.html',
+    'updating.html',
+  ];
+  for (const name of pages) {
+    const html = fs.readFileSync(path.join(publicDir, name), 'utf8');
+    assert.match(
+      html,
+      /<img[^>]+src="\/brand\/inumio-mark-512\.png"[^>]*>/,
+      `${name} renders the canonical brand mark`,
+    );
+    for (const tag of [
+      '<link rel="icon" href="/favicon.ico" sizes="any">',
+      '<link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32x32.png">',
+      '<link rel="apple-touch-icon" sizes="180x180" href="/brand/apple-touch-icon.png">',
+      '<meta name="theme-color" content="#0163eb">',
+    ]) {
+      assert.ok(html.includes(tag), `${name} carries ${tag}`);
+    }
+  }
+
+  const index = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
+  assert.match(
+    index,
+    /<div class="aperture-nav-brand"[^>]*>\s*<img src="\/brand\/favicon-32x32\.png" alt="" width="28" height="28">/,
+  );
+});
+
 test('the favicon and manifest files trace to the canonical master', () => {
   const masterBytes = fs.readFileSync(path.join(publicDir, 'brand', 'inumio-mark-512.png'));
   const master = PNG.sync.read(masterBytes);
@@ -202,7 +261,7 @@ test('the favicon and manifest files trace to the canonical master', () => {
     },
   ]);
 
-  for (const name of ['index.html', 'setup.html', 'register.html', 'not-found.html']) {
+  for (const name of ['index.html', 'setup.html', 'register.html', 'ai-setup.html', 'not-found.html']) {
     const html = fs.readFileSync(path.join(publicDir, name), 'utf8');
     for (const tag of HEAD_TAGS) {
       assert.ok(html.includes(tag), `${name} must carry ${tag}`);

@@ -5865,7 +5865,13 @@ export async function createApp(
         ? { file: 'aperture.css', type: 'text/css; charset=utf-8' }
         : url.pathname === '/layout-boot.js'
           ? { file: 'layout-boot.js', type: 'text/javascript; charset=utf-8' }
-          : undefined;
+          : url.pathname === '/favicon.ico'
+            ? { file: 'favicon.ico', type: 'image/x-icon' }
+            : url.pathname === '/brand/favicon-32x32.png'
+              ? { file: 'brand/favicon-32x32.png', type: 'image/png' }
+              : url.pathname === '/brand/apple-touch-icon.png'
+                ? { file: 'brand/apple-touch-icon.png', type: 'image/png' }
+                : undefined;
     if (maintenanceAsset && (req.method === 'GET' || req.method === 'HEAD')) {
       try {
         const body = fs.readFileSync(path.join(config.publicDir, maintenanceAsset.file));

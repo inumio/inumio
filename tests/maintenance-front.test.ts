@@ -122,6 +122,13 @@ test('the maintenance front serves only the maintenance surface on the public po
     html,
     /<img class="mark" src="\/brand\/inumio-mark-512\.png" alt="" width="34" height="34">/,
   );
+  for (const tag of [
+    '<link rel="icon" href="/favicon.ico" sizes="any">',
+    '<link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32x32.png">',
+    '<link rel="apple-touch-icon" sizes="180x180" href="/brand/apple-touch-icon.png">',
+  ]) {
+    assert.ok(html.includes(tag), `the maintenance page carries ${tag}`);
+  }
 
   const mark = await fetch(`${base}/brand/inumio-mark-512.png`, {
     headers: { accept: 'image/png' },
@@ -137,6 +144,9 @@ test('the maintenance front serves only the maintenance surface on the public po
   for (const [route, type, file] of [
     ['/layout-boot.js', /javascript/, 'layout-boot.js'],
     ['/aperture.css', /text\/css/, 'aperture.css'],
+    ['/favicon.ico', /image\/x-icon/, 'favicon.ico'],
+    ['/brand/favicon-32x32.png', /image\/png/, 'brand/favicon-32x32.png'],
+    ['/brand/apple-touch-icon.png', /image\/png/, 'brand/apple-touch-icon.png'],
   ] as const) {
     const asset = await fetch(`${base}${route}`, { headers: { accept: type.source } });
     assert.equal(asset.status, 200, route);

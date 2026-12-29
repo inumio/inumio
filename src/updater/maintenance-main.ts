@@ -32,6 +32,9 @@ const assetFiles = new Map<string, { body: Buffer; type: string }>();
 for (const [route, file, type] of [
   ['/aperture.css', 'aperture.css', 'text/css; charset=utf-8'],
   ['/layout-boot.js', 'layout-boot.js', 'text/javascript; charset=utf-8'],
+  ['/favicon.ico', 'favicon.ico', 'image/x-icon'],
+  ['/brand/favicon-32x32.png', 'brand/favicon-32x32.png', 'image/png'],
+  ['/brand/apple-touch-icon.png', 'brand/apple-touch-icon.png', 'image/png'],
 ] as const) {
   try {
     assetFiles.set(route, {
