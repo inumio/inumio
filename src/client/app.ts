@@ -93,10 +93,13 @@ import {
   IMAGE_VIEWER_ZOOM_STEP,
   fitImageViewerTransform,
   imageViewerFitScale,
+  imageViewerRotatedSize,
   panImageViewer,
   resizeImageViewer,
+  rotateImageViewer,
   zoomImageViewer,
   type ImageViewerPoint,
+  type ImageViewerRotation,
   type ImageViewerSize,
   type ImageViewerTransform,
 } from './image-viewer-geometry.js';
@@ -914,6 +917,8 @@ const imageViewerZoomIn = $<HTMLButtonElement>('#image-viewer-zoom-in');
 const imageViewerFitButton = $<HTMLButtonElement>('#image-viewer-fit');
 const imageViewerActual = $<HTMLButtonElement>('#image-viewer-actual');
 const imageViewerLevel = $<HTMLOutputElement>('#image-viewer-level');
+const imageViewerRotateLeft = $<HTMLButtonElement>('#image-viewer-rotate-left');
+const imageViewerRotateRight = $<HTMLButtonElement>('#image-viewer-rotate-right');
 const updateWizard = $<HTMLDivElement>('#update-wizard');
 const updateWizardClose = $<HTMLButtonElement>('#update-wizard-close');
 const updateWizardChoose = $<HTMLElement>('#update-wizard-choose');
@@ -9443,6 +9448,7 @@ let imageViewerOpener: HTMLElement | undefined;
 let imageViewerMode: ImageViewerMode = 'fit';
 let imageViewerFit = 0;
 let imageViewerNatural: ImageViewerSize = { width: 0, height: 0 };
+let imageViewerRotation: ImageViewerRotation = 0;
 let imageViewerTransform: ImageViewerTransform = { scale: 1, x: 0, y: 0 };
 let imageViewerInerted: Array<{ element: HTMLElement; wasInert: boolean }> = [];
 let imageViewerPointers = new Map<number, ImageViewerPoint>();
@@ -9468,12 +9474,17 @@ function imageViewerReady(): boolean {
   return imageViewerNatural.width > 0 && imageViewerFit > 0;
 }
 
+function imageViewerDisplaySize(): ImageViewerSize {
+  return imageViewerRotatedSize(imageViewerNatural, imageViewerRotation);
+}
+
 function imageViewerCanPan(): boolean {
   if (!imageViewerReady()) return false;
   const stage = imageViewerStageSize();
+  const display = imageViewerDisplaySize();
   return (
-    imageViewerNatural.width * imageViewerTransform.scale > stage.width + 0.5 ||
-    imageViewerNatural.height * imageViewerTransform.scale > stage.height + 0.5
+    display.width * imageViewerTransform.scale > stage.width + 0.5 ||
+    display.height * imageViewerTransform.scale > stage.height + 0.5
   );
 }
 
@@ -9484,6 +9495,8 @@ function imageViewerUpdateControls(): void {
   imageViewerZoomIn.disabled = !ready || scale >= IMAGE_VIEWER_MAX_SCALE - IMAGE_VIEWER_EPSILON;
   imageViewerFitButton.disabled = !ready;
   imageViewerActual.disabled = !ready || Math.abs(scale - 1) < IMAGE_VIEWER_EPSILON;
+  imageViewerRotateLeft.disabled = !ready;
+  imageViewerRotateRight.disabled = !ready;
   imageViewerLevel.textContent = ready ? `${Math.round(scale * 100)}%` : '—';
   imageViewerStage.classList.toggle('can-pan', ready && imageViewerCanPan());
 }
@@ -9492,6 +9505,7 @@ function imageViewerApplyTransform(): void {
   imageViewerStage.style.setProperty('--image-viewer-scale', String(imageViewerTransform.scale));
   imageViewerStage.style.setProperty('--image-viewer-x', `${imageViewerTransform.x}px`);
   imageViewerStage.style.setProperty('--image-viewer-y', `${imageViewerTransform.y}px`);
+  imageViewerStage.style.setProperty('--image-viewer-rotation', `${imageViewerRotation}deg`);
   imageViewerUpdateControls();
 }
 
@@ -9510,7 +9524,7 @@ function imageViewerZoomTo(targetScale: number, anchor?: ImageViewerPoint): void
       targetScale,
       anchor ?? { x: stage.width / 2, y: stage.height / 2 },
       stage,
-      imageViewerNatural,
+      imageViewerDisplaySize(),
       imageViewerFit,
     ),
   );
@@ -9524,6 +9538,31 @@ function imageViewerFitToStage(): void {
   if (!imageViewerReady()) return;
   imageViewerMode = 'fit';
   imageViewerTransform = fitImageViewerTransform(imageViewerFit);
+  imageViewerApplyTransform();
+}
+
+function imageViewerRotate(quarterTurns: number): void {
+  if (!imageViewerReady()) return;
+  const rotation = rotateImageViewer(imageViewerRotation, quarterTurns);
+  const stage = imageViewerStageSize();
+  const fit = imageViewerFitScale(stage, imageViewerNatural, rotation);
+  if (!(fit > 0)) return;
+  imageViewerRotation = rotation;
+  imageViewerFit = fit;
+  if (imageViewerMode === 'fit') {
+    imageViewerTransform = fitImageViewerTransform(fit);
+  } else {
+    imageViewerTransform = resizeImageViewer(
+      imageViewerTransform,
+      fit,
+      stage,
+      imageViewerDisplaySize(),
+    );
+    if (imageViewerTransform.scale <= fit + IMAGE_VIEWER_EPSILON) {
+      imageViewerMode = 'fit';
+      imageViewerTransform = fitImageViewerTransform(fit);
+    }
+  }
   imageViewerApplyTransform();
 }
 
@@ -9555,7 +9594,11 @@ function imageViewerReleasePointers(): void {
 }
 
 function imageViewerShowFit(): void {
-  const fit = imageViewerFitScale(imageViewerStageSize(), imageViewerNatural);
+  const fit = imageViewerFitScale(
+    imageViewerStageSize(),
+    imageViewerNatural,
+    imageViewerRotation,
+  );
   if (!(fit > 0)) return;
   imageViewerFit = fit;
   imageViewerMode = 'fit';
@@ -9600,6 +9643,7 @@ function openImageViewer(
   imageViewerMode = 'fit';
   imageViewerFit = 0;
   imageViewerNatural = { width: 0, height: 0 };
+  imageViewerRotation = 0;
   imageViewerTransform = { scale: 1, x: 0, y: 0 };
   imageViewerPressedBackdrop = false;
   imageViewerDragMoved = false;
@@ -9652,8 +9696,10 @@ function closeImageViewer(options: { restoreFocus?: boolean } = {}): void {
   imageViewerStage.style.removeProperty('--image-viewer-scale');
   imageViewerStage.style.removeProperty('--image-viewer-x');
   imageViewerStage.style.removeProperty('--image-viewer-y');
+  imageViewerStage.style.removeProperty('--image-viewer-rotation');
   imageViewerFit = 0;
   imageViewerNatural = { width: 0, height: 0 };
+  imageViewerRotation = 0;
   imageViewerMode = 'fit';
   imageViewerTransform = { scale: 1, x: 0, y: 0 };
   imageViewerStatus.hidden = true;
@@ -9684,13 +9730,18 @@ function closeImageViewer(options: { restoreFocus?: boolean } = {}): void {
 function imageViewerResize(): void {
   if (imageViewer.hidden || !imageViewerReady()) return;
   const stage = imageViewerStageSize();
-  const fit = imageViewerFitScale(stage, imageViewerNatural);
+  const fit = imageViewerFitScale(stage, imageViewerNatural, imageViewerRotation);
   if (!(fit > 0)) return;
   imageViewerFit = fit;
   if (imageViewerMode === 'fit') {
     imageViewerTransform = fitImageViewerTransform(fit);
   } else {
-    const next = resizeImageViewer(imageViewerTransform, fit, stage, imageViewerNatural);
+    const next = resizeImageViewer(
+      imageViewerTransform,
+      fit,
+      stage,
+      imageViewerDisplaySize(),
+    );
     imageViewerTransform = next;
     if (next.scale <= fit + IMAGE_VIEWER_EPSILON) {
       imageViewerMode = 'fit';
@@ -9765,6 +9816,11 @@ function handleImageViewerKeydown(event: KeyboardEvent): boolean {
     imageViewerZoomTo(1);
     return true;
   }
+  if (event.key === 'r' || event.key === 'R') {
+    event.preventDefault();
+    imageViewerRotate(event.key === 'R' ? -1 : 1);
+    return true;
+  }
   if (event.key.startsWith('Arrow')) {
     if (!imageViewerCanPan()) return false;
     let deltaX = 0;
@@ -9781,7 +9837,7 @@ function handleImageViewerKeydown(event: KeyboardEvent): boolean {
         deltaX,
         deltaY,
         imageViewerStageSize(),
-        imageViewerNatural,
+        imageViewerDisplaySize(),
       ),
     );
     return true;
@@ -9841,6 +9897,8 @@ function imageViewerPointerMove(event: PointerEvent): void {
     const before = imageViewerPinch;
     if (before) {
       let next = imageViewerTransform;
+      const stage = imageViewerStageSize();
+      const display = imageViewerDisplaySize();
       if (
         before.distance > 0 &&
         metrics.distance > 0 &&
@@ -9850,8 +9908,8 @@ function imageViewerPointerMove(event: PointerEvent): void {
           next,
           next.scale * (metrics.distance / before.distance),
           before.midpoint,
-          imageViewerStageSize(),
-          imageViewerNatural,
+          stage,
+          display,
           imageViewerFit,
         );
       }
@@ -9859,8 +9917,8 @@ function imageViewerPointerMove(event: PointerEvent): void {
         next,
         metrics.midpoint.x - before.midpoint.x,
         metrics.midpoint.y - before.midpoint.y,
-        imageViewerStageSize(),
-        imageViewerNatural,
+        stage,
+        display,
       );
       imageViewerStoreTransform(next);
     }
@@ -9875,7 +9933,7 @@ function imageViewerPointerMove(event: PointerEvent): void {
         deltaX,
         deltaY,
         imageViewerStageSize(),
-        imageViewerNatural,
+        imageViewerDisplaySize(),
       ),
     );
   }
@@ -17036,6 +17094,8 @@ imageViewerZoomIn.addEventListener('click', () =>
 );
 imageViewerFitButton.addEventListener('click', () => imageViewerFitToStage());
 imageViewerActual.addEventListener('click', () => imageViewerZoomTo(1));
+imageViewerRotateLeft.addEventListener('click', () => imageViewerRotate(-1));
+imageViewerRotateRight.addEventListener('click', () => imageViewerRotate(1));
 imageViewerStage.addEventListener('click', (event) => {
   if (
     !imageViewerPressedBackdrop ||

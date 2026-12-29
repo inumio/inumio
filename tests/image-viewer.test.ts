@@ -5,8 +5,10 @@ import {
   clampImageViewerScale,
   fitImageViewerTransform,
   imageViewerFitScale,
+  imageViewerRotatedSize,
   panImageViewer,
   resizeImageViewer,
+  rotateImageViewer,
   zoomImageViewer,
 } from '../src/client/image-viewer-geometry.js';
 
@@ -23,6 +25,25 @@ test('fit shows the whole image at its natural size for small images and never u
 test('fit refuses to divide by an unmeasured image or stage', () => {
   assert.equal(imageViewerFitScale({ width: 0, height: 800 }, landscape), 0);
   assert.equal(imageViewerFitScale(stage, { width: 2000, height: 0 }), 0);
+});
+
+test('rotating turns the image in quarter steps and wraps around', () => {
+  assert.equal(rotateImageViewer(0, 1), 90);
+  assert.equal(rotateImageViewer(0, -1), 270);
+  assert.equal(rotateImageViewer(270, 1), 0);
+  assert.equal(rotateImageViewer(90, -3), 180);
+  assert.equal(rotateImageViewer(180, 0.9), 180);
+  assert.deepEqual(imageViewerRotatedSize(landscape, 0), { width: 2000, height: 1000 });
+  assert.deepEqual(imageViewerRotatedSize(landscape, 90), { width: 1000, height: 2000 });
+  assert.deepEqual(imageViewerRotatedSize(landscape, 180), { width: 2000, height: 1000 });
+  assert.deepEqual(imageViewerRotatedSize(landscape, 270), { width: 1000, height: 2000 });
+});
+
+test('fit uses the rotated dimensions, while a half turn keeps the same fit', () => {
+  assert.equal(imageViewerFitScale(stage, landscape, 90), 0.4);
+  assert.equal(imageViewerFitScale(stage, landscape, 180), 0.5);
+  assert.equal(imageViewerFitScale(stage, landscape, 270), 0.4);
+  assert.equal(imageViewerFitScale(stage, { width: 200, height: 100 }, 90), 1);
 });
 
 test('zoom bounds start at fit and stop at 400 percent', () => {

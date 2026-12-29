@@ -20,8 +20,30 @@ export interface ImageViewerTransform {
   readonly y: number;
 }
 
+/** Clockwise rotation in degrees. */
+export type ImageViewerRotation = 0 | 90 | 180 | 270;
+
 export const IMAGE_VIEWER_MAX_SCALE = 4;
 export const IMAGE_VIEWER_ZOOM_STEP = 1.25;
+
+/** Rotate by whole quarter turns; positive values rotate clockwise. */
+export function rotateImageViewer(
+  rotation: ImageViewerRotation,
+  quarterTurns: number,
+): ImageViewerRotation {
+  const turns = Number.isFinite(quarterTurns) ? Math.trunc(quarterTurns) : 0;
+  const next = (((rotation + turns * 90) % 360) + 360) % 360;
+  return next as ImageViewerRotation;
+}
+
+/** The on-screen width and height swap for quarter turns. */
+export function imageViewerRotatedSize(
+  image: ImageViewerSize,
+  rotation: ImageViewerRotation,
+): ImageViewerSize {
+  if (rotation % 180 === 0) return { width: image.width, height: image.height };
+  return { width: image.height, height: image.width };
+}
 
 function clamp(value: number, minimum: number, maximum: number): number {
   return Math.min(maximum, Math.max(minimum, value));
@@ -31,16 +53,21 @@ function clamp(value: number, minimum: number, maximum: number): number {
  * Scale that shows the whole image without enlarging a small one. Fit is also the
  * lower zoom limit, so the image can never shrink to a speck that is hard to pan back.
  */
-export function imageViewerFitScale(stage: ImageViewerSize, image: ImageViewerSize): number {
+export function imageViewerFitScale(
+  stage: ImageViewerSize,
+  image: ImageViewerSize,
+  rotation: ImageViewerRotation = 0,
+): number {
+  const display = imageViewerRotatedSize(image, rotation);
   if (
     !(stage.width > 0) ||
     !(stage.height > 0) ||
-    !(image.width > 0) ||
-    !(image.height > 0)
+    !(display.width > 0) ||
+    !(display.height > 0)
   ) {
     return 0;
   }
-  return Math.min(stage.width / image.width, stage.height / image.height, 1);
+  return Math.min(stage.width / display.width, stage.height / display.height, 1);
 }
 
 export function clampImageViewerScale(scale: number, fitScale: number): number {
