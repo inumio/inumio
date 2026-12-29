@@ -1930,7 +1930,9 @@ function renderApertureNav(): void {
     const target = button.dataset.apertureNav;
     const active =
       target === 'chats'
-        ? state.apertureView === 'chats' || state.apertureView === 'room'
+        ? state.apertureView === 'chats' ||
+          state.apertureView === 'room' ||
+          state.apertureRoomListOpen
         : target === 'directory'
           ? state.apertureView === 'directory'
           : target === 'gallery'
@@ -2009,6 +2011,7 @@ function openApertureRoomList(): void {
   appView.classList.add('room-list-open');
   apertureRoomListBackdrop.hidden = false;
   mobileNavButton.setAttribute('aria-expanded', 'true');
+  renderApertureNav();
   requestAnimationFrame(() => {
     const active = roomList.querySelector<HTMLElement>('.sidebar-item.active');
     const first = roomList.querySelector<HTMLElement>('.sidebar-item');
@@ -2022,6 +2025,7 @@ function closeApertureRoomList(options: { restoreFocus?: boolean } = {}): void {
   appView.classList.remove('room-list-open');
   apertureRoomListBackdrop.hidden = true;
   mobileNavButton.setAttribute('aria-expanded', 'false');
+  renderApertureNav();
   const target = apertureRoomListFocusBefore;
   apertureRoomListFocusBefore = undefined;
   if (options.restoreFocus && target?.isConnected) target.focus({ preventScroll: true });
@@ -17480,10 +17484,14 @@ for (const button of apertureNavButtons) {
     const target = button.dataset.apertureNav;
     if (target === 'chats') {
       if (isTabletLayout()) {
-        if (state.apertureView === 'room' || state.apertureView === 'chats') {
-          if (window.innerWidth < 980) openApertureRoomList();
+        if (window.innerWidth < 980) {
+          // Below 980 px the room list is an overlay. Chats must surface that
+          // list from any pane (conversation, Directory or Gallery) instead of
+          // jumping straight into a conversation.
+          openApertureRoomList();
           return;
         }
+        if (state.apertureView === 'room' || state.apertureView === 'chats') return;
         const last = state.lastApertureRoomId
           ? state.rooms.find(
               (room) => room.id === state.lastApertureRoomId && isJoined(room),
