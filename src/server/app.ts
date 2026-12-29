@@ -1006,6 +1006,7 @@ function allowedWhilePasswordChange(method: string, pathname: string): boolean {
   if (pathname === '/api/auth/recover' && method === 'POST') return true;
   if (pathname === '/api/registration/status' && method === 'GET') return true;
   if (pathname === '/api/registration' && method === 'POST') return true;
+  if (pathname === '/api/registration/passkey/options' && method === 'POST') return true;
   if (pathname === '/api/health' && method === 'GET') return true;
   if (
     /^\/api\/users\/[^/]+\/avatar$/.test(pathname) &&
@@ -1315,6 +1316,33 @@ export async function createApp(
         ...(info.transports.length > 0 ? { transports: info.transports } : {}),
       };
     });
+  }
+
+  function passkeyCreationOptions(input: {
+    challenge: string;
+    rpId: string;
+    userHandle: string;
+    username: string;
+    displayName: string;
+    excludeCredentials?: PasskeyCredentialDescriptor[];
+  }): PasskeyCreationOptions {
+    return {
+      challenge: input.challenge,
+      rp: { id: input.rpId, name: 'Inumio' },
+      user: {
+        id: Buffer.from(input.userHandle, 'utf8').toString('base64url'),
+        name: input.username,
+        displayName: input.displayName,
+      },
+      pubKeyCredParams: SUPPORTED_ALGORITHMS.map((alg) => ({ type: 'public-key' as const, alg })),
+      timeout: 60_000,
+      attestation: 'none',
+      authenticatorSelection: {
+        residentKey: 'preferred',
+        userVerification: 'required',
+      },
+      excludeCredentials: input.excludeCredentials ?? [],
+    };
   }
 
   function passkeyDisplayName(value: unknown): string {
@@ -1984,7 +2012,11 @@ export async function createApp(
       json(res, 200, { required: setupRequired(db) });
       return true;
     }
-    if (pathname !== '/api/setup/session' && pathname !== '/api/setup/complete') {
+    if (
+      pathname !== '/api/setup/session' &&
+      pathname !== '/api/setup/complete' &&
+      pathname !== '/api/setup/passkey/options'
+    ) {
       return false;
     }
     if (!setupRequired(db)) {
@@ -2029,7 +2061,64 @@ export async function createApp(
       return true;
     }
 
-    const validation = validateSetupCompletion(await readJson(req, config.maxBodyBytes));
+    if (pathname === '/api/setup/passkey/options') {
+      const passkeyKey = credentialKey('setup-passkey', req, 'link');
+      assertAttemptAllowed(passkeyLimiter, passkeyKey);
+      const contentType = String(req.headers['content-type'] ?? '').toLowerCase();
+      const body = contentType.startsWith('application/json')
+        ? bodyRecord((await readJson(req, config.maxBodyBytes)) ?? {})
+        : {};
+      const username = typeof body.username === 'string' ? body.username.trim().slice(0, 32) : '';
+      const displayName =
+        typeof body.displayName === 'string' ? body.displayName.trim().slice(0, 80) : '';
+      const context = passkeyContext(req);
+      const flow = createPasskeyChallenge(db, { type: 'registration' });
+      passkeyLimiter.failure(passkeyKey);
+      const options = passkeyCreationOptions({
+        challenge: flow.challenge,
+        rpId: context.rpId,
+        userHandle: flow.flowId,
+        username: username || 'admin',
+        displayName: displayName || username || 'Administrator',
+      });
+      json(res, 200, { flowId: flow.flowId, options });
+      return true;
+    }
+
+    const rawSetupBody = await readJson(req, config.maxBodyBytes);
+    const rawSetupRecord =
+      rawSetupBody && typeof rawSetupBody === 'object' && !Array.isArray(rawSetupBody)
+        ? (rawSetupBody as Record<string, unknown>)
+        : undefined;
+    const setupPasskeyInvalid = (): SetupError =>
+      new SetupError(
+        400,
+        'The passkey could not be saved. Add it again or finish setup without it.',
+        'setup_passkey_invalid',
+        { passkey: 'The passkey could not be saved. Add it again or skip it.' },
+      );
+    let setupPasskeyRequest:
+      | { flowId: string; credential: unknown; name: string }
+      | undefined;
+    if (rawSetupRecord && rawSetupRecord.passkey !== undefined) {
+      const rawPasskey = rawSetupRecord.passkey;
+      if (!rawPasskey || typeof rawPasskey !== 'object' || Array.isArray(rawPasskey)) {
+        throw setupPasskeyInvalid();
+      }
+      const passkeyRecord = rawPasskey as Record<string, unknown>;
+      const flowId = typeof passkeyRecord.flowId === 'string' ? passkeyRecord.flowId : '';
+      if (!flowId || !passkeyRecord.credential) throw setupPasskeyInvalid();
+      setupPasskeyRequest = {
+        flowId,
+        credential: passkeyRecord.credential,
+        name: passkeyDisplayName(passkeyRecord.name),
+      };
+    }
+    const setupPayload = rawSetupRecord ? { ...rawSetupRecord } : rawSetupBody;
+    if (setupPayload && typeof setupPayload === 'object' && !Array.isArray(setupPayload)) {
+      delete (setupPayload as Record<string, unknown>).passkey;
+    }
+    const validation = validateSetupCompletion(setupPayload);
     if (!validation.ok) {
       throw new SetupError(
         400,
@@ -2037,6 +2126,43 @@ export async function createApp(
         'setup_invalid',
         validation.errors,
       );
+    }
+
+    let verifiedSetupPasskey:
+      | {
+          credentialId: string;
+          publicKey: crypto.JsonWebKey;
+          algorithm: number;
+          signCount: number;
+          name: string;
+          transports: string[];
+          aaguid: string | null;
+          userHandle: string;
+        }
+      | undefined;
+    if (setupPasskeyRequest) {
+      const challenge = consumePasskeyChallenge(db, setupPasskeyRequest.flowId, 'registration');
+      if (!challenge || challenge.user_id !== null) throw setupPasskeyInvalid();
+      const context = passkeyContext(req);
+      try {
+        const verified = verifyPasskeyRegistration({
+          credential: setupPasskeyRequest.credential,
+          challenge: challenge.challenge,
+          origin: context.origin,
+          rpId: context.rpId,
+        });
+        verifiedSetupPasskey = {
+          ...verified,
+          name: setupPasskeyRequest.name,
+          userHandle: challenge.id,
+        };
+      } catch (error) {
+        if (error instanceof PasskeyVerificationError) {
+          console.log(`setup passkey failed: ${error.message}`);
+          throw setupPasskeyInvalid();
+        }
+        throw error;
+      }
     }
 
     // Hashing is deliberately outside the transaction; no write occurs until the
@@ -2047,6 +2173,7 @@ export async function createApp(
       result = completeSetup(db, credential, {
         value: validation.value,
         passwordHash,
+        ...(verifiedSetupPasskey ? { passkey: verifiedSetupPasskey } : {}),
         now: new Date().toISOString(),
       });
     } catch (error) {
@@ -2079,7 +2206,12 @@ export async function createApp(
     json(
       res,
       201,
-      { admin: result.admin, room: result.room, signedIn },
+      {
+        admin: result.admin,
+        room: result.room,
+        signedIn,
+        passkey: Boolean(verifiedSetupPasskey),
+      },
       { 'Set-Cookie': cookies },
     );
     return true;
@@ -2127,6 +2259,37 @@ export async function createApp(
       return true;
     }
 
+    if (pathname === '/api/registration/passkey/options' && req.method === 'POST') {
+      if (!registrationsEnabled(db)) {
+        throw new HttpError(403, 'Public registration is closed.', {
+          code: 'registration_closed',
+        });
+      }
+      const attemptKey = credentialKey('registration-passkey', req, 'public');
+      assertAttemptAllowed(passkeyLimiter, attemptKey);
+      const contentType = String(req.headers['content-type'] ?? '').toLowerCase();
+      const body = contentType.startsWith('application/json')
+        ? bodyRecord((await readJson(req, config.maxBodyBytes)) ?? {})
+        : {};
+      const username = typeof body.username === 'string' ? body.username.trim().slice(0, 32) : '';
+      const displayName =
+        typeof body.displayName === 'string' ? body.displayName.trim().slice(0, 80) : '';
+      const context = passkeyContext(req);
+      const flow = createPasskeyChallenge(db, { type: 'registration' });
+      passkeyLimiter.failure(attemptKey);
+      // The flow id is the credential's opaque WebAuthn user handle. It is fixed now,
+      // before any users row exists, and moves with the credential on approval.
+      const options = passkeyCreationOptions({
+        challenge: flow.challenge,
+        rpId: context.rpId,
+        userHandle: flow.flowId,
+        username: username || 'new-account',
+        displayName: displayName || username || 'New account',
+      });
+      json(res, 200, { flowId: flow.flowId, options });
+      return true;
+    }
+
     if (pathname === '/api/registration') {
       if (req.method !== 'POST') throw new HttpError(405, 'method not allowed');
       if (!registrationsEnabled(db)) {
@@ -2140,7 +2303,39 @@ export async function createApp(
       const registrationKey = credentialKey('registration', req, 'public');
       assertAttemptAllowed(registrationLimiter, registrationKey);
       registrationLimiter.failure(registrationKey);
-      const validation = validateRegistration(await readJson(req, config.maxBodyBytes));
+      const rawBody = await readJson(req, config.maxBodyBytes);
+      const rawRecord =
+        rawBody && typeof rawBody === 'object' && !Array.isArray(rawBody)
+          ? (rawBody as Record<string, unknown>)
+          : undefined;
+      const passkeyInvalid = (): HttpError =>
+        new HttpError(
+          400,
+          'The passkey could not be saved. Add it again or continue without one.',
+          { code: 'registration_passkey_invalid' },
+        );
+      let passkeyRequest:
+        | { flowId: string; credential: unknown; name: string }
+        | undefined;
+      if (rawRecord && rawRecord.passkey !== undefined) {
+        const rawPasskey = rawRecord.passkey;
+        if (!rawPasskey || typeof rawPasskey !== 'object' || Array.isArray(rawPasskey)) {
+          throw passkeyInvalid();
+        }
+        const passkeyRecord = rawPasskey as Record<string, unknown>;
+        const flowId = typeof passkeyRecord.flowId === 'string' ? passkeyRecord.flowId : '';
+        if (!flowId || !passkeyRecord.credential) throw passkeyInvalid();
+        passkeyRequest = {
+          flowId,
+          credential: passkeyRecord.credential,
+          name: passkeyDisplayName(passkeyRecord.name),
+        };
+      }
+      const registrationPayload = rawRecord ? { ...rawRecord } : rawBody;
+      if (registrationPayload && typeof registrationPayload === 'object' && !Array.isArray(registrationPayload)) {
+        delete (registrationPayload as Record<string, unknown>).passkey;
+      }
+      const validation = validateRegistration(registrationPayload);
       if (!validation.ok) {
         throw new HttpError(400, 'Check the highlighted fields and try again.', {
           code: 'registration_invalid',
@@ -2171,6 +2366,42 @@ export async function createApp(
       }
       registrationHashJobs += 1;
       try {
+        let verifiedPasskey:
+          | {
+              credentialId: string;
+              publicKey: crypto.JsonWebKey;
+              algorithm: number;
+              signCount: number;
+              name: string;
+              transports: string[];
+              aaguid: string | null;
+              userHandle: string;
+            }
+          | undefined;
+        if (passkeyRequest) {
+          const challenge = consumePasskeyChallenge(db, passkeyRequest.flowId, 'registration');
+          if (!challenge || challenge.user_id !== null) throw passkeyInvalid();
+          const context = passkeyContext(req);
+          try {
+            const verified = verifyPasskeyRegistration({
+              credential: passkeyRequest.credential,
+              challenge: challenge.challenge,
+              origin: context.origin,
+              rpId: context.rpId,
+            });
+            verifiedPasskey = {
+              ...verified,
+              name: passkeyRequest.name,
+              userHandle: challenge.id,
+            };
+          } catch (error) {
+            if (error instanceof PasskeyVerificationError) {
+              console.log(`registration passkey failed for ${username}: ${error.message}`);
+              throw passkeyInvalid();
+            }
+            throw error;
+          }
+        }
         // Generate first so the one-time codes exist even if the password derivation
         // itself fails; nothing is written unless the whole attempt succeeds.
         const codes = generateRecoveryCodeSet();
@@ -2181,11 +2412,16 @@ export async function createApp(
           email,
           passwordHash,
           recoveryCodeHashes: codes.hashes,
+          ...(verifiedPasskey ? { passkey: verifiedPasskey } : {}),
           limits,
         });
         console.log(`registration pending for ${username}`);
         broadcastRegistrations();
-        json(res, 201, { status: 'pending', recoveryCodes: codes.codes });
+        json(res, 201, {
+          status: 'pending',
+          recoveryCodes: codes.codes,
+          passkey: Boolean(verifiedPasskey),
+        });
       } catch (error) {
         throwRegistrationError(error);
       } finally {
@@ -2330,7 +2566,7 @@ export async function createApp(
           origin: context.origin,
           rpId: context.rpId,
           stored: {
-            userId: stored.user_id,
+            userHandle: stored.user_handle,
             credentialId: stored.credential_id,
             publicKey: stored.public_key,
             algorithm: stored.algorithm,
@@ -2488,23 +2724,14 @@ export async function createApp(
         type: 'registration',
         userId: user.id,
       });
-      const options: PasskeyCreationOptions = {
+      const options = passkeyCreationOptions({
         challenge: flow.challenge,
-        rp: { id: context.rpId, name: 'Inumio' },
-        user: {
-          id: Buffer.from(user.id, 'utf8').toString('base64url'),
-          name: user.username,
-          displayName: user.displayName,
-        },
-        pubKeyCredParams: SUPPORTED_ALGORITHMS.map((alg) => ({ type: 'public-key' as const, alg })),
-        timeout: 60_000,
-        attestation: 'none',
-        authenticatorSelection: {
-          residentKey: 'preferred',
-          userVerification: 'required',
-        },
+        rpId: context.rpId,
+        userHandle: user.id,
+        username: user.username,
+        displayName: user.displayName,
         excludeCredentials: passkeyCredentialDescriptors(user.id),
-      };
+      });
       json(res, 200, { flowId: flow.flowId, options });
       return true;
     }

@@ -144,6 +144,22 @@
                 <p class="setup-field-error" id="register-confirm-error" data-register-error="confirmPassword" hidden></p>
               </div>
 
+              <div class="register-passkey" id="register-passkey-section" hidden>
+                <h2 class="register-passkey-title">Add a passkey <span class="setup-optional">Optional</span></h2>
+                <p class="setup-help">Use the fingerprint, face or security key on this device to sign in after approval without typing your password. Your password still works too.</p>
+                <div class="setup-field">
+                  <label for="register-passkey-name">Passkey name <span class="setup-optional">Optional</span></label>
+                  <input id="register-passkey-name" type="text" maxlength="60" autocomplete="off" placeholder="This device">
+                </div>
+                <button class="setup-button setup-button-quiet" id="register-passkey-add" type="button">Add passkey to this device</button>
+                <p class="setup-help" id="register-passkey-status" role="status"></p>
+                <p class="setup-field-error" id="register-passkey-error" role="alert" hidden></p>
+                <div class="register-passkey-added" id="register-passkey-added" hidden>
+                  <span id="register-passkey-added-name">Passkey</span>
+                  <button class="setup-button setup-button-quiet" id="register-passkey-remove" type="button">Remove</button>
+                </div>
+              </div>
+
               <p class="setup-panel-note">Next you will save ten one-time recovery codes. They are the only self-service way back in if you forget the password; we do not send anything to the optional email.</p>
             </section>
 
@@ -162,6 +178,7 @@
             <p class="setup-eyebrow">Step 3 of 3</p>
             <h1 tabindex="-1">Save your recovery codes</h1>
             <p class="setup-lede" id="register-recovery-copy">Your registration is saved, but the account cannot sign in until an administrator approves it. Save these ten codes now. They will work once the account is approved.</p>
+            <p class="setup-help" id="register-recovery-passkey" hidden>Your passkey is saved too and will work once the account is approved.</p>
             <div class="account-recovery-codes register-code-panel">
               <p class="register-code-warning">These codes are shown once. Each works once, and using one leaves the rest valid. We cannot send them to the optional email. Stay on this tab until you have saved them; this tab can restore them on refresh.</p>
               <ul class="recovery-code-list" id="register-code-list"></ul>
@@ -187,7 +204,7 @@
             </span>
             <p class="setup-eyebrow">Registration saved</p>
             <h1 tabindex="-1">Waiting for administrator approval</h1>
-            <p class="setup-lede">You cannot sign in yet. Once an administrator approves your registration, sign in with your username and the password you chose.</p>
+            <p class="setup-lede">You cannot sign in yet. Once an administrator approves your registration, sign in with your username and the password you chose, or with the passkey you added.</p>
             <div class="setup-success-summary">
               <p><span>Account</span><strong id="register-complete-name">—</strong></p>
               <p><span>Username</span><strong id="register-complete-username">—</strong></p>

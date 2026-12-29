@@ -9,6 +9,7 @@ import { addRoomMemberIfMissing, createRoom, createUser, findRoomByName, findUse
 import { saveChatMediaSettings } from './chat-media.js';
 import { saveDetailedReadReceipts } from './read-receipts.js';
 import { saveAppTimezone } from './app-timezone.js';
+import { createUserPasskey, PasskeyConflictError } from './passkeys.js';
 
 export type InstanceSetupState = 'unmanaged' | 'pending' | 'complete';
 
@@ -199,6 +200,16 @@ export function verifySetupCredential(
 export interface CompleteSetupInput {
   value: SetupCompletionInput;
   passwordHash: string;
+  passkey?: {
+    credentialId: string;
+    publicKey: crypto.JsonWebKey;
+    algorithm: number;
+    signCount: number;
+    name: string;
+    transports: string[];
+    aaguid: string | null;
+    userHandle: string;
+  };
   now?: string;
 }
 
@@ -249,6 +260,24 @@ export function completeSetup(
       mustChangePassword: false,
       createdAt: now,
     });
+    if (input.passkey) {
+      try {
+        createUserPasskey(db, {
+          userId: admin.id,
+          ...input.passkey,
+        });
+      } catch (error) {
+        if (error instanceof PasskeyConflictError) {
+          throw new SetupError(
+            400,
+            'That passkey is already registered.',
+            'setup_invalid',
+            { passkey: 'That passkey is already registered.' },
+          );
+        }
+        throw error;
+      }
+    }
     const room = createRoom(db, {
       name: value.channel.name,
       displayName: value.channel.title,

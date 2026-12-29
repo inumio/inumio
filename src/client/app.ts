@@ -614,6 +614,7 @@ const imagePlaygroundRecentGrid = $<HTMLDivElement>('#image-playground-recent-gr
 const imagePlaygroundRecentEmpty = $<HTMLParagraphElement>('#image-playground-recent-empty');
 const imagePlaygroundShuffle = $<HTMLButtonElement>('#image-playground-shuffle');
 const imagePlaygroundOpenGallery = $<HTMLButtonElement>('#image-playground-open-gallery');
+const imagePlaygroundOpenCommunity = $<HTMLButtonElement>('#image-playground-open-community');
 const imagePlaygroundBack = $<HTMLButtonElement>('#image-playground-back');
 const imagePlaygroundFullCount = $<HTMLParagraphElement>('#image-playground-full-count');
 const imagePlaygroundFullGrid = $<HTMLDivElement>('#image-playground-full-grid');
@@ -4063,6 +4064,7 @@ function updateCommunityGalleryHint(): void {
     ? 'Community Gallery — new images'
     : 'Community Gallery';
   imagePlaygroundCommunityLink.hidden = !available;
+  imagePlaygroundOpenCommunity.hidden = !available;
 }
 
 /** Private gallery cards show the current share state, so a status change re-renders them. */
@@ -17648,6 +17650,7 @@ imagePlaygroundResultOpen.addEventListener('click', () => {
 });
 imagePlaygroundShuffle.addEventListener('click', shuffleImagePlaygroundHome);
 imagePlaygroundOpenGallery.addEventListener('click', () => void openImagePlaygroundFull());
+imagePlaygroundOpenCommunity.addEventListener('click', () => void openCommunityGallery(true));
 imagePlaygroundBack.addEventListener('click', () => {
   setImagePlaygroundView(false);
   imagePlaygroundPrompt.focus();

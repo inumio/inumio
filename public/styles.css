@@ -9761,6 +9761,37 @@ a.setup-brand:hover .setup-brand-name {
   background: #f5f8fc;
 }
 
+.register-passkey {
+  margin: 4px 0 20px;
+  padding: 16px;
+  border: 1px solid #dce6f5;
+  border-radius: 10px;
+  background: #f8fbff;
+}
+
+.register-passkey-title {
+  margin: 0 0 6px;
+  color: var(--text-strong);
+  font-size: 0.9375rem;
+  font-weight: 700;
+  line-height: 1.25rem;
+}
+
+.register-passkey-added {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--text-strong);
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
 .register-code-panel {
   padding: 16px;
   border-color: #dce6f5;

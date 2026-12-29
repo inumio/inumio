@@ -5,6 +5,15 @@ import {
   type SetupValidation,
 } from '../shared/setup.js';
 import { IANA_TIMEZONES, isValidTimezone } from '../shared/timezone.js';
+import {
+  createPasskeyCredential,
+  passkeyErrorMessage,
+  passkeysSupported,
+} from './passkeys.js';
+import type {
+  PasskeyCreationOptions,
+  PasskeyRegistrationResponseJSON,
+} from '../shared/passkeys.js';
 
 type View = 'loading' | 'link' | 'wizard' | 'offline' | 'complete' | 'success';
 
@@ -16,6 +25,7 @@ interface CompletionPayload {
   admin?: { username?: unknown; displayName?: unknown };
   room?: { name?: unknown; displayName?: unknown };
   signedIn?: unknown;
+  passkey?: unknown;
 }
 
 interface ErrorPayload {
@@ -54,6 +64,14 @@ const displayNameInput = byId<HTMLInputElement>('setup-display-name');
 const usernameInput = byId<HTMLInputElement>('setup-username');
 const passwordInput = byId<HTMLInputElement>('setup-password');
 const confirmInput = byId<HTMLInputElement>('setup-confirm-password');
+const passkeySection = byId<HTMLElement>('setup-passkey-section');
+const passkeyNameInput = byId<HTMLInputElement>('setup-passkey-name');
+const passkeyAddButton = byId<HTMLButtonElement>('setup-passkey-add');
+const passkeyStatus = byId<HTMLElement>('setup-passkey-status');
+const passkeyError = byId<HTMLElement>('setup-passkey-error');
+const passkeyAdded = byId<HTMLElement>('setup-passkey-added');
+const passkeyAddedName = byId<HTMLElement>('setup-passkey-added-name');
+const passkeyRemoveButton = byId<HTMLButtonElement>('setup-passkey-remove');
 const channelTitleInput = byId<HTMLInputElement>('setup-channel-title');
 const channelTopicInput = byId<HTMLTextAreaElement>('setup-channel-topic');
 const channelPrivateInput = byId<HTMLInputElement>('setup-channel-private');
@@ -115,6 +133,10 @@ const inputOrder: SetupControl[] = [
 let step = 1;
 let busy = false;
 let bootstrapToken: string | undefined;
+let stagedPasskey:
+  | { flowId: string; credential: PasskeyRegistrationResponseJSON; name: string }
+  | undefined;
+let passkeyBusy = false;
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
@@ -174,6 +196,8 @@ function clearFieldErrors(): void {
     element.textContent = '';
     element.hidden = true;
   }
+  passkeyError.textContent = '';
+  passkeyError.hidden = true;
   for (const input of inputForError.values()) input.removeAttribute('aria-invalid');
   alertBox.textContent = '';
   alertBox.hidden = true;
@@ -277,6 +301,112 @@ function showComplete(): void {
 function clearSecrets(): void {
   passwordInput.value = '';
   confirmInput.value = '';
+  stagedPasskey = undefined;
+  setPasskeyError();
+  renderStagedPasskey();
+}
+
+function setPasskeyError(message?: string): void {
+  passkeyError.textContent = message ?? '';
+  passkeyError.hidden = !message;
+}
+
+function renderStagedPasskey(): void {
+  passkeyAdded.hidden = !stagedPasskey;
+  passkeyAddButton.hidden = Boolean(stagedPasskey);
+  passkeyNameInput.disabled = Boolean(stagedPasskey);
+  if (stagedPasskey) {
+    passkeyAddedName.textContent = stagedPasskey.name;
+    passkeyStatus.textContent =
+      'Passkey ready. It will sign you in as the administrator once setup finishes.';
+  } else {
+    passkeyStatus.textContent = '';
+  }
+}
+
+function clearStagedPasskey(): void {
+  stagedPasskey = undefined;
+  setPasskeyError();
+  renderStagedPasskey();
+}
+
+async function addSetupPasskey(): Promise<void> {
+  if (passkeyBusy || busy) return;
+  if (!passkeysSupported()) {
+    setPasskeyError(
+      'Passkeys need an HTTPS domain name or localhost; this browser cannot create one here.',
+    );
+    return;
+  }
+  setPasskeyError();
+  passkeyBusy = true;
+  passkeyAddButton.disabled = true;
+  passkeyStatus.textContent = 'Waiting for your device…';
+  try {
+    let response: Response;
+    try {
+      response = await fetch('/api/setup/passkey/options', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: usernameInput.value.trim(),
+          displayName: displayNameInput.value.trim(),
+        }),
+      });
+    } catch {
+      throw new Error('We couldn’t reach the server to start the passkey.');
+    }
+    const payload = (await response.json().catch(() => ({}))) as {
+      flowId?: unknown;
+      options?: unknown;
+      error?: unknown;
+    };
+    if (!response.ok) {
+      if (response.status === 401) {
+        bootstrapToken = undefined;
+        clearSecrets();
+        showLinkView({
+          heading: 'That setup link has expired',
+          copy: 'Nothing was saved. Issue a fresh setup link on the server, then paste it here to continue.',
+          error: 'The setup link is not valid or has expired.',
+        });
+        return;
+      }
+      if (response.status === 410) {
+        showComplete();
+        return;
+      }
+      throw new Error(
+        typeof payload.error === 'string' ? payload.error : 'The passkey could not be started.',
+      );
+    }
+    const flowId = typeof payload.flowId === 'string' ? payload.flowId : '';
+    const options =
+      payload.options && typeof payload.options === 'object' && !Array.isArray(payload.options)
+        ? (payload.options as PasskeyCreationOptions)
+        : undefined;
+    if (!flowId || !options) throw new Error('The passkey could not be started.');
+    const credential = await createPasskeyCredential(options);
+    stagedPasskey = {
+      flowId,
+      credential,
+      name: passkeyNameInput.value.trim().slice(0, 60) || 'This device',
+    };
+    setPasskeyError();
+    renderStagedPasskey();
+  } catch (error) {
+    passkeyStatus.textContent = '';
+    setPasskeyError(
+      passkeyErrorMessage(
+        error,
+        error instanceof Error ? error.message : 'The passkey could not be added.',
+      ),
+    );
+  } finally {
+    passkeyBusy = false;
+    passkeyAddButton.disabled = Boolean(stagedPasskey);
+  }
 }
 
 function setBusy(value: boolean): void {
@@ -361,7 +491,9 @@ function fillReview(): void {
   const displayName = displayNameInput.value.trim();
   const username = usernameInput.value.trim();
   reviewAdmin.textContent = displayName || '—';
-  reviewAdminUsername.textContent = username ? `@${username}` : '—';
+  reviewAdminUsername.textContent = username
+    ? `@${username}${stagedPasskey ? ' · Passkey added' : ''}`
+    : '—';
 
   const title = channelTitleInput.value.trim();
   const slug = starterChannelName(title);
@@ -522,7 +654,10 @@ async function submitSetup(): Promise<void> {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
-      body: JSON.stringify(readPayload()),
+      body: JSON.stringify({
+        ...(readPayload() as Record<string, unknown>),
+        ...(stagedPasskey ? { passkey: stagedPasskey } : {}),
+      }),
     });
     const payload = (await response.json().catch(() => ({}))) as ErrorPayload & CompletionPayload;
     if (response.status === 201) {
@@ -553,6 +688,7 @@ async function submitSetup(): Promise<void> {
       return;
     }
     if (response.status === 400) {
+      if (payload.code === 'setup_passkey_invalid') clearStagedPasskey();
       const fields = asRecord(payload.fields);
       const errors: Record<string, string> = {};
       if (fields) {
@@ -596,9 +732,12 @@ function showSuccess(payload: CompletionPayload): void {
   const channelName = text(room?.displayName) || text(room?.name);
   successChannel.textContent = channelName ? `#${channelName}` : '—';
   const signedIn = payload.signedIn === true;
-  successCopy.textContent = signedIn
-    ? 'The administrator account and starter channel are created. You are signed in and can start talking.'
-    : 'The administrator account and starter channel are created. Sign in to continue.';
+  const passkey = payload.passkey === true;
+  successCopy.textContent = `${
+    signedIn
+      ? 'The administrator account and starter channel are created. You are signed in and can start talking.'
+      : 'The administrator account and starter channel are created. Sign in to continue.'
+  }${passkey ? ' You can also sign in with the passkey you added.' : ''}`;
   openWorkspace.href = signedIn ? '/' : '/login';
   openWorkspace.textContent = signedIn ? 'Open Inumio' : 'Sign in to Inumio';
   // The AI agent wizard needs the administrator session; offer it only once setup has
@@ -640,6 +779,13 @@ linkForm.addEventListener('submit', (event) => {
 
 retryButton.addEventListener('click', () => {
   void sessionRequest(bootstrapToken, bootstrapToken ? 'link' : 'startup');
+});
+
+passkeyAddButton.addEventListener('click', () => void addSetupPasskey());
+passkeyRemoveButton.addEventListener('click', () => {
+  if (passkeyBusy || busy) return;
+  clearStagedPasskey();
+  passkeyStatus.textContent = 'Passkey removed. You can add another or finish setup without one.';
 });
 
 form.addEventListener('submit', (event) => {
@@ -720,6 +866,9 @@ for (const input of [displayNameInput, usernameInput, channelTitleInput, channel
     if (step === 4) fillReview();
   });
 }
+
+passkeySection.hidden = !passkeysSupported();
+renderStagedPasskey();
 
 // A setup link carries its credential in the fragment, which never reaches the server
 // or a proxy. Consume it into memory immediately and remove it from the address bar.

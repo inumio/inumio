@@ -1,6 +1,12 @@
 import crypto from 'node:crypto';
 import type { DB } from './db.js';
 import { createUser, normalizeUsername, type NewUser } from './store.js';
+import {
+  createRegistrationPasskey,
+  deleteRegistrationPasskey,
+  PasskeyConflictError,
+  transferRegistrationPasskey,
+} from './passkeys.js';
 import type { PublicUser } from '../shared/types.js';
 import type {
   DeclinedRegistration,
@@ -145,6 +151,16 @@ export interface NewRegistration {
   email: string | null;
   passwordHash: string;
   recoveryCodeHashes: string[];
+  passkey?: {
+    credentialId: string;
+    publicKey: crypto.JsonWebKey;
+    algorithm: number;
+    signCount: number;
+    name: string;
+    transports: string[];
+    aaguid: string | null;
+    userHandle: string;
+  };
   limits: RegistrationLimits;
   now?: string;
 }
@@ -191,9 +207,23 @@ export function createRegistration(db: DB, input: NewRegistration): { id: string
        VALUES (?, ?, ?)`,
     );
     for (const hash of input.recoveryCodeHashes) insertCode.run(id, hash, now);
+    if (input.passkey) {
+      createRegistrationPasskey(db, {
+        registrationId: id,
+        ...input.passkey,
+        now,
+      });
+    }
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
+    if (error instanceof PasskeyConflictError) {
+      throw new RegistrationError(
+        409,
+        'That passkey is already registered on another account. Add it again or continue without one.',
+        'passkey_conflict',
+      );
+    }
     throw error;
   }
   return { id };
@@ -304,6 +334,7 @@ export function approveRegistration(
       createdAt: at,
     };
     const user = createUser(db, input);
+    transferRegistrationPasskey(db, id, user.id);
     const hashes = db
       .prepare(
         `SELECT code_hash, created_at FROM registration_recovery_codes
@@ -328,6 +359,7 @@ export function approveRegistration(
       throw new RegistrationError(409, 'That registration has already been decided.', 'registration_decided');
     }
     db.prepare('DELETE FROM registration_recovery_codes WHERE registration_id = ?').run(id);
+    deleteRegistrationPasskey(db, id);
     db.exec('COMMIT');
     return user;
   } catch (error) {
@@ -358,6 +390,7 @@ export function declineRegistration(
       throw new RegistrationError(409, 'That registration has already been decided.', 'registration_decided');
     }
     db.prepare('DELETE FROM registration_recovery_codes WHERE registration_id = ?').run(id);
+    deleteRegistrationPasskey(db, id);
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
@@ -385,6 +418,7 @@ export function releaseDeclinedRegistration(db: DB, id: string): { username: str
         'registration_not_declined',
       );
     }
+    deleteRegistrationPasskey(db, id);
     db.prepare("DELETE FROM registrations WHERE id = ? AND status = 'declined'").run(id);
     db.exec('COMMIT');
     return { username: row.username };

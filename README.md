@@ -72,6 +72,12 @@ current device. The sign-in page then offers **Sign in with a passkey**, so a fi
 face or security key can open a session without typing the password; the password keeps
 working and is still required to add or remove a passkey.
 
+When public registration is enabled, the registration form also offers an optional
+**Add a passkey** step. The credential waits with the pending registration and starts
+working only after an administrator approves the account; declining the request discards
+it. The first-run setup wizard offers the same optional passkey creation while the
+administrator account is being created.
+
 Passkeys need an HTTPS domain name, or `http://localhost`; browsers do not accept a raw
 IP address as the WebAuthn relying-party id. The button stays hidden on a plain-HTTP LAN
 address. The installer writes `INUMIO_PUBLIC_ORIGIN` into the service environment for the WebAuthn origin;

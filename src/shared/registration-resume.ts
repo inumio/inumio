@@ -10,6 +10,8 @@ export interface RegistrationResume {
   displayName: string;
   email?: string;
   recoveryCodes: string[];
+  /** True when the saved registration also carries an approval-pending passkey. */
+  passkey?: boolean;
   savedAt: number;
 }
 
@@ -34,6 +36,7 @@ export function parseRegistrationResume(
     typeof parsed.username !== 'string' ||
     typeof parsed.displayName !== 'string' ||
     (parsed.email !== undefined && typeof parsed.email !== 'string') ||
+    (parsed.passkey !== undefined && typeof parsed.passkey !== 'boolean') ||
     typeof savedAt !== 'number' ||
     !Number.isFinite(savedAt) ||
     !Array.isArray(parsed.recoveryCodes) ||

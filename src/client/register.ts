@@ -9,6 +9,15 @@ import {
   serializeRegistrationResume,
   type RegistrationResume,
 } from '../shared/registration-resume.js';
+import {
+  createPasskeyCredential,
+  passkeyErrorMessage,
+  passkeysSupported,
+} from './passkeys.js';
+import type {
+  PasskeyCreationOptions,
+  PasskeyRegistrationResponseJSON,
+} from '../shared/passkeys.js';
 
 class RegistrationApiError extends Error {
   readonly status: number;
@@ -65,6 +74,15 @@ const savedCheck = byId<HTMLInputElement>('register-codes-saved');
 const finishButton = byId<HTMLButtonElement>('register-finish');
 const completeName = byId<HTMLElement>('register-complete-name');
 const completeUsername = byId<HTMLElement>('register-complete-username');
+const passkeySection = byId<HTMLElement>('register-passkey-section');
+const passkeyNameInput = byId<HTMLInputElement>('register-passkey-name');
+const passkeyAddButton = byId<HTMLButtonElement>('register-passkey-add');
+const passkeyStatus = byId<HTMLElement>('register-passkey-status');
+const passkeyError = byId<HTMLElement>('register-passkey-error');
+const passkeyAdded = byId<HTMLElement>('register-passkey-added');
+const passkeyAddedName = byId<HTMLElement>('register-passkey-added-name');
+const passkeyRemoveButton = byId<HTMLButtonElement>('register-passkey-remove');
+const recoveryPasskeyNote = byId<HTMLElement>('register-recovery-passkey');
 
 const errorElements = Array.from(
   document.querySelectorAll<HTMLElement>('[data-register-error]'),
@@ -82,6 +100,10 @@ let step = 1;
 let busy = false;
 let account: Pick<RegistrationInput, 'displayName' | 'username' | 'email'> | undefined;
 let recoveryCodes: string[] = [];
+let stagedPasskey:
+  | { flowId: string; credential: PasskeyRegistrationResponseJSON; name: string }
+  | undefined;
+let passkeyBusy = false;
 
 /**
  * The recovery codes exist only in this tab until the person saves them. Keeping the
@@ -97,13 +119,14 @@ function clearRegistrationResume(): void {
   }
 }
 
-function saveRegistrationResume(codes: string[]): void {
+function saveRegistrationResume(codes: string[], passkey = false): void {
   if (!account) return;
   const resume: RegistrationResume = {
     username: account.username,
     displayName: account.displayName,
     ...(account.email ? { email: account.email } : {}),
     recoveryCodes: codes,
+    ...(passkey ? { passkey: true } : {}),
     savedAt: Date.now(),
   };
   try {
@@ -135,7 +158,7 @@ function resumeRegistration(): boolean {
     displayName: resume.displayName,
     email: resume.email ?? null,
   };
-  showRecovery(resume.recoveryCodes);
+  showRecovery(resume.recoveryCodes, resume.passkey === true);
   return true;
 }
 
@@ -159,6 +182,8 @@ function setBusy(value: boolean): void {
 function clearErrors(): void {
   alertBox.hidden = true;
   alertBox.textContent = '';
+  passkeyError.hidden = true;
+  passkeyError.textContent = '';
   for (const element of errorElements) {
     element.hidden = true;
     element.textContent = '';
@@ -262,7 +287,13 @@ async function readJson(response: Response): Promise<Record<string, unknown>> {
   }
 }
 
-async function registerRequest(payload: RegistrationInput): Promise<{ recoveryCodes: string[] }> {
+interface RegistrationRequestPayload extends RegistrationInput {
+  passkey?: { flowId: string; credential: PasskeyRegistrationResponseJSON; name: string };
+}
+
+async function registerRequest(
+  payload: RegistrationRequestPayload,
+): Promise<{ recoveryCodes: string[]; passkey: boolean }> {
   let response: Response;
   try {
     response = await fetch('/api/registration', {
@@ -299,7 +330,7 @@ async function registerRequest(payload: RegistrationInput): Promise<{ recoveryCo
       'The registration was saved, but the recovery codes did not arrive. Sign in after approval and generate a new set in My Account.',
     );
   }
-  return { recoveryCodes: codes };
+  return { recoveryCodes: codes, passkey: body.passkey === true };
 }
 
 async function checkRegistration(): Promise<void> {
@@ -322,8 +353,9 @@ async function checkRegistration(): Promise<void> {
   }
 }
 
-function showRecovery(codes: string[]): void {
+function showRecovery(codes: string[], hasPasskey = false): void {
   recoveryCodes = codes;
+  recoveryPasskeyNote.hidden = !hasPasskey;
   codeList.replaceChildren(
     ...codes.map((code) => {
       const item = document.createElement('li');
@@ -351,6 +383,98 @@ function showComplete(): void {
   completeUsername.textContent = `@${account.username}`;
   setView('complete');
   focusHeading(completeView);
+}
+
+function setPasskeyError(message?: string): void {
+  passkeyError.textContent = message ?? '';
+  passkeyError.hidden = !message;
+}
+
+function renderStagedPasskey(): void {
+  passkeyAdded.hidden = !stagedPasskey;
+  passkeyAddButton.hidden = Boolean(stagedPasskey);
+  passkeyNameInput.disabled = Boolean(stagedPasskey);
+  if (stagedPasskey) {
+    passkeyAddedName.textContent = stagedPasskey.name;
+    passkeyStatus.textContent =
+      'Passkey ready. It will sign you in after an administrator approves the account.';
+  } else {
+    passkeyStatus.textContent = '';
+  }
+}
+
+function clearStagedPasskey(): void {
+  stagedPasskey = undefined;
+  setPasskeyError();
+  renderStagedPasskey();
+}
+
+async function addRegistrationPasskey(): Promise<void> {
+  if (passkeyBusy || busy) return;
+  if (!passkeysSupported()) {
+    setPasskeyError(
+      'Passkeys need an HTTPS domain name or localhost; this browser cannot create one here.',
+    );
+    return;
+  }
+  setPasskeyError();
+  passkeyBusy = true;
+  passkeyAddButton.disabled = true;
+  passkeyStatus.textContent = 'Waiting for your device…';
+  try {
+    let response: Response;
+    try {
+      response = await fetch('/api/registration/passkey/options', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: usernameInput.value.trim(),
+          displayName: nameInput.value.trim(),
+        }),
+      });
+    } catch {
+      throw new RegistrationApiError(0, 'We couldn’t reach the server to start the passkey.');
+    }
+    const body = await readJson(response);
+    if (!response.ok) {
+      if (body.code === 'registration_closed') {
+        setView('closed');
+        return;
+      }
+      throw new RegistrationApiError(
+        response.status,
+        typeof body.error === 'string' ? body.error : 'The passkey could not be started.',
+        typeof body.code === 'string' ? body.code : undefined,
+      );
+    }
+    const flowId = typeof body.flowId === 'string' ? body.flowId : '';
+    const options =
+      body.options && typeof body.options === 'object' && !Array.isArray(body.options)
+        ? (body.options as PasskeyCreationOptions)
+        : undefined;
+    if (!flowId || !options) {
+      throw new RegistrationApiError(0, 'The passkey could not be started.');
+    }
+    const credential = await createPasskeyCredential(options);
+    stagedPasskey = {
+      flowId,
+      credential,
+      name: passkeyNameInput.value.trim().slice(0, 60) || 'This device',
+    };
+    setPasskeyError();
+    renderStagedPasskey();
+  } catch (error) {
+    passkeyStatus.textContent = '';
+    setPasskeyError(
+      error instanceof RegistrationApiError
+        ? error.message
+        : passkeyErrorMessage(error, 'The passkey could not be added.'),
+    );
+  } finally {
+    passkeyBusy = false;
+    passkeyAddButton.disabled = Boolean(stagedPasskey);
+  }
 }
 
 form.addEventListener('submit', (event) => {
@@ -397,15 +521,25 @@ form.addEventListener('submit', (event) => {
   setBusy(true);
   void (async () => {
     try {
-      const body = await registerRequest(result.value);
-      saveRegistrationResume(body.recoveryCodes);
+      const body = await registerRequest({
+        ...result.value,
+        ...(stagedPasskey ? { passkey: stagedPasskey } : {}),
+      });
+      stagedPasskey = undefined;
+      saveRegistrationResume(body.recoveryCodes, body.passkey);
       setView('recovery');
-      showRecovery(body.recoveryCodes);
+      showRecovery(body.recoveryCodes, body.passkey);
     } catch (error) {
       if (error instanceof RegistrationApiError) {
         if (error.code === 'registration_closed') {
           setView('closed');
           return;
+        }
+        if (
+          error.code === 'registration_passkey_invalid' ||
+          error.code === 'passkey_conflict'
+        ) {
+          clearStagedPasskey();
         }
         if (error.fields) {
           const hasAccountField = Object.keys(error.fields).some(
@@ -438,6 +572,12 @@ savedCheck.addEventListener('change', () => {
   finishButton.disabled = !savedCheck.checked || recoveryCodes.length === 0;
 });
 finishButton.addEventListener('click', () => showComplete());
+passkeyAddButton.addEventListener('click', () => void addRegistrationPasskey());
+passkeyRemoveButton.addEventListener('click', () => {
+  if (passkeyBusy || busy) return;
+  clearStagedPasskey();
+  passkeyStatus.textContent = 'Passkey removed. You can add another or continue without one.';
+});
 copyButton.addEventListener('click', () => {
   const text = recoveryCodes.join('\n');
   if (!text) return;
@@ -463,6 +603,9 @@ for (const button of document.querySelectorAll<HTMLButtonElement>('[data-registe
 for (const link of document.querySelectorAll<HTMLAnchorElement>('a[href="/login"]')) {
   link.addEventListener('click', () => clearRegistrationResume());
 }
+
+passkeySection.hidden = !passkeysSupported();
+renderStagedPasskey();
 
 // A refresh during step 3 restores the codes for this tab; otherwise start normally.
 if (!resumeRegistration()) void checkRegistration();

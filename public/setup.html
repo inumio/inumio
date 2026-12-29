@@ -147,6 +147,22 @@
                 </div>
                 <p class="setup-field-error" id="setup-confirm-password-error" data-error-for="admin.confirmPassword" hidden></p>
               </div>
+
+              <div class="register-passkey" id="setup-passkey-section" hidden>
+                <h2 class="register-passkey-title">Add a passkey <span class="setup-optional">Optional</span></h2>
+                <p class="setup-help">Use the fingerprint, face or security key on this device to sign in as the administrator without typing your password. Your password still works too.</p>
+                <div class="setup-field">
+                  <label for="setup-passkey-name">Passkey name <span class="setup-optional">Optional</span></label>
+                  <input id="setup-passkey-name" type="text" maxlength="60" autocomplete="off" placeholder="This device">
+                </div>
+                <button class="setup-button setup-button-quiet" id="setup-passkey-add" type="button">Add passkey to this device</button>
+                <p class="setup-help" id="setup-passkey-status" role="status"></p>
+                <p class="setup-field-error" id="setup-passkey-error" role="alert" hidden></p>
+                <div class="register-passkey-added" id="setup-passkey-added" hidden>
+                  <span id="setup-passkey-added-name">Passkey</span>
+                  <button class="setup-button setup-button-quiet" id="setup-passkey-remove" type="button">Remove</button>
+                </div>
+              </div>
             </section>
 
             <section class="setup-panel" data-setup-panel="2" hidden>

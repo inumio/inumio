@@ -28,6 +28,7 @@ export interface PasskeyRow {
   name: string;
   transports: string;
   aaguid: string | null;
+  user_handle: string;
   created_at: string;
   last_used_at: string | null;
 }
@@ -45,6 +46,19 @@ export interface PasskeyChallengeRow {
 export interface PasskeyCredentialRow extends PasskeyRow {
   username: string;
   username_lower: string;
+}
+
+export interface RegistrationPasskeyRow {
+  registration_id: string;
+  credential_id: string;
+  public_key: string;
+  algorithm: number;
+  sign_count: number;
+  name: string;
+  transports: string;
+  aaguid: string | null;
+  user_handle: string;
+  created_at: string;
 }
 
 export class PasskeyVerificationError extends Error {
@@ -476,7 +490,7 @@ export function verifyPasskeyRegistration(
 }
 
 export interface StoredPasskeyCheck {
-  userId: string;
+  userHandle: string;
   credentialId: string;
   publicKey: string;
   algorithm: number;
@@ -514,7 +528,7 @@ export function verifyPasskeyAssertion(input: PasskeyAssertionCheck): VerifiedPa
   if (response.userHandle !== undefined && response.userHandle !== null) {
     if (typeof response.userHandle !== 'string') fail('invalid user handle');
     const handle = fromBase64url(response.userHandle);
-    if (!sameBytes(handle, Buffer.from(input.stored.userId, 'utf8'))) {
+    if (!sameBytes(handle, Buffer.from(input.stored.userHandle, 'utf8'))) {
       fail('user handle mismatch');
     }
   }
@@ -602,7 +616,7 @@ export function listUserPasskeys(db: DB, userId: string): PasskeyRow[] {
   return db
     .prepare(
       `SELECT id, user_id, credential_id, public_key, algorithm, sign_count, name,
-              transports, aaguid, created_at, last_used_at
+              transports, aaguid, user_handle, created_at, last_used_at
          FROM user_passkeys
         WHERE user_id = ?
         ORDER BY COALESCE(last_used_at, created_at) DESC, created_at DESC`,
@@ -624,7 +638,7 @@ export function findPasskeyForLogin(
   return db
     .prepare(
       `SELECT p.id, p.user_id, p.credential_id, p.public_key, p.algorithm, p.sign_count,
-              p.name, p.transports, p.aaguid, p.created_at, p.last_used_at,
+              p.name, p.transports, p.aaguid, p.user_handle, p.created_at, p.last_used_at,
               u.username, u.username_lower
          FROM user_passkeys p
          JOIN users u ON u.id = p.user_id
@@ -633,10 +647,23 @@ export function findPasskeyForLogin(
     .get(credentialId) as PasskeyCredentialRow | undefined;
 }
 
+function credentialIdExists(db: DB, credentialId: string): boolean {
+  const userRow = db
+    .prepare('SELECT 1 AS present FROM user_passkeys WHERE credential_id = ?')
+    .get(credentialId);
+  if (userRow) return true;
+  const pendingRow = db
+    .prepare('SELECT 1 AS present FROM registration_passkeys WHERE credential_id = ?')
+    .get(credentialId);
+  return Boolean(pendingRow);
+}
+
 export function createUserPasskey(
   db: DB,
   input: {
     userId: string;
+    /** The WebAuthn user handle fixed when the credential was created. */
+    userHandle?: string;
     credentialId: string;
     publicKey: crypto.JsonWebKey;
     algorithm: number;
@@ -648,17 +675,15 @@ export function createUserPasskey(
   },
 ): PasskeyRow {
   if (countUserPasskeys(db, input.userId) >= MAX_PASSKEYS_PER_USER) throw new PasskeyLimitError();
-  const existing = db
-    .prepare('SELECT id FROM user_passkeys WHERE credential_id = ?')
-    .get(input.credentialId);
-  if (existing) throw new PasskeyConflictError();
+  if (credentialIdExists(db, input.credentialId)) throw new PasskeyConflictError();
   const id = crypto.randomUUID();
   const createdAt = input.now ?? nowIso();
+  const userHandle = input.userHandle ?? input.userId;
   db.prepare(
     `INSERT INTO user_passkeys
        (id, user_id, credential_id, public_key, algorithm, sign_count, name, transports,
-        aaguid, created_at, last_used_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+        aaguid, user_handle, created_at, last_used_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
   ).run(
     id,
     input.userId,
@@ -669,6 +694,7 @@ export function createUserPasskey(
     input.name,
     JSON.stringify(input.transports),
     input.aaguid,
+    userHandle,
     createdAt,
   );
   return {
@@ -681,9 +707,100 @@ export function createUserPasskey(
     name: input.name,
     transports: JSON.stringify(input.transports),
     aaguid: input.aaguid,
+    user_handle: userHandle,
     created_at: createdAt,
     last_used_at: null,
   };
+}
+
+export function createRegistrationPasskey(
+  db: DB,
+  input: {
+    registrationId: string;
+    credentialId: string;
+    publicKey: crypto.JsonWebKey;
+    algorithm: number;
+    signCount: number;
+    name: string;
+    transports: string[];
+    aaguid: string | null;
+    userHandle: string;
+    now?: string;
+  },
+): void {
+  if (credentialIdExists(db, input.credentialId)) throw new PasskeyConflictError();
+  db.prepare(
+    `INSERT INTO registration_passkeys
+       (registration_id, credential_id, public_key, algorithm, sign_count, name, transports,
+        aaguid, user_handle, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    input.registrationId,
+    input.credentialId,
+    JSON.stringify(input.publicKey),
+    input.algorithm,
+    input.signCount,
+    input.name,
+    JSON.stringify(input.transports),
+    input.aaguid,
+    input.userHandle,
+    input.now ?? nowIso(),
+  );
+}
+
+/**
+ * Move a pending registration's passkey into the approved account in the same
+ * transaction as the account creation. A credential id claimed by another account in
+ * the meantime is dropped rather than blocking the approval.
+ */
+export function transferRegistrationPasskey(
+  db: DB,
+  registrationId: string,
+  userId: string,
+): boolean {
+  const row = db
+    .prepare(
+      `SELECT registration_id, credential_id, public_key, algorithm, sign_count, name,
+              transports, aaguid, user_handle, created_at
+         FROM registration_passkeys WHERE registration_id = ?`,
+    )
+    .get(registrationId) as RegistrationPasskeyRow | undefined;
+  if (!row) return false;
+  const claimed = db
+    .prepare('SELECT 1 AS present FROM user_passkeys WHERE credential_id = ?')
+    .get(row.credential_id);
+  if (claimed) {
+    db.prepare('DELETE FROM registration_passkeys WHERE registration_id = ?').run(registrationId);
+    return false;
+  }
+  db.prepare(
+    `INSERT INTO user_passkeys
+       (id, user_id, credential_id, public_key, algorithm, sign_count, name, transports,
+        aaguid, user_handle, created_at, last_used_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+  ).run(
+    crypto.randomUUID(),
+    userId,
+    row.credential_id,
+    row.public_key,
+    row.algorithm,
+    row.sign_count,
+    row.name,
+    row.transports,
+    row.aaguid,
+    row.user_handle,
+    row.created_at,
+  );
+  db.prepare('DELETE FROM registration_passkeys WHERE registration_id = ?').run(registrationId);
+  return true;
+}
+
+export function deleteRegistrationPasskey(db: DB, registrationId: string): number {
+  return Number(
+    db
+      .prepare('DELETE FROM registration_passkeys WHERE registration_id = ?')
+      .run(registrationId).changes,
+  );
 }
 
 export function updatePasskeyUsage(

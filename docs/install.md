@@ -212,7 +212,10 @@ until the host-authorized link is completed. The setup page is not a public sign
 
 Password sign-in is unchanged. After setup, any account can add an optional passkey from
 **My Account → Password & recovery → Passkeys**; the sign-in page then shows **Sign in with
-a passkey**. Passkeys require an HTTPS domain name (or `http://localhost`); browsers do
+a passkey**. Public registration also offers an optional passkey step; that credential is
+held with the pending registration and becomes usable only after administrator approval.
+The first-run setup wizard can create an optional passkey for the administrator too.
+Passkeys require an HTTPS domain name (or `http://localhost`); browsers do
 not accept a raw IP address as the WebAuthn relying-party id, so a direct plain-HTTP LAN
 address will not offer them. The installer records the chosen public URL as
 `INUMIO_PUBLIC_ORIGIN` for WebAuthn. If the proxy presents a different public origin or a

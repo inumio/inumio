@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import test from 'node:test';
+import { armInstanceSetup } from '../src/server/setup.js';
 import {
   createTestApp,
   destroyTestApp,
@@ -642,4 +643,264 @@ test('a recovery-code sign-in retires passkeys and leaves the new password worki
     body: JSON.stringify({ username: 'erin', password: 'a-new-passphrase-for-me' }),
   });
   assert.equal(passwordLogin.status, 200);
+});
+
+test('a passkey can be added during public registration and moves with the approved account', async (t) => {
+  const context = await createTestApp();
+  t.after(() => destroyTestApp(context));
+  await makeUser(context, 'admin', { role: 'admin' });
+  const adminSession = await login(context, 'admin');
+  const enable = await request(context, '/api/admin/registrations/settings', {
+    method: 'PATCH',
+    cookie: adminSession.cookie,
+    headers: { Origin: context.baseUrl },
+    body: { enabled: true },
+  });
+  assert.equal(enable.status, 200);
+
+  const authenticator = generateAuthenticator();
+  const optionsResponse = await request(context, '/api/registration/passkey/options', {
+    method: 'POST',
+    headers: { Origin: context.baseUrl },
+    body: { username: 'newperson', displayName: 'New Person' },
+  });
+  assert.equal(optionsResponse.status, 200);
+  const registrationOptions = optionsResponse.body as {
+    flowId: string;
+    options: CreationOptions;
+  };
+  assert.equal(registrationOptions.options.rp.id, '127.0.0.1');
+  assert.equal(registrationOptions.options.user.name, 'newperson');
+  assert.deepEqual(registrationOptions.options.excludeCredentials, []);
+
+  const registrationPassword = 'a-long-registration-passphrase';
+  const created = await request(context, '/api/registration', {
+    method: 'POST',
+    headers: { Origin: context.baseUrl },
+    body: {
+      displayName: 'New Person',
+      username: 'newperson',
+      password: registrationPassword,
+      passkey: {
+        flowId: registrationOptions.flowId,
+        name: 'Registration key',
+        credential: registrationCredential(authenticator, {
+          challenge: registrationOptions.options.challenge,
+          origin: context.baseUrl,
+          rpId: registrationOptions.options.rp.id,
+        }),
+      },
+    },
+  });
+  assert.equal(created.status, 201);
+  const createdBody = created.body as {
+    status: string;
+    recoveryCodes: string[];
+    passkey: boolean;
+  };
+  assert.equal(createdBody.status, 'pending');
+  assert.equal(createdBody.recoveryCodes.length, 10);
+  assert.equal(createdBody.passkey, true);
+
+  const registrationRow = context.app.db
+    .prepare("SELECT id FROM registrations WHERE username_lower = 'newperson'")
+    .get() as { id: string };
+  const pendingCount = context.app.db
+    .prepare('SELECT COUNT(*) AS n FROM registration_passkeys WHERE registration_id = ?')
+    .get(registrationRow.id) as { n: number };
+  assert.equal(Number(pendingCount.n), 1);
+  assert.equal(
+    (
+      context.app.db
+        .prepare('SELECT COUNT(*) AS n FROM user_passkeys WHERE user_id IN (SELECT id FROM users)')
+        .get() as { n: number }
+    ).n,
+    0,
+    'the pending registration has not created an account passkey yet',
+  );
+
+  const beforeApproval = await passkeyLogin(context, authenticator, {
+    userId: 'not-created-yet',
+    signCount: 1,
+    userHandleOverride: registrationOptions.flowId,
+  });
+  assert.equal(beforeApproval.status, 401);
+
+  const approved = await request(
+    context,
+    `/api/admin/registrations/${encodeURIComponent(registrationRow.id)}/decision`,
+    {
+      method: 'POST',
+      cookie: adminSession.cookie,
+      headers: { Origin: context.baseUrl },
+      body: { decision: 'approve' },
+    },
+  );
+  assert.equal(approved.status, 200);
+  const user = context.app.db
+    .prepare("SELECT id FROM users WHERE username_lower = 'newperson'")
+    .get() as { id: string };
+  assert.ok(user.id);
+  const transferred = context.app.db
+    .prepare(
+      `SELECT credential_id, user_handle FROM user_passkeys
+        WHERE user_id = ? AND name = 'Registration key'`,
+    )
+    .get(user.id) as { credential_id: string; user_handle: string } | undefined;
+  assert.ok(transferred);
+  assert.equal(transferred.credential_id, b64url(authenticator.credentialId));
+  assert.equal(transferred.user_handle, registrationOptions.flowId);
+  assert.equal(
+    (
+      context.app.db
+        .prepare('SELECT COUNT(*) AS n FROM registration_passkeys WHERE registration_id = ?')
+        .get(registrationRow.id) as { n: number }
+    ).n,
+    0,
+  );
+
+  const afterApproval = await passkeyLogin(context, authenticator, {
+    userId: user.id,
+    signCount: 1,
+    userHandleOverride: registrationOptions.flowId,
+  });
+  assert.equal(afterApproval.status, 200);
+  const passwordLogin = await login(context, 'newperson', registrationPassword);
+  assert.equal(passwordLogin.user.username, 'newperson');
+
+  // Declining another pending request removes its staged credential.
+  const declinedAuthenticator = generateAuthenticator();
+  const declinedOptions = await request(context, '/api/registration/passkey/options', {
+    method: 'POST',
+    headers: { Origin: context.baseUrl },
+    body: { username: 'secondperson', displayName: 'Second Person' },
+  });
+  assert.equal(declinedOptions.status, 200);
+  const secondOptions = declinedOptions.body as { flowId: string; options: CreationOptions };
+  const secondCreated = await request(context, '/api/registration', {
+    method: 'POST',
+    headers: { Origin: context.baseUrl },
+    body: {
+      displayName: 'Second Person',
+      username: 'secondperson',
+      password: registrationPassword,
+      passkey: {
+        flowId: secondOptions.flowId,
+        name: 'Declined key',
+        credential: registrationCredential(declinedAuthenticator, {
+          challenge: secondOptions.options.challenge,
+          origin: context.baseUrl,
+          rpId: secondOptions.options.rp.id,
+        }),
+      },
+    },
+  });
+  assert.equal(secondCreated.status, 201);
+  const secondRow = context.app.db
+    .prepare("SELECT id FROM registrations WHERE username_lower = 'secondperson'")
+    .get() as { id: string };
+  const declined = await request(
+    context,
+    `/api/admin/registrations/${encodeURIComponent(secondRow.id)}/decision`,
+    {
+      method: 'POST',
+      cookie: adminSession.cookie,
+      headers: { Origin: context.baseUrl },
+      body: { decision: 'decline' },
+    },
+  );
+  assert.equal(declined.status, 200);
+  assert.equal(
+    (
+      context.app.db
+        .prepare('SELECT COUNT(*) AS n FROM registration_passkeys WHERE registration_id = ?')
+        .get(secondRow.id) as { n: number }
+    ).n,
+    0,
+  );
+});
+
+test('the first-run setup wizard can add a passkey for the administrator', async (t) => {
+  const context = await createTestApp();
+  t.after(() => destroyTestApp(context));
+  const { token } = armInstanceSetup(context.app.db);
+  const session = await request(context, '/api/setup/session', {
+    method: 'POST',
+    headers: { 'X-Setup-Token': token },
+  });
+  assert.equal(session.status, 200);
+  const cookie = (session.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+  assert.match(cookie, /^inumio_setup=/);
+
+  const authenticator = generateAuthenticator();
+  const optionsResponse = await request(context, '/api/setup/passkey/options', {
+    method: 'POST',
+    cookie,
+    headers: { Origin: context.baseUrl },
+    body: { username: 'ada', displayName: 'Ada Lovelace' },
+  });
+  assert.equal(optionsResponse.status, 200);
+  const setupOptions = optionsResponse.body as { flowId: string; options: CreationOptions };
+  assert.equal(setupOptions.options.rp.id, '127.0.0.1');
+  assert.equal(setupOptions.options.user.name, 'ada');
+
+  const adminPassword = 'a-long-first-run-passphrase';
+  const completed = await request(context, '/api/setup/complete', {
+    method: 'POST',
+    cookie,
+    headers: { Origin: context.baseUrl },
+    body: {
+      admin: {
+        displayName: 'Ada Lovelace',
+        username: 'ada',
+        password: adminPassword,
+      },
+      channel: {
+        title: 'General',
+        topic: null,
+        isPrivate: false,
+      },
+      options: {
+        fileSharing: true,
+        detailedReadReceipts: true,
+        timezone: 'America/Los_Angeles',
+      },
+      passkey: {
+        flowId: setupOptions.flowId,
+        name: 'Setup key',
+        credential: registrationCredential(authenticator, {
+          challenge: setupOptions.options.challenge,
+          origin: context.baseUrl,
+          rpId: setupOptions.options.rp.id,
+        }),
+      },
+    },
+  });
+  assert.equal(completed.status, 201);
+  const completedBody = completed.body as {
+    admin: { id: string; username: string };
+    passkey: boolean;
+  };
+  assert.equal(completedBody.admin.username, 'ada');
+  assert.equal(completedBody.passkey, true);
+  const passkeyRow = context.app.db
+    .prepare(
+      `SELECT credential_id, user_handle FROM user_passkeys
+        WHERE user_id = ? AND name = 'Setup key'`,
+    )
+    .get(completedBody.admin.id) as
+    | { credential_id: string; user_handle: string }
+    | undefined;
+  assert.ok(passkeyRow);
+  assert.equal(passkeyRow.credential_id, b64url(authenticator.credentialId));
+  assert.equal(passkeyRow.user_handle, setupOptions.flowId);
+
+  const passkeySession = await passkeyLogin(context, authenticator, {
+    userId: completedBody.admin.id,
+    signCount: 1,
+    userHandleOverride: setupOptions.flowId,
+  });
+  assert.equal(passkeySession.status, 200);
+  const passwordLogin = await login(context, 'ada', adminPassword);
+  assert.equal(passwordLogin.user.username, 'ada');
 });
