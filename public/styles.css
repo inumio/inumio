@@ -8022,6 +8022,9 @@ img.emoji {
   grid-template-columns:
     repeat(auto-fill,
       minmax(max(32px, calc(var(--picker-emoji-width, 28px) + 4px), calc(var(--picker-emoji-height, 28px) + 4px)), 1fr));
+  /* Explicit rows: iOS Safari does not reliably let a button's aspect-ratio size its
+     grid row, so a 44 px custom emoji would sit in a 44 px row and touch the next row. */
+  grid-auto-rows: max(32px, calc(var(--picker-emoji-height, 28px) + 4px), calc(var(--picker-emoji-width, 28px) + 4px));
   gap: 2px;
   align-content: start;
   padding: 8px;
@@ -8033,7 +8036,7 @@ img.emoji {
   align-items: center;
   justify-content: center;
   width: 100%;
-  aspect-ratio: 1;
+  height: max(32px, calc(var(--picker-emoji-height, 28px) + 4px), calc(var(--picker-emoji-width, 28px) + 4px));
   padding: 0;
   border: 0;
   border-radius: var(--radius-sm);

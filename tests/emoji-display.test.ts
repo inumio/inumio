@@ -222,6 +222,15 @@ test('the picker emoji size applies to every emoji in the picker', () => {
     rule('.emoji-picker-grid'),
     /calc\(var\(--picker-emoji-height, 28px\) \+ 4px\)/,
   );
+  // Rows must grow with the emoji too. Relying on the button's aspect-ratio leaves a
+  // 44 px emoji in a 44 px row on iOS Safari, so the picker sets the row and item height
+  // explicitly instead of crowding vertically when the picker is narrow.
+  assert.match(rule('.emoji-picker-grid'), /grid-auto-rows:\s*max\(/);
+  assert.match(rule('.emoji-picker-grid'), /grid-auto-rows:[^;]*--picker-emoji-height/);
+  const item = rule('.emoji-picker-item');
+  assert.doesNotMatch(item, /aspect-ratio/);
+  assert.match(item, /height:\s*max\(32px/);
+  assert.match(item, /height:[^;]*calc\(var\(--picker-emoji-height, 28px\) \+ 4px\)/);
 });
 
 test('invalid emoji display dimensions are refused', async (t) => {
