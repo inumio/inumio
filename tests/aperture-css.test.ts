@@ -79,6 +79,16 @@ test('Aperture keeps safe areas, blur fallbacks and touch-visible message action
   assert.match(css, /--ap-touch:\s*44px/);
   assert.match(css, /min-height:\s*var\(--ap-touch\)/);
   assert.match(css, /font-size:\s*1rem/);
+  assert.match(
+    css,
+    /\.modal-body\s*\{[^}]*flex:\s*1;[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;/,
+    'full-screen sheets must give their body the scrolling height',
+  );
+  assert.doesNotMatch(
+    css,
+    /\.modal-card > \.modal-body\s*\{[^}]*flex:\s*none/,
+    'the modal body must not be pinned to its content height',
+  );
 });
 
 test('tablet shell uses the plan width and the 980 px list threshold', () => {

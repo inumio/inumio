@@ -1067,7 +1067,6 @@ html:is([data-layout="phone"], [data-layout="tablet"]) .icon-button.modal-close 
   font-size: 1.5rem;
 }
 
-html:is([data-layout="phone"], [data-layout="tablet"]) .modal-card > .modal-body,
 html:is([data-layout="phone"], [data-layout="tablet"]) .modal-card > .admin-tabs {
   flex: none;
 }
