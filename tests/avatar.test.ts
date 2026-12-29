@@ -92,8 +92,27 @@ test('a user can upload, serve, replace and remove a custom avatar', async (t) =
   });
   assert.equal(served.status, 200);
   assert.equal(served.headers.get('content-type'), 'image/png');
-  assert.match(served.headers.get('cache-control') ?? '', /private, max-age=86400/);
+  assert.match(
+    served.headers.get('cache-control') ?? '',
+    /private, max-age=31536000, immutable/,
+  );
+  const avatarEtag = served.headers.get('etag');
+  assert.ok(avatarEtag, 'the avatar response carries an ETag');
+  const avatarLastModified = served.headers.get('last-modified');
+  assert.ok(avatarLastModified, 'the avatar response carries Last-Modified');
   assert.equal(Buffer.compare(Buffer.from(await served.arrayBuffer()), firstBytes), 0);
+
+  const notModified = await fetch(`${context.baseUrl}${firstUrl}`, {
+    headers: { Cookie: bobSession.cookie, 'If-None-Match': avatarEtag! },
+  });
+  assert.equal(notModified.status, 304);
+  assert.equal((await notModified.arrayBuffer()).byteLength, 0);
+
+  const notModifiedSince = await fetch(`${context.baseUrl}${firstUrl}`, {
+    headers: { Cookie: bobSession.cookie, 'If-Modified-Since': avatarLastModified! },
+  });
+  assert.equal(notModifiedSince.status, 304);
+  assert.equal((await notModifiedSince.arrayBuffer()).byteLength, 0);
 
   const me = await request(context, '/api/me', { cookie: aliceSession.cookie });
   assert.equal((me.body as { user: PublicUser }).user.avatarUrl, firstUrl);

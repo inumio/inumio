@@ -571,32 +571,29 @@ function safeJoin(base: string, requestPath: string): string | undefined {
   return resolved;
 }
 
-function sendFile(
-  res: http.ServerResponse,
-  file: string,
-  immutable = false,
-  headers: Record<string, string> = {},
-): void {
-  fs.readFile(file, (error, data) => {
-    if (error) {
-      json(res, 404, { error: 'not found' });
-      return;
-    }
-    const type = MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
-    res.writeHead(200, {
-      ...SECURITY_HEADERS,
-      'Content-Type': type,
-      'Content-Length': data.length,
-      'Cache-Control': immutable ? 'public, max-age=86400' : 'no-cache',
-      ...headers,
-    });
-    res.end(data);
-  });
+interface CacheValidators {
+  etag: string;
+  lastModified: string;
+  mtime: Date;
 }
 
-// Conditional-request helpers for the upload route. Browsers revalidate cached
-// uploads with If-None-Match / If-Modified-Since, and media elements fetch with
-// byte ranges; both need standards-shaped answers or the whole file moves again.
+/**
+ * Strong validators for a file served under a stable URL. The caller identifies the
+ * stored name so the ETag changes whenever a different file takes over that URL, and
+ * size plus mtime make an in-place rewrite visible as well.
+ */
+function cacheValidators(stat: fs.Stats, identity: string): CacheValidators {
+  const name = identity.replace(/["\\]/g, '_');
+  return {
+    etag: `"${name}-${stat.size.toString(16)}-${Math.round(stat.mtimeMs).toString(16)}"`,
+    lastModified: stat.mtime.toUTCString(),
+    mtime: stat.mtime,
+  };
+}
+
+// Conditional-request helpers for file routes. Browsers revalidate cached files with
+// If-None-Match / If-Modified-Since, and media elements fetch with byte ranges; both
+// need standards-shaped answers or the whole file moves again.
 function etagMatches(header: string, etag: string): boolean {
   if (header.trim() === '*') return true;
   const normalize = (value: string): string => value.trim().replace(/^W\//i, '');
@@ -610,6 +607,75 @@ function notModifiedSince(header: string | undefined, mtime: Date): boolean {
   if (Number.isNaN(since)) return false;
   // Last-Modified carries second resolution, so compare at that granularity.
   return Math.floor(mtime.getTime() / 1000) * 1000 <= since;
+}
+
+function requestNotModified(req: http.IncomingMessage, validators: CacheValidators): boolean {
+  const ifNoneMatch = req.headers['if-none-match'];
+  if (typeof ifNoneMatch === 'string') return etagMatches(ifNoneMatch, validators.etag);
+  return notModifiedSince(req.headers['if-modified-since'], validators.mtime);
+}
+
+const PUBLIC_DAY_CACHE = 'public, max-age=86400';
+const PUBLIC_IMMUTABLE_CACHE = 'public, max-age=31536000, immutable';
+const PRIVATE_IMMUTABLE_CACHE = 'private, max-age=31536000, immutable';
+
+/**
+ * Serve a file from disk with validators, conditional revalidation and an explicit
+ * cache policy. Versioned asset URLs use an immutable policy; unversioned files use
+ * `no-cache`, which still avoids a body transfer because the browser can revalidate
+ * with ETag / Last-Modified. Callers may pass a Cache-Control header to override
+ * (for example `no-store` on setup pages that must never be reused).
+ */
+function sendFile(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  file: string,
+  options: {
+    cacheControl?: string;
+    headers?: Record<string, string>;
+  } = {},
+): void {
+  const headers = options.headers ?? {};
+  const cacheControl = headers['Cache-Control'] ?? options.cacheControl ?? 'no-cache';
+  void (async () => {
+    let stat: fs.Stats;
+    try {
+      stat = await fs.promises.stat(file);
+    } catch {
+      json(res, 404, { error: 'not found' });
+      return;
+    }
+    const validators = cacheValidators(stat, path.basename(file));
+    if (cacheControl !== 'no-store' && requestNotModified(req, validators)) {
+      res.writeHead(304, {
+        ...SECURITY_HEADERS,
+        'Cache-Control': cacheControl,
+        ETag: validators.etag,
+        'Last-Modified': validators.lastModified,
+        ...headers,
+      });
+      res.end();
+      return;
+    }
+    let data: Buffer;
+    try {
+      data = await fs.promises.readFile(file);
+    } catch {
+      json(res, 404, { error: 'not found' });
+      return;
+    }
+    const type = MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
+    res.writeHead(200, {
+      ...SECURITY_HEADERS,
+      'Content-Type': type,
+      'Content-Length': data.length,
+      'Cache-Control': cacheControl,
+      ETag: validators.etag,
+      'Last-Modified': validators.lastModified,
+      ...headers,
+    });
+    res.end(req.method === 'HEAD' ? undefined : data);
+  })();
 }
 
 type ByteRange = { start: number; end: number };
@@ -2281,18 +2347,11 @@ export async function createApp(
         if (!file.startsWith(`${avatarDir()}${path.sep}`)) {
           throw new HttpError(404, 'avatar not found');
         }
-        fs.readFile(file, (error, data) => {
-          if (error) {
-            json(res, 404, { error: 'avatar not found' });
-            return;
-          }
-          res.writeHead(200, {
-            ...SECURITY_HEADERS,
-            'Content-Type': avatar.mime,
-            'Content-Length': data.length,
-            'Cache-Control': 'private, max-age=86400',
-          });
-          res.end(req.method === 'HEAD' ? undefined : data);
+        // The avatar URL carries ?v=<version>, which changes on every replacement, so
+        // the bytes behind a given URL never change and can be cached immutably.
+        sendFile(req, res, file, {
+          cacheControl: PRIVATE_IMMUTABLE_CACHE,
+          headers: { 'Content-Type': avatar.mime },
         });
         return true;
       }
@@ -2754,18 +2813,11 @@ export async function createApp(
         if (!file.startsWith(`${roomIconDir()}${path.sep}`)) {
           throw new HttpError(404, 'room icon not found');
         }
-        fs.readFile(file, (error, data) => {
-          if (error) {
-            json(res, 404, { error: 'room icon not found' });
-            return;
-          }
-          res.writeHead(200, {
-            ...SECURITY_HEADERS,
-            'Content-Type': icon.mime,
-            'Content-Length': data.length,
-            'Cache-Control': 'private, max-age=86400',
-          });
-          res.end(req.method === 'HEAD' ? undefined : data);
+        // Like avatars, a room icon URL carries ?v=<version> and is safe to cache
+        // immutably; a new icon arrives under a new versioned URL.
+        sendFile(req, res, file, {
+          cacheControl: PRIVATE_IMMUTABLE_CACHE,
+          headers: { 'Content-Type': icon.mime },
         });
         return true;
       }
@@ -5905,19 +5957,14 @@ export async function createApp(
         if (!file.startsWith(`${customEmojiDir()}${path.sep}`)) {
           throw new HttpError(404, 'custom emoji not found');
         }
-        fs.readFile(file, (error, data) => {
-          if (error) {
-            json(res, 404, { error: 'custom emoji not found' });
-            return;
-          }
-          res.writeHead(200, {
-            ...SECURITY_HEADERS,
+        // The client appends ?v=<updated_at>, so a replaced emoji gets a new URL and
+        // the old one can stay in the browser cache indefinitely.
+        sendFile(req, res, file, {
+          cacheControl: PRIVATE_IMMUTABLE_CACHE,
+          headers: {
             'Content-Type': fileInfo.mime,
-            'Content-Length': data.length,
-            'Cache-Control': 'private, max-age=86400',
             'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(id)}`,
-          });
-          res.end(req.method === 'HEAD' ? undefined : data);
+          },
         });
         return;
       }
@@ -5951,20 +5998,14 @@ export async function createApp(
         // live upload. Long immutable caching plus conditional revalidation keeps
         // repeat room visits off the wire; Accept-Ranges lets media elements
         // (and their range requests) reuse the cached copy instead of refetching.
-        const etag = `"${upload.storedName}-${stat.size.toString(16)}-${Math.round(stat.mtimeMs).toString(16)}"`;
-        const lastModified = stat.mtime.toUTCString();
-        const cacheControl = 'private, max-age=31536000, immutable';
-        const ifNoneMatch = req.headers['if-none-match'];
-        const notModified =
-          (typeof ifNoneMatch === 'string' && etagMatches(ifNoneMatch, etag)) ||
-          (ifNoneMatch === undefined &&
-            notModifiedSince(req.headers['if-modified-since'], stat.mtime));
-        if (notModified) {
+        const validators = cacheValidators(stat, upload.storedName);
+        const cacheControl = PRIVATE_IMMUTABLE_CACHE;
+        if (requestNotModified(req, validators)) {
           res.writeHead(304, {
             ...SECURITY_HEADERS,
             'Cache-Control': cacheControl,
-            ETag: etag,
-            'Last-Modified': lastModified,
+            ETag: validators.etag,
+            'Last-Modified': validators.lastModified,
           });
           res.end();
           return;
@@ -5976,8 +6017,8 @@ export async function createApp(
             'Content-Type': upload.mime,
             'Content-Range': `bytes */${stat.size}`,
             'Cache-Control': cacheControl,
-            ETag: etag,
-            'Last-Modified': lastModified,
+            ETag: validators.etag,
+            'Last-Modified': validators.lastModified,
           });
           res.end();
           return;
@@ -5988,8 +6029,8 @@ export async function createApp(
           'Content-Disposition': `${disposition}; filename*=UTF-8''${encodeURIComponent(upload.filename)}`,
           'Cache-Control': cacheControl,
           'Accept-Ranges': 'bytes',
-          ETag: etag,
-          'Last-Modified': lastModified,
+          ETag: validators.etag,
+          'Last-Modified': validators.lastModified,
           ...(range
             ? {
                 'Content-Range': `bytes ${range.start}-${range.end}/${stat.size}`,
@@ -6017,9 +6058,11 @@ export async function createApp(
             redirect(res, '/');
             return;
           }
-          sendFile(res, path.join(config.publicDir, 'setup.html'), false, {
-            'Cache-Control': 'no-store',
-            'Referrer-Policy': 'no-referrer',
+          sendFile(req, res, path.join(config.publicDir, 'setup.html'), {
+            headers: {
+              'Cache-Control': 'no-store',
+              'Referrer-Policy': 'no-referrer',
+            },
           });
           return;
         }
@@ -6049,9 +6092,11 @@ export async function createApp(
             redirect(res, '/');
             return;
           }
-          sendFile(res, path.join(config.publicDir, 'ai-setup.html'), false, {
-            'Cache-Control': 'no-store',
-            'Referrer-Policy': 'no-referrer',
+          sendFile(req, res, path.join(config.publicDir, 'ai-setup.html'), {
+            headers: {
+              'Cache-Control': 'no-store',
+              'Referrer-Policy': 'no-referrer',
+            },
           });
           return;
         }
@@ -6060,9 +6105,11 @@ export async function createApp(
             redirect(res, '/login');
             return;
           }
-          sendFile(res, path.join(config.publicDir, 'register.html'), false, {
-            'Cache-Control': 'no-store',
-            'Referrer-Policy': 'no-referrer',
+          sendFile(req, res, path.join(config.publicDir, 'register.html'), {
+            headers: {
+              'Cache-Control': 'no-store',
+              'Referrer-Policy': 'no-referrer',
+            },
           });
           return;
         }
@@ -6076,25 +6123,25 @@ export async function createApp(
           pathname === '/image-playground' ||
           pathname === '/community-gallery'
         ) {
-          sendFile(res, path.join(config.publicDir, 'index.html'));
+          sendFile(req, res, path.join(config.publicDir, 'index.html'));
           return;
         }
         if (pathname === '/styles.css') {
-          sendFile(res, path.join(config.publicDir, 'styles.css'));
+          sendFile(req, res, path.join(config.publicDir, 'styles.css'));
           return;
         }
         // Product mark assets are public before login and before setup is complete.
         if (pathname.startsWith('/brand/')) {
           const file = safeJoin(path.join(config.publicDir, 'brand'), pathname.slice('/brand'.length));
           if (file) {
-            sendFile(res, file);
+            sendFile(req, res, file);
             return;
           }
         }
         if (pathname.startsWith('/fonts/')) {
           const file = safeJoin(path.join(config.publicDir, 'fonts'), pathname.slice('/fonts'.length));
           if (file) {
-            sendFile(res, file, true);
+            sendFile(req, res, file, { cacheControl: PUBLIC_DAY_CACHE });
             return;
           }
         }
@@ -6103,7 +6150,7 @@ export async function createApp(
         if (pathname.startsWith('/sounds/')) {
           const file = safeJoin(path.join(config.publicDir, 'sounds'), pathname.slice('/sounds'.length));
           if (file) {
-            sendFile(res, file, true);
+            sendFile(req, res, file, { cacheControl: PUBLIC_DAY_CACHE });
             return;
           }
         }
@@ -6113,14 +6160,18 @@ export async function createApp(
           const file = safeJoin(path.join(config.publicDir, 'emoji'), pathname.slice('/emoji'.length));
           if (file) {
             // Sprite sheets are immutable; the catalog is revalidated so a rebuild is seen.
-            sendFile(res, file, !pathname.endsWith('/catalog.json'));
+            sendFile(req, res, file, {
+              cacheControl: pathname.endsWith('/catalog.json')
+                ? 'no-cache'
+                : PUBLIC_IMMUTABLE_CACHE,
+            });
             return;
           }
         }
         if (pathname.startsWith('/assets/')) {
           const file = safeJoin(config.clientDir, pathname.slice('/assets'.length));
           if (file) {
-            sendFile(res, file);
+            sendFile(req, res, file);
             return;
           }
         }
@@ -6132,14 +6183,14 @@ export async function createApp(
             pathname.slice('/shared'.length),
           );
           if (file) {
-            sendFile(res, file);
+            sendFile(req, res, file);
             return;
           }
         }
         if (pathname === '/favicon.ico') {
           const favicon = path.join(config.publicDir, 'favicon.ico');
           if (fs.existsSync(favicon)) {
-            sendFile(res, favicon);
+            sendFile(req, res, favicon);
           } else {
             res.writeHead(204, SECURITY_HEADERS);
             res.end();

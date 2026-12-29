@@ -254,8 +254,18 @@ test('a custom emoji can be uploaded, aliased, served, renamed, replaced and del
   });
   assert.equal(served.status, 200);
   assert.equal(served.headers.get('content-type'), 'image/gif');
-  assert.match(served.headers.get('cache-control') ?? '', /private, max-age=86400/);
+  assert.match(
+    served.headers.get('cache-control') ?? '',
+    /private, max-age=31536000, immutable/,
+  );
+  const emojiEtag = served.headers.get('etag');
+  assert.ok(emojiEtag, 'the custom emoji response carries an ETag');
   assert.equal(Buffer.compare(Buffer.from(await served.arrayBuffer()), catjam), 0);
+  const notModified = await fetch(`${context.baseUrl}${emoji.url}`, {
+    headers: { Cookie: bobSession.cookie, 'If-None-Match': emojiEtag! },
+  });
+  assert.equal(notModified.status, 304);
+  assert.equal((await notModified.arrayBuffer()).byteLength, 0);
   const anonymousImage = await fetch(`${context.baseUrl}${emoji.url}`);
   assert.equal(anonymousImage.status, 401);
 

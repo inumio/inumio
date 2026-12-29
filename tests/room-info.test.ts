@@ -278,7 +278,18 @@ test('room info: icon upload, resize envelope, replacement and removal', async (
   });
   assert.equal(served.status, 200);
   assert.equal(served.headers.get('content-type'), 'image/png');
+  assert.match(
+    served.headers.get('cache-control') ?? '',
+    /private, max-age=31536000, immutable/,
+  );
+  const iconEtag = served.headers.get('etag');
+  assert.ok(iconEtag, 'the room icon response carries an ETag');
   assert.deepEqual([...new Uint8Array(await served.arrayBuffer())], [...first]);
+  const iconNotModified = await fetch(`${context.baseUrl}${firstUrl}`, {
+    headers: { Cookie: bobSession.cookie, 'If-None-Match': iconEtag! },
+  });
+  assert.equal(iconNotModified.status, 304);
+  assert.equal((await iconNotModified.arrayBuffer()).byteLength, 0);
 
   const outsider = await fetch(`${context.baseUrl}${firstUrl}`, {
     headers: { Cookie: carolSession.cookie },
