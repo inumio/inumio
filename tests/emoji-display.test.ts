@@ -211,6 +211,17 @@ test('the picker emoji size applies to every emoji in the picker', () => {
   }
   assert.match(rule('.emoji-picker-grid'), /var\(--picker-emoji-width, 28px\)/);
   assert.match(rule('.emoji-picker-grid'), /var\(--picker-emoji-height, 28px\)/);
+  // A larger preview needs the gutter too: at 28 px the 32 px minimum cell leaves 4 px
+  // around the emoji, and a 44 px custom emoji must keep that same breathing room instead
+  // of filling its cell and crowding or overlapping its neighbours.
+  assert.match(
+    rule('.emoji-picker-grid'),
+    /calc\(var\(--picker-emoji-width, 28px\) \+ 4px\)/,
+  );
+  assert.match(
+    rule('.emoji-picker-grid'),
+    /calc\(var\(--picker-emoji-height, 28px\) \+ 4px\)/,
+  );
 });
 
 test('invalid emoji display dimensions are refused', async (t) => {

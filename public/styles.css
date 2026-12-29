@@ -8014,13 +8014,14 @@ img.emoji {
   display: grid;
   flex: 1;
   /* Every preview is globally sized in Admin -> Emoji; grow the cells with it so a larger
-     emoji does not overlap its neighbours. */
+     emoji does not overlap its neighbours. The 4 px keeps the original 28 px preview in a
+     32 px cell, so a large custom emoji still has a gutter instead of filling its cell. */
   grid-template-columns:
     repeat(auto-fill,
-      minmax(max(32px, var(--picker-custom-emoji-width, 28px), var(--picker-custom-emoji-height, 28px)), 1fr));
+      minmax(max(32px, calc(var(--picker-custom-emoji-width, 28px) + 4px), calc(var(--picker-custom-emoji-height, 28px) + 4px)), 1fr));
   grid-template-columns:
     repeat(auto-fill,
-      minmax(max(32px, var(--picker-emoji-width, 28px), var(--picker-emoji-height, 28px)), 1fr));
+      minmax(max(32px, calc(var(--picker-emoji-width, 28px) + 4px), calc(var(--picker-emoji-height, 28px) + 4px)), 1fr));
   gap: 2px;
   align-content: start;
   padding: 8px;
