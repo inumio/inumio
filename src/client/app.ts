@@ -172,6 +172,7 @@ import { typingNames } from '../shared/typing.js';
 import type { LayoutMode, LayoutPreference } from '../shared/layout.js';
 import { initLayout, type LayoutController } from './layout.js';
 import { ReconnectSchedule } from './reconnect-schedule.js';
+import { mergeMessageHistory } from './message-sync.js';
 import {
   isSafeHref,
   parseMarkdown,
@@ -520,6 +521,20 @@ const state: State = {
   emojiDisplayPresets: EMOJI_SIZE_PRESETS,
   emojiDisplayLimits: { min: 8, max: 128 },
 };
+
+/**
+ * Which live message frames have reached this tab since it opened. A history request in
+ * flight must keep anything that arrived after it started, or a reconnect/room-open race
+ * would silently erase the new message from the window.
+ */
+let liveMessageFrame = 0;
+const liveMessageFrames = new Map<string, number>();
+
+function liveMessagesSince(sequence: number): Message[] {
+  return state.messages.filter(
+    (message) => (liveMessageFrames.get(message.id) ?? 0) > sequence,
+  );
+}
 
 /** Initialized once the DOM refs are in place; the boot script already painted. */
 let apertureLayout: LayoutController | undefined;
@@ -1949,6 +1964,7 @@ function showLogin(message?: string): void {
   resetImagePlaygroundClient();
   state.room = undefined;
   state.rooms = [];
+  liveMessageFrames.clear();
   state.messages = [];
   state.hasMore = false;
   state.loadingOlder = false;
@@ -6244,6 +6260,7 @@ function appendMessage(message: Message): void {
   if (state.messages.some((existing) => existing.id === message.id)) return;
   const shouldScroll = isNearBottom();
   state.messages.push(message);
+  liveMessageFrames.set(message.id, ++liveMessageFrame);
   const empty = messageList.querySelector('.empty-room');
   if (empty) empty.remove();
   messageList.append(makeMessageElement(message));
@@ -6436,6 +6453,7 @@ async function selectRoom(room: Room, push: boolean): Promise<void> {
   // Tell the server which room this page is actually looking at before the fetch starts;
   // the server must already know if the room is focused while a message arrives.
   reportViewing();
+  liveMessageFrames.clear();
   state.messages = [];
   state.hasMore = false;
   state.loadingOlder = false;
@@ -6466,12 +6484,13 @@ async function selectRoom(room: Room, push: boolean): Promise<void> {
   }
   subscribeToRoom(target);
   messageList.replaceChildren(h('div', 'empty-room', 'Loading messages…'));
+  const liveSequenceAtFetch = liveMessageFrame;
   try {
     const response = await api<{ messages: Message[]; hasMore: boolean }>(
       `/api/rooms/${encodeURIComponent(target.id)}/messages?limit=50`,
     );
     if (state.room?.id !== target.id) return;
-    state.messages = response.messages;
+    state.messages = mergeMessageHistory(response.messages, liveMessagesSince(liveSequenceAtFetch));
     state.hasMore = response.hasMore;
     renderMessages();
     if (pendingFocus && pendingFocus.roomId === target.id) {
@@ -6897,6 +6916,10 @@ function openConnectionAttempt(): void {
     subscribeToAllRooms();
     if (state.room) subscribeToRoom(state.room);
     reportViewing();
+    // A new socket can open after messages were sent while no socket was subscribed
+    // (initial boot, mobile suspend, network loss). Subscriptions only carry future
+    // frames, so reconcile the room list and the open room from the server as well.
+    void catchUpWorkspace();
     // A missed gallery frame can only delay a hint; the server is always the source of
     // current availability, permissions and the listing after a reconnect.
     void refreshCommunityGalleryStatus().then((status) => {
@@ -9596,15 +9619,80 @@ async function reloadActiveRoomMessages(): Promise<void> {
   const room = state.room;
   if (!room) return;
   try {
+    const liveSequenceAtFetch = liveMessageFrame;
     const response = await api<{ messages: Message[]; hasMore: boolean }>(
       `/api/rooms/${encodeURIComponent(room.id)}/messages?limit=50`,
     );
     if (state.room?.id !== room.id) return;
-    state.messages = response.messages;
+    state.messages = mergeMessageHistory(response.messages, liveMessagesSince(liveSequenceAtFetch));
     state.hasMore = response.hasMore;
     rerenderPreservingScroll();
   } catch {
     // The next room open, or the socket's own refresh, corrects the list.
+  }
+}
+
+const CATCH_UP_MESSAGE_LIMIT = 50;
+
+/**
+ * Reconcile the open room after a gap (socket reconnect, returning to the tab, or the
+ * first connection after the initial history load). The latest page is merged with the
+ * history already on screen so older loaded messages survive and frames that arrive
+ * during the fetch are not lost. A gap larger than one page replaces the list instead.
+ */
+async function catchUpActiveRoomMessages(): Promise<void> {
+  const room = state.room;
+  if (!room) return;
+  const liveSequenceAtFetch = liveMessageFrame;
+  try {
+    const response = await api<{ messages: Message[]; hasMore: boolean }>(
+      `/api/rooms/${encodeURIComponent(room.id)}/messages?limit=${CATCH_UP_MESSAGE_LIMIT}`,
+    );
+    if (state.room?.id !== room.id) return;
+    const page = response.messages;
+    const pageIds = new Set(page.map((message) => message.id));
+    const overlapsExisting = state.messages.some((message) => pageIds.has(message.id));
+    const wasFollowing = followLatest;
+    if (state.messages.length === 0) {
+      state.messages = mergeMessageHistory(page, liveMessagesSince(liveSequenceAtFetch));
+      state.hasMore = response.hasMore;
+    } else if (overlapsExisting) {
+      state.messages = mergeMessageHistory(page, state.messages);
+    } else {
+      state.messages = mergeMessageHistory(page, liveMessagesSince(liveSequenceAtFetch));
+      state.hasMore = response.hasMore;
+    }
+    if (wasFollowing) scrollToBottom();
+    else rerenderPreservingScroll();
+    if (document.visibilityState === 'visible') void markRoomRead(room.id);
+  } catch {
+    // The next room open or socket reconnect tries again.
+  }
+}
+
+let catchUpRunning = false;
+let catchUpQueued = false;
+
+/**
+ * After any connection or visibility gap, resync the room list (unread badges and
+ * memberships) and the open room's messages. Cleanup/runs are serialized so a quick
+ * reconnect plus visibility event cannot fetch the same history twice in parallel.
+ */
+async function catchUpWorkspace(): Promise<void> {
+  if (!state.user || state.stopping) return;
+  if (catchUpRunning) {
+    catchUpQueued = true;
+    return;
+  }
+  catchUpRunning = true;
+  try {
+    do {
+      catchUpQueued = false;
+      await refreshRoomsFromServer();
+      await catchUpActiveRoomMessages();
+    } while (catchUpQueued && !state.stopping && state.user);
+  } finally {
+    catchUpRunning = false;
   }
 }
 
@@ -17527,6 +17615,11 @@ document.addEventListener('visibilitychange', () => {
   reportViewing();
   if (document.visibilityState !== 'visible') return;
   reportActivity();
+  // iOS Safari can suspend a hidden page long enough for the socket (or its queued
+  // frames) to be lost. Reconnect now instead of waiting out a frozen backoff timer,
+  // and reconcile the workspace because subscriptions only carry future frames.
+  if (connectionRunning && !connectionAttempt && connectionPhase === 'waiting') reconnectNow();
+  void catchUpWorkspace();
   if (state.room) void markRoomRead(state.room.id);
   if (state.communityGalleryOpen) void refreshCommunityGalleryFromVisibility();
 });
