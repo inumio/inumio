@@ -115,9 +115,13 @@ import {
   type ImageViewerTransform,
 } from './image-viewer-geometry.js';
 import {
+  cameraRotationTransform,
   cameraCaptureRotation,
   cameraPreviewRotation,
+  exifOrientationTransform,
+  readJpegExifOrientation,
   resolveCameraScreenAngle,
+  stripJpegExif,
   type CameraScreenState,
 } from './camera-orientation.js';
 import {
@@ -969,33 +973,56 @@ async function loadCameraPhoto(
  * two disagree; once the pixels are upright every viewer and the server see one shape.
  */
 async function normalizeCameraPhoto(blob: Blob): Promise<Blob> {
-  const photo = await loadCameraPhoto(blob);
+  let decodeBlob = blob;
+  let exifOrientation: number | undefined;
+  let browserAppliedExif = false;
+  try {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const orientation = readJpegExifOrientation(bytes);
+    if (orientation !== undefined && orientation !== 1) {
+      const stripped = stripJpegExif(bytes);
+      if (stripped) {
+        const body = stripped.buffer.slice(
+          stripped.byteOffset,
+          stripped.byteOffset + stripped.byteLength,
+        ) as ArrayBuffer;
+        decodeBlob = new Blob([body], { type: blob.type });
+        exifOrientation = orientation;
+      } else {
+        // The metadata could not be removed, so decoding the original applies it.
+        browserAppliedExif = true;
+      }
+    } else if (orientation !== undefined) {
+      exifOrientation = orientation;
+    }
+  } catch {
+    // A non-JPEG or unreadable header falls back to the decoder's own orientation.
+  }
+  const photo = await loadCameraPhoto(decodeBlob);
   if (!photo || !(photo.width > 0) || !(photo.height > 0)) {
     photo?.release();
     return blob;
   }
-  const rotation = cameraCaptureRotation(
-    { width: photo.width, height: photo.height },
-    cameraScreenState(),
-  );
-  const quarterTurn = rotation === 90 || rotation === 270;
+  const size = { width: photo.width, height: photo.height };
+  const geometry =
+    exifOrientation !== undefined
+      ? exifOrientationTransform(exifOrientation, size)
+      : browserAppliedExif
+        ? exifOrientationTransform(1, size)
+        : cameraRotationTransform(
+            cameraCaptureRotation(size, cameraScreenState()),
+            size,
+          );
   const canvas = document.createElement('canvas');
-  canvas.width = quarterTurn ? photo.height : photo.width;
-  canvas.height = quarterTurn ? photo.width : photo.height;
+  canvas.width = geometry.width;
+  canvas.height = geometry.height;
   const context = canvas.getContext('2d');
   if (!context) {
     photo.release();
     return blob;
   }
-  context.translate(canvas.width / 2, canvas.height / 2);
-  context.rotate((rotation * Math.PI) / 180);
-  context.drawImage(
-    photo.source,
-    -photo.width / 2,
-    -photo.height / 2,
-    photo.width,
-    photo.height,
-  );
+  context.setTransform(...geometry.matrix);
+  context.drawImage(photo.source, 0, 0, photo.width, photo.height);
   photo.release();
   return await new Promise((resolve) => {
     canvas.toBlob(
