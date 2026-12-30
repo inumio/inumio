@@ -147,6 +147,12 @@ export interface UpdateJobView {
   restoreAvailable?: boolean;
   /** Whether the rollback safety-copy directory is still retained. */
   reinstatementAvailable?: boolean;
+  /**
+   * Whether the release this snapshot would restore to is still present in the managed
+   * release store. When false, an administrator can acquire the exact release from the
+   * update feed or by uploading its package before restoring.
+   */
+  fromReleaseAvailable?: boolean;
   /** Another update must not start until an operator recovers this installation. */
   recoveryRequired?: boolean;
   /** When an operator cleared an interrupted/failed job through the host recovery command. */
@@ -176,6 +182,8 @@ export interface UpdatePreparationView {
   blockers: string[];
   warnings: string[];
   canStart: boolean;
+  /** Set when this package was verified to restore the completed job with this id. */
+  restoreOf?: string;
 }
 
 export interface UpdatePathPreparationView {

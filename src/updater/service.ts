@@ -188,6 +188,51 @@ export class UpdateService {
     return checkedUpgradePath(read.state?.lastAttempt, this.currentVersion);
   }
 
+  /**
+   * Resolve an exact release from the signed feed so a restore can reacquire a release
+   * that has been pruned from the local release store. This never mutates check state.
+   */
+  async lookupRelease(version: string, releaseId: string): Promise<UpdateRelease | undefined> {
+    const unavailable = this.unavailableReason();
+    if (unavailable) throw new UpdateCheckUnavailableError(unavailable);
+    const feedUrl = this.update.feedUrl;
+    if (!feedUrl) {
+      throw new UpdateCheckUnavailableError(
+        'This installation has no update feed configured. A host operator can enable the official feed with the root updater bootstrap.',
+      );
+    }
+    let feed: UpdateFeed;
+    try {
+      feed = await fetchUpdateFeed({
+        feedUrl,
+        channel: this.update.channel,
+        trustedKeys: this.update.trustedKeys,
+        production: this.production,
+        now: this.now(),
+        ...(this.timeoutMs === undefined ? {} : { timeoutMs: this.timeoutMs }),
+        ...(this.fetchImpl === undefined ? {} : { fetchImpl: this.fetchImpl }),
+      });
+    } catch (error) {
+      if (error instanceof UpdateFeedError) {
+        const message =
+          error.code === 'feed_expired'
+            ? 'The update feed has expired; Inumio did not use it.'
+            : 'The update feed could not be verified.';
+        throw new UpdateCheckUnavailableError(message, error.code);
+      }
+      if (error instanceof UpdateNetworkError) {
+        throw new UpdateCheckUnavailableError(error.message, 'network');
+      }
+      throw new UpdateCheckUnavailableError('The update feed could not be checked.', 'network');
+    }
+    return feed.releases.find(
+      (release) =>
+        release.channel === this.update.channel &&
+        release.version === version &&
+        release.releaseId === releaseId,
+    );
+  }
+
   /** Run one deliberate manual check. Simultaneous requests share it. */
   check(): Promise<AdminUpdatesView> {
     if (this.inFlight) return this.inFlight;

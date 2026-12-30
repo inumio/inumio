@@ -14,11 +14,12 @@ export interface ControllerFileConfig {
   stagingDir: string;
   jobsDir: string;
   snapshotsDir: string;
-  /** How long unreferenced prepared trees may remain (defaults to seven days). */
+  /** How long failed/unreferenced prepared trees may remain (defaults to 24 hours). */
   stagingTtlMs?: number;
-  /** Snapshot/job retention overrides; the controller supplies the defaults. */
+  /** Restore-point/job retention overrides; the controller supplies the defaults. */
   retention?: {
     snapshotKeepLatest?: number;
+    /** Optional maximum age for retained update restore points. */
     snapshotMaxAgeMs?: number;
     jobHistoryMs?: number;
   };
@@ -210,6 +211,8 @@ export function loadControllerConfig(file: string): LoadedControllerConfig {
     stagingDir: config.stagingDir,
     jobsDir: config.jobsDir,
     snapshotsDir: config.snapshotsDir,
+    releasesDir: config.layout.releasesDir,
+    currentLink: config.layout.currentLink,
     serviceGid: config.service.serviceGid,
     ...(config.stagingTtlMs === undefined ? {} : { stagingTtlMs: config.stagingTtlMs }),
     ...(config.retention === undefined ? {} : { retention: config.retention }),

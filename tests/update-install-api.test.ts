@@ -8,9 +8,14 @@ import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { loadConfig, repoRoot, type UpdateConfig } from '../src/server/config.js';
 import { UpdateController, type RollbackRunner, type UpdateRunner } from '../src/updater/controller.js';
-import { keyIdForPublicKey } from '../src/updater/signing.js';
+import { keyIdForPublicKey, signUpdateEnvelope } from '../src/updater/signing.js';
 import { sealReleaseTree } from '../src/updater/seal.js';
-import { UPDATE_PACKAGE_FORMAT, type UpdateTrustedKey } from '../src/shared/updater.js';
+import {
+  UPDATE_FEED_FORMAT,
+  UPDATE_FEED_KIND,
+  UPDATE_PACKAGE_FORMAT,
+  type UpdateTrustedKey,
+} from '../src/shared/updater.js';
 import { writeUpdateState } from '../src/updater/state.js';
 import type { ApplyReleaseInput, ApplyReleaseOutcome } from '../src/updater/transaction.js';
 import {
@@ -29,9 +34,8 @@ interface PackageFixture {
   trusted: UpdateTrustedKey;
 }
 
-function buildRelease(currentVersion: string): PackageFixture {
+function buildRelease(currentVersion: string, version = '99.0.0'): PackageFixture {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'inumio-upgrade-package-'));
-  const version = '99.0.0';
   const treeName = `inumio-${version}-linux-x64`;
   const tree = path.join(base, treeName);
   fs.mkdirSync(path.join(tree, 'runtime'), { recursive: true });
@@ -92,6 +96,7 @@ async function uploadAndPrepare(
   context: TestContext,
   cookie: string,
   fixture: PackageFixture,
+  completeQuery = '',
 ): Promise<Record<string, unknown>> {
   const created = await request(context, '/api/admin/updates/uploads', {
     method: 'POST',
@@ -121,7 +126,7 @@ async function uploadAndPrepare(
   }
   const completed = await request(
     context,
-    `/api/admin/updates/uploads/${upload.uploadId}/complete`,
+    `/api/admin/updates/uploads/${upload.uploadId}/complete${completeQuery}`,
     { method: 'POST', cookie },
   );
   assert.equal(completed.status, 200, JSON.stringify(completed.body));
@@ -434,4 +439,259 @@ test('starting an update requires the admin password and reaches the root contro
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   assert.equal(rollbackState, 'succeeded');
+});
+
+test('an older release can be uploaded to satisfy a restore point and handed to rollback', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inumio-restore-acquire-'));
+  const currentVersion = loadConfig().version;
+  const fixture = buildRelease(currentVersion, '0.3.0');
+  const staging = path.join(dir, 'staging');
+  fs.mkdirSync(staging);
+  const jobsDir = path.join(dir, 'jobs');
+  fs.mkdirSync(jobsDir, { recursive: true });
+  const snapshotsDir = path.join(dir, 'snapshots');
+  const snapshotDirectory = path.join(snapshotsDir, 'restore-job');
+  fs.mkdirSync(snapshotDirectory, { recursive: true });
+  fs.writeFileSync(
+    path.join(jobsDir, 'restore-job.json'),
+    `${JSON.stringify({
+      formatVersion: 1,
+      id: 'restore-job',
+      kind: 'update',
+      state: 'succeeded',
+      stage: 'complete',
+      fromVersion: '0.3.0',
+      fromReleaseId: 'release-0.3.0',
+      toVersion: currentVersion,
+      toReleaseId: 'release-current',
+      snapshotId: 'restore-job',
+      snapshotDirectory,
+      snapshotManifestSha256: 'a'.repeat(64),
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    })}\n`,
+    { mode: 0o600 },
+  );
+  let capturedRelease: { treeRoot: string; expectedManifestSha256: string } | undefined;
+  const runUpdate: UpdateRunner = async () => {
+    throw new Error('not called');
+  };
+  const runRollback: RollbackRunner = async (input) => {
+    capturedRelease = input.release;
+    return {
+      ok: true,
+      fromVersion: currentVersion,
+      fromReleaseId: 'release-current',
+      toVersion: '0.3.0',
+      toReleaseId: 'release-0.3.0',
+      safetySnapshot: {
+        id: input.jobId,
+        directory: path.join(input.snapshotsDir, input.jobId),
+        manifestSha256: 'b'.repeat(64),
+      },
+      restoredSnapshot: {
+        id: input.snapshotJobId,
+        directory: input.snapshotDirectory,
+        manifestSha256: input.expectedSnapshotManifestSha256,
+      },
+    };
+  };
+  const socketPath = path.join(dir, 'run', 'control.sock');
+  const controller = new UpdateController({
+    socketPath,
+    stagingDir: staging,
+    jobsDir,
+    snapshotsDir,
+    serviceGid: process.getgid?.() || 1000,
+    runUpdate,
+    runRollback,
+  });
+  await controller.start();
+  const context = await openTestApp(dir, {
+    update: installConfig(dir, fixture.trusted, socketPath),
+  });
+  t.after(async () => {
+    await context.app.close();
+    await controller.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(fixture.base, { recursive: true, force: true });
+  });
+  await makeUser(context, 'admin', { role: 'admin' });
+  const cookie = (await login(context, 'admin')).cookie;
+
+  const prepared = await uploadAndPrepare(
+    context,
+    cookie,
+    fixture,
+    '?snapshotJobId=restore-job',
+  );
+  assert.equal(prepared.restoreOf, 'restore-job');
+  assert.equal(prepared.version, '0.3.0');
+  assert.equal(prepared.fromVersion, currentVersion);
+  assert.deepEqual(prepared.blockers, []);
+  assert.equal(prepared.canStart, true);
+
+  const started = await request(context, '/api/admin/updates/rollbacks', {
+    method: 'POST',
+    cookie,
+    body: {
+      snapshotJobId: 'restore-job',
+      preparationId: prepared.preparationId,
+      expectedManifestSha256: prepared.manifestSha256,
+      currentPassword: TEST_PASSWORD,
+    },
+  });
+  assert.equal(started.status, 202, JSON.stringify(started.body));
+  const rollbackJob = (started.body as { job: { id: string } }).job;
+  let state: string | undefined;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const response = await request(
+      context,
+      `/api/admin/updates/controller/jobs/${rollbackJob.id}`,
+      { cookie },
+    );
+    assert.equal(response.status, 200);
+    state = (response.body as { job: { state?: string } }).job.state;
+    if (state === 'succeeded') break;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(state, 'succeeded');
+  assert.equal(
+    capturedRelease?.treeRoot,
+    path.join(staging, String(prepared.preparationId)),
+  );
+  assert.equal(capturedRelease?.expectedManifestSha256, prepared.manifestSha256);
+});
+
+test('an older release can be downloaded from the signed feed to satisfy a restore point', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inumio-restore-feed-'));
+  const currentVersion = loadConfig().version;
+  const fixture = buildRelease(currentVersion, '0.3.0');
+  const staging = path.join(dir, 'staging');
+  fs.mkdirSync(staging);
+  const jobsDir = path.join(dir, 'jobs');
+  fs.mkdirSync(jobsDir, { recursive: true });
+  const snapshotsDir = path.join(dir, 'snapshots');
+  const snapshotDirectory = path.join(snapshotsDir, 'restore-job');
+  fs.mkdirSync(snapshotDirectory, { recursive: true });
+  fs.writeFileSync(
+    path.join(jobsDir, 'restore-job.json'),
+    `${JSON.stringify({
+      formatVersion: 1,
+      id: 'restore-job',
+      kind: 'update',
+      state: 'succeeded',
+      stage: 'complete',
+      fromVersion: '0.3.0',
+      fromReleaseId: 'release-0.3.0',
+      toVersion: currentVersion,
+      toReleaseId: 'release-current',
+      snapshotId: 'restore-job',
+      snapshotDirectory,
+      snapshotManifestSha256: 'a'.repeat(64),
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    })}\n`,
+    { mode: 0o600 },
+  );
+
+  let feedDocument = '';
+  let packageRequests = 0;
+  const packageServer = http.createServer((req, res) => {
+    if (req.url === '/feed.json') {
+      res.writeHead(200, {
+        'content-type': 'application/json',
+        'content-length': Buffer.byteLength(feedDocument),
+      });
+      res.end(feedDocument);
+      return;
+    }
+    if (req.url === '/old.tar.gz') {
+      packageRequests += 1;
+      res.writeHead(200, { 'content-length': fixture.archiveBytes.length });
+      res.end(fixture.archiveBytes);
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise<void>((resolve) => packageServer.listen(0, '127.0.0.1', resolve));
+  const address = packageServer.address();
+  if (!address || typeof address === 'string') throw new Error('no package server port');
+  const feedKeyPair = crypto.generateKeyPairSync('ed25519');
+  const feedTrusted: UpdateTrustedKey = {
+    keyId: keyIdForPublicKey(feedKeyPair.publicKey),
+    role: 'feed',
+    publicKey: feedKeyPair.publicKey.export({ type: 'spki', format: 'der' }).toString('base64url'),
+  };
+  const publishedAt = new Date();
+  feedDocument = JSON.stringify(
+    signUpdateEnvelope(
+      {
+        kind: UPDATE_FEED_KIND,
+        formatVersion: UPDATE_FEED_FORMAT,
+        channel: 'stable',
+        sequence: 1,
+        publishedAt: publishedAt.toISOString(),
+        expiresAt: new Date(publishedAt.getTime() + 24 * 60 * 60 * 1000).toISOString(),
+        releases: [
+          {
+            version: '0.3.0',
+            channel: 'stable',
+            releaseId: 'release-0.3.0',
+            publishedAt: publishedAt.toISOString(),
+            package: {
+              format: UPDATE_PACKAGE_FORMAT,
+              url: `http://127.0.0.1:${address.port}/old.tar.gz`,
+              size: fixture.archiveBytes.length,
+              sha256: crypto.createHash('sha256').update(fixture.archiveBytes).digest('hex'),
+            },
+          },
+        ],
+      },
+      [{ keyId: feedTrusted.keyId, privateKey: feedKeyPair.privateKey }],
+    ),
+  );
+
+  const socketPath = path.join(dir, 'run', 'control.sock');
+  const controller = new UpdateController({
+    socketPath,
+    stagingDir: staging,
+    jobsDir,
+    snapshotsDir,
+    serviceGid: process.getgid?.() || 1000,
+    runUpdate: async () => {
+      throw new Error('not called');
+    },
+  });
+  await controller.start();
+  const context = await openTestApp(dir, {
+    update: installConfig(dir, fixture.trusted, socketPath, {
+      feedUrl: `http://127.0.0.1:${address.port}/feed.json`,
+      trustedKeys: [fixture.trusted, feedTrusted],
+      assetOrigins: [`http://127.0.0.1:${address.port}`],
+    }),
+  });
+  t.after(async () => {
+    await context.app.close();
+    await controller.close();
+    await new Promise<void>((resolve) => packageServer.close(() => resolve()));
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(fixture.base, { recursive: true, force: true });
+  });
+  await makeUser(context, 'admin', { role: 'admin' });
+  const cookie = (await login(context, 'admin')).cookie;
+
+  const prepared = await request(context, '/api/admin/updates/preparations/restore/feed', {
+    method: 'POST',
+    cookie,
+    body: { snapshotJobId: 'restore-job' },
+  });
+  assert.equal(prepared.status, 200, JSON.stringify(prepared.body));
+  assert.equal((prepared.body as { restoreOf?: string }).restoreOf, 'restore-job');
+  assert.equal((prepared.body as { version?: string }).version, '0.3.0');
+  assert.equal((prepared.body as { fromVersion?: string }).fromVersion, currentVersion);
+  assert.deepEqual((prepared.body as { blockers?: unknown }).blockers, []);
+  assert.equal((prepared.body as { canStart?: boolean }).canStart, true);
+  assert.equal(packageRequests, 1);
 });

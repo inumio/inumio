@@ -14,11 +14,17 @@ import {
 } from '../updater/service.js';
 import { UpdateControlClient, UpdateControlError } from '../updater/control-client.js';
 import { UploadError, UpdateUploadStore } from '../updater/uploads.js';
-import { planPreparedRelease, prepareUploadedRelease } from '../updater/prepare.js';
+import {
+  planPreparedRelease,
+  planPreparedRestoreRelease,
+  prepareUploadedRelease,
+  type PreparedRelease,
+} from '../updater/prepare.js';
 import { downloadUpdatePackage, UpdateDownloadError } from '../updater/download.js';
 import type {
   UpdateControllerView,
   UpdateHistoryView,
+  UpdateJobView,
   UpdatePathPreparationView,
   UpdatePreparationView,
 } from '../shared/updater.js';
@@ -1169,6 +1175,79 @@ export async function createApp(
         canStart: false,
       };
     }
+  };
+  const restoreSource = async (snapshotJobId: string): Promise<UpdateJobView> => {
+    if (!updateControl) throw new HttpError(503, 'the update service is unavailable');
+    let job: UpdateJobView;
+    try {
+      job = await updateControl.job(snapshotJobId);
+    } catch (error) {
+      if (error instanceof UpdateControlError && error.status === 404) {
+        throw new HttpError(404, 'The update or restore was not found.', { code: 'job_not_found' });
+      }
+      throw new HttpError(503, 'the update service is unavailable');
+    }
+    const reinstating = job.kind === 'rollback';
+    if (job.state !== 'succeeded') {
+      throw new HttpError(409, 'That completed update has no usable restore point.', {
+        code: 'restore_point_missing',
+      });
+    }
+    if (reinstating) {
+      if (!job.safetySnapshotId || job.reinstatementAvailable === false) {
+        throw new HttpError(409, 'Its saved safety copy is no longer retained.', {
+          code: 'restore_point_missing',
+        });
+      }
+    } else if (!job.snapshotId || job.restoreAvailable === false) {
+      throw new HttpError(409, 'Its saved restore point is no longer retained.', {
+        code: 'restore_point_missing',
+      });
+    }
+    if (!job.fromVersion || !job.fromReleaseId) {
+      throw new HttpError(409, 'The selected update has no release to restore.', {
+        code: 'restore_point_missing',
+      });
+    }
+    if (job.toVersion !== config.version) {
+      throw new HttpError(
+        409,
+        'This restore point does not match the currently installed version; restore newer points first.',
+        { code: 'restore_point_stale' },
+      );
+    }
+    if (job.fromReleaseAvailable === true) {
+      throw new HttpError(409, 'That release is already available on the server; no download or upload is needed.', {
+        code: 'restore_release_available',
+      });
+    }
+    return job;
+  };
+  const restorePreparationView = (
+    source: UpdateJobView,
+    prepared: PreparedRelease,
+  ): UpdatePreparationView => {
+    const plan = planPreparedRestoreRelease({
+      manifest: prepared.manifest,
+      sourceJob: source,
+      currentVersion: config.version,
+      currentChannel: config.update.channel,
+    });
+    return {
+      preparationId: prepared.preparationId,
+      manifestSha256: prepared.manifestSha256,
+      version: prepared.manifest.version,
+      releaseId: prepared.manifest.releaseId,
+      channel: prepared.manifest.channel,
+      publishedAt: prepared.manifest.publishedAt,
+      ...(prepared.manifest.notes ? { notes: prepared.manifest.notes } : {}),
+      fromVersion: source.toVersion ?? config.version,
+      pendingMigrations: plan.pendingMigrations,
+      blockers: plan.blockers,
+      warnings: plan.warnings,
+      canStart: plan.blockers.length === 0,
+      restoreOf: source.id,
+    };
   };
   const dummyHash = await hashPassword(crypto.randomUUID());
   const instanceId = crypto.randomUUID();
@@ -5319,6 +5398,14 @@ export async function createApp(
               code: 'update_install_unavailable',
             });
           }
+          const restoreJobId = url.searchParams.get('snapshotJobId');
+          let restoreSourceJob: UpdateJobView | undefined;
+          if (restoreJobId !== null) {
+            if (restoreJobId.length === 0) {
+              throw new HttpError(400, 'snapshotJobId is invalid');
+            }
+            restoreSourceJob = await restoreSource(restoreJobId);
+          }
           const stagingDir = config.update.stagingDir;
           let prepared;
           try {
@@ -5335,27 +5422,32 @@ export async function createApp(
             if (error instanceof UploadError) throw error;
             throw new HttpError(422, error instanceof Error ? error.message : 'the package could not be verified');
           }
-          const plan = planPreparedRelease({
-            manifest: prepared.manifest,
-            directory: prepared.directory,
-            currentVersion: config.version,
-            currentChannel: config.update.channel,
-            databasePath: config.dbPath,
-          });
-          const view: UpdatePreparationView = {
-            preparationId: prepared.preparationId,
-            manifestSha256: prepared.manifestSha256,
-            version: prepared.manifest.version,
-            releaseId: prepared.manifest.releaseId,
-            channel: prepared.manifest.channel,
-            publishedAt: prepared.manifest.publishedAt,
-            ...(prepared.manifest.notes ? { notes: prepared.manifest.notes } : {}),
-            fromVersion: config.version,
-            pendingMigrations: plan.pendingMigrations,
-            blockers: plan.blockers,
-            warnings: plan.warnings,
-            canStart: plan.blockers.length === 0,
-          };
+          let view: UpdatePreparationView;
+          if (restoreSourceJob) {
+            view = restorePreparationView(restoreSourceJob, prepared);
+          } else {
+            const plan = planPreparedRelease({
+              manifest: prepared.manifest,
+              directory: prepared.directory,
+              currentVersion: config.version,
+              currentChannel: config.update.channel,
+              databasePath: config.dbPath,
+            });
+            view = {
+              preparationId: prepared.preparationId,
+              manifestSha256: prepared.manifestSha256,
+              version: prepared.manifest.version,
+              releaseId: prepared.manifest.releaseId,
+              channel: prepared.manifest.channel,
+              publishedAt: prepared.manifest.publishedAt,
+              ...(prepared.manifest.notes ? { notes: prepared.manifest.notes } : {}),
+              fromVersion: config.version,
+              pendingMigrations: plan.pendingMigrations,
+              blockers: plan.blockers,
+              warnings: plan.warnings,
+              canStart: plan.blockers.length === 0,
+            };
+          }
           console.log(
             `admin ${admin.username} verified package ${prepared.manifest.releaseId} (${prepared.manifest.version}) as preparation ${prepared.preparationId}`,
           );
@@ -5600,16 +5692,119 @@ export async function createApp(
         }
       }
 
+      if (pathname === '/api/admin/updates/preparations/restore/feed' && req.method === 'POST') {
+        if (!installConfigured() || !config.update.stagingDir) {
+          throw new HttpError(409, 'browser updates are not enabled on this installation', {
+            code: 'update_install_unavailable',
+          });
+        }
+        const body = bodyRecord(await readJson(req, config.maxBodyBytes));
+        if (
+          Object.keys(body).some((key) => key !== 'snapshotJobId') ||
+          typeof body.snapshotJobId !== 'string' ||
+          body.snapshotJobId.length === 0
+        ) {
+          throw new HttpError(400, 'snapshotJobId is required');
+        }
+        const source = await restoreSource(body.snapshotJobId);
+        const targetVersion = source.fromVersion;
+        const targetReleaseId = source.fromReleaseId;
+        if (!targetVersion || !targetReleaseId) {
+          throw new HttpError(409, 'The selected update has no release to restore.', {
+            code: 'restore_point_missing',
+          });
+        }
+        let release;
+        try {
+          release = await updater.lookupRelease(targetVersion, targetReleaseId);
+        } catch (error) {
+          if (error instanceof UpdateCheckUnavailableError) {
+            throw new HttpError(409, error.message, { code: 'restore_release_unavailable' });
+          }
+          throw error;
+        }
+        if (!release?.package) {
+          throw new HttpError(
+            409,
+            `Release v${targetVersion} is not available from the update feed. Upload the package instead.`,
+            { code: 'restore_release_unavailable' },
+          );
+        }
+        let downloaded;
+        try {
+          downloaded = await downloadUpdatePackage(release.package, {
+            directory: config.update.uploadDir,
+            allowedOrigins: config.update.assetOrigins,
+            maxBytes: config.update.maxPackageBytes,
+            production: config.nodeEnv === 'production',
+          });
+        } catch (error) {
+          if (error instanceof UpdateDownloadError) {
+            throw new HttpError(502, error.message, { code: 'update_download_failed' });
+          }
+          throw error;
+        }
+        let prepared;
+        try {
+          prepared = await prepareUploadedRelease(
+            downloaded.path,
+            config.update.stagingDir,
+            config.update.trustedKeys,
+          );
+          if (
+            prepared.manifest.version !== release.version ||
+            prepared.manifest.releaseId !== release.releaseId
+          ) {
+            throw new Error('The downloaded package does not match the release recorded by the restore point.');
+          }
+        } catch (error) {
+          if (prepared) fs.rmSync(prepared.directory, { recursive: true, force: true });
+          throw new HttpError(
+            422,
+            error instanceof Error ? error.message : 'the restore package could not be verified',
+          );
+        } finally {
+          fs.rmSync(downloaded.path, { force: true });
+        }
+        const view = restorePreparationView(source, prepared);
+        console.log(
+          `admin ${admin.username} downloaded release ${prepared.manifest.releaseId} (${prepared.manifest.version}) to restore ${source.id}`,
+        );
+        json(res, 200, view);
+        return true;
+      }
+
       if (pathname === '/api/admin/updates/rollbacks' && req.method === 'POST') {
         if (!updateControl) {
           throw new HttpError(503, 'the update service is unavailable');
         }
         const body = bodyRecord(await readJson(req, config.maxBodyBytes));
         if (
-          Object.keys(body).some((key) => key !== 'snapshotJobId' && key !== 'currentPassword') ||
+          Object.keys(body).some(
+            (key) =>
+              key !== 'snapshotJobId' &&
+              key !== 'currentPassword' &&
+              key !== 'preparationId' &&
+              key !== 'expectedManifestSha256',
+          ) ||
           typeof body.snapshotJobId !== 'string'
         ) {
           throw new HttpError(400, 'snapshotJobId and currentPassword are required');
+        }
+        let releasePreparation:
+          | { preparationId: string; expectedManifestSha256: string }
+          | undefined;
+        if (body.preparationId !== undefined || body.expectedManifestSha256 !== undefined) {
+          if (
+            typeof body.preparationId !== 'string' ||
+            typeof body.expectedManifestSha256 !== 'string'
+          ) {
+            throw new HttpError(400, 'preparationId and expectedManifestSha256 must be provided together');
+          }
+          releasePreparation = {
+            preparationId: body.preparationId,
+            expectedManifestSha256: body.expectedManifestSha256,
+          };
         }
         const currentPassword = passwordRequired(body, 'currentPassword');
         const attemptKey = credentialKey('update-rollback', req, admin.id);
@@ -5620,7 +5815,7 @@ export async function createApp(
           throw new HttpError(403, 'current password is incorrect');
         }
         passwordLimiter.success(attemptKey);
-        const job = await updateControl.rollback(body.snapshotJobId);
+        const job = await updateControl.rollback(body.snapshotJobId, releasePreparation);
         console.log(`admin ${admin.username} started rollback job ${job.id} from restore point ${body.snapshotJobId}`);
         json(res, 202, { job });
         return true;

@@ -122,8 +122,14 @@ export class UpdateControlClient {
     return response.body as unknown as UpdateHistoryView;
   }
 
-  async rollback(snapshotJobId: string): Promise<UpdateJobView> {
-    const response = await this.request('POST', '/v1/rollbacks', { snapshotJobId });
+  async rollback(
+    snapshotJobId: string,
+    releasePreparation?: { preparationId: string; expectedManifestSha256: string },
+  ): Promise<UpdateJobView> {
+    const response = await this.request('POST', '/v1/rollbacks', {
+      snapshotJobId,
+      ...(releasePreparation ?? {}),
+    });
     if (response.status !== 202) UpdateControlClient.fail(response);
     const job = response.body.job;
     if (!job || typeof job !== 'object') {

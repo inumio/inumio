@@ -1,9 +1,16 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { UpdateLayout, InstalledRelease, UpdateServiceControl, SnapshotReference } from './transaction.js';
+import type {
+  UpdateLayout,
+  InstalledRelease,
+  UpdateServiceControl,
+  SnapshotReference,
+  ReleaseStepInput,
+} from './transaction.js';
 import type { UpdateTrustedKey } from '../shared/updater.js';
 import { loadReleaseTree } from './release.js';
+import { installReleaseTree } from './install-release.js';
 import { compareSemver } from '../server/version.js';
 import {
   createSnapshot,
@@ -32,6 +39,8 @@ export interface RollbackInput {
   snapshotDirectory: string;
   expectedSnapshotManifestSha256: string;
   snapshotsDir: string;
+  /** A verified release tree to install when the restore point's release was pruned. */
+  release?: ReleaseStepInput;
 }
 
 export interface RollbackSuccess {
@@ -321,7 +330,32 @@ export class RollbackTransaction {
       if (path.basename(oldDir) !== context.fromReleaseId) {
         throw new Error('the restore point release directory does not match its release id');
       }
-      const oldStats = lstat(oldDir);
+      let oldStats = lstat(oldDir);
+      if (!oldStats) {
+        if (!input.release) throw new Error('the previous release directory is not available');
+        const prepared = loadReleaseTree(input.release.treeRoot, { trustedKeys: this.trustedKeys });
+        if (prepared.manifestSha256 !== input.release.expectedManifestSha256) {
+          throw new Error('the prepared restore release changed since it was planned');
+        }
+        if (
+          prepared.manifest.releaseId !== context.fromReleaseId ||
+          prepared.manifest.version !== context.fromVersion
+        ) {
+          throw new Error('the prepared restore release does not match the restore point');
+        }
+        if (prepared.manifest.channel !== current.manifest.channel) {
+          throw new Error('the restore release belongs to another release channel');
+        }
+        const installed = installReleaseTree(input.release.treeRoot, {
+          releasesDir: this.layout.releasesDir,
+          trustedKeys: this.trustedKeys,
+          expectedManifestSha256: input.release.expectedManifestSha256,
+        });
+        if (path.resolve(installed.releaseDir) !== oldDir) {
+          throw new Error('the prepared restore release does not target the restore point release directory');
+        }
+        oldStats = lstat(oldDir);
+      }
       if (!oldStats || !oldStats.isDirectory() || oldStats.isSymbolicLink()) {
         throw new Error('the previous release directory is not available');
       }

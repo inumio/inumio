@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { UpdateJobView } from '../shared/updater.js';
 import type { ApplyReleaseInput, ApplyReleaseOutcome, ApplyReleaseFailure, UpdateStage } from './transaction.js';
 import type { RollbackInput, RollbackOutcome, RollbackStage } from './rollback.js';
+import { RELEASE_MANIFEST_FILE, RELEASE_MANIFEST_KIND } from './release.js';
 
 export type UpdateRunner = (
   input: ApplyReleaseInput,
@@ -22,15 +23,18 @@ export interface UpdateControllerOptions {
   stagingDir: string;
   jobsDir: string;
   snapshotsDir: string;
+  /** The managed release store and its current-release link, when installed. */
+  releasesDir?: string;
+  currentLink?: string;
   /** The application service account's group; the control socket is group-accessible to it. */
   serviceGid: number;
   runUpdate: UpdateRunner;
   runRollback?: RollbackRunner;
   /** Maximum request body accepted by the control socket. */
   maxBodyBytes?: number;
-  /** How long an unreferenced prepared tree may remain in the staging root. */
+  /** How long a failed or otherwise unreferenced prepared tree may remain in staging. */
   stagingTtlMs?: number;
-  /** Snapshot/job retention. Defaults keep ten restore points and 90 days of snapshots. */
+  /** Restore-point/job retention. Defaults keep three update restore points and one safety copy. */
   retention?: {
     snapshotKeepLatest?: number;
     snapshotMaxAgeMs?: number;
@@ -50,13 +54,16 @@ interface StoredJob extends UpdateJobView {
   restoreSnapshotDirectory?: string;
   safetySnapshotDirectory?: string;
   safetySnapshotManifestSha256?: string;
+  releasePreparationId?: string;
+  releaseExpectedManifestSha256?: string;
   rollbackStage?: string;
 }
 
 const JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-const DEFAULT_SNAPSHOT_KEEP_LATEST = 10;
-const DEFAULT_SNAPSHOT_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+const DEFAULT_SNAPSHOT_KEEP_LATEST = 3;
+const SAFETY_SNAPSHOT_KEEP_LATEST = 1;
 const DEFAULT_JOB_HISTORY_MS = 365 * 24 * 60 * 60 * 1000;
+const DEFAULT_STAGING_TTL_MS = 24 * 60 * 60 * 1000;
 const PREPARATION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const MAX_BODY = 64 * 1024;
@@ -138,13 +145,15 @@ export class UpdateController {
   readonly stagingDir: string;
   readonly jobsDir: string;
   readonly snapshotsDir: string;
+  private readonly releasesDir: string | undefined;
+  private readonly currentLink: string | undefined;
   private readonly serviceGid: number;
   private readonly runUpdate: UpdateRunner;
   private readonly runRollback: RollbackRunner | undefined;
   private readonly maxBodyBytes: number;
   private readonly stagingTtlMs: number;
   private readonly snapshotKeepLatest: number;
-  private readonly snapshotMaxAgeMs: number;
+  private readonly snapshotMaxAgeMs: number | undefined;
   private readonly jobHistoryMs: number;
   private server: http.Server | undefined;
   private cleanupTimer: NodeJS.Timeout | undefined;
@@ -156,28 +165,44 @@ export class UpdateController {
     this.stagingDir = path.resolve(options.stagingDir);
     this.jobsDir = path.resolve(options.jobsDir);
     this.snapshotsDir = path.resolve(options.snapshotsDir);
+    if ((options.releasesDir === undefined) !== (options.currentLink === undefined)) {
+      throw new Error('the controller release store and current link must be provided together');
+    }
+    this.releasesDir =
+      options.releasesDir === undefined ? undefined : path.resolve(options.releasesDir);
+    this.currentLink =
+      options.currentLink === undefined ? undefined : path.resolve(options.currentLink);
     this.serviceGid = options.serviceGid;
     this.runUpdate = options.runUpdate;
     this.runRollback = options.runRollback;
     this.maxBodyBytes = options.maxBodyBytes ?? MAX_BODY;
-    this.stagingTtlMs = options.stagingTtlMs ?? 7 * 24 * 60 * 60 * 1000;
+    this.stagingTtlMs = options.stagingTtlMs ?? DEFAULT_STAGING_TTL_MS;
     if (!Number.isFinite(this.stagingTtlMs) || this.stagingTtlMs < 0) {
       throw new Error('the prepared-tree retention must be non-negative');
     }
     this.snapshotKeepLatest = options.retention?.snapshotKeepLatest ?? DEFAULT_SNAPSHOT_KEEP_LATEST;
-    this.snapshotMaxAgeMs = options.retention?.snapshotMaxAgeMs ?? DEFAULT_SNAPSHOT_MAX_AGE_MS;
+    this.snapshotMaxAgeMs = options.retention?.snapshotMaxAgeMs;
     this.jobHistoryMs = options.retention?.jobHistoryMs ?? DEFAULT_JOB_HISTORY_MS;
     if (!Number.isInteger(this.snapshotKeepLatest) || this.snapshotKeepLatest < 1) {
       throw new Error('the snapshot keep-latest retention must be a positive integer');
     }
-    for (const [label, value] of [
-      ['snapshot max age', this.snapshotMaxAgeMs],
-      ['job history', this.jobHistoryMs],
-    ] as const) {
+    if (
+      this.snapshotMaxAgeMs !== undefined &&
+      (!Number.isFinite(this.snapshotMaxAgeMs) || this.snapshotMaxAgeMs < 0)
+    ) {
+      throw new Error('the snapshot max age retention must be non-negative');
+    }
+    for (const [label, value] of [['job history', this.jobHistoryMs]] as const) {
       if (!Number.isFinite(value) || value < 0) throw new Error(`the ${label} retention must be non-negative`);
     }
     if (!path.isAbsolute(options.socketPath) || !path.isAbsolute(options.stagingDir)) {
       throw new Error('the controller paths must be absolute');
+    }
+    if (
+      (options.releasesDir !== undefined && !path.isAbsolute(options.releasesDir)) ||
+      (options.currentLink !== undefined && !path.isAbsolute(options.currentLink))
+    ) {
+      throw new Error('the controller release paths must be absolute');
     }
     if (!Number.isInteger(this.serviceGid) || this.serviceGid < 0) {
       throw new Error('the application group id is invalid');
@@ -205,6 +230,16 @@ export class UpdateController {
     return Boolean(stats && stats.isDirectory() && !stats.isSymbolicLink());
   }
 
+  private releaseDirectoryAvailable(releaseId: string | undefined): boolean | undefined {
+    if (!releaseId) return undefined;
+    if (this.releasesDir === undefined) return undefined;
+    if (path.basename(releaseId) !== releaseId) return false;
+    const directory = path.join(this.releasesDir, releaseId);
+    if (!inside(this.releasesDir, directory) || directory === this.releasesDir) return false;
+    const stats = lstat(directory);
+    return Boolean(stats && stats.isDirectory() && !stats.isSymbolicLink());
+  }
+
   private view(job: StoredJob): UpdateJobView {
     const {
       formatVersion: _format,
@@ -218,6 +253,8 @@ export class UpdateController {
       restoreSnapshotDirectory: _restoreDir,
       safetySnapshotDirectory: _safetyDir,
       safetySnapshotManifestSha256: _safetySha,
+      releasePreparationId: _releasePrep,
+      releaseExpectedManifestSha256: _releaseSha,
       rollbackStage: _stage,
       ...view
     } = job;
@@ -225,10 +262,12 @@ export class UpdateController {
     const reinstatementAvailable = job.safetySnapshotId
       ? this.snapshotDirectoryAvailable(job.safetySnapshotDirectory)
       : undefined;
+    const fromReleaseAvailable = this.releaseDirectoryAvailable(job.fromReleaseId);
     return {
       ...view,
       ...(restoreAvailable === undefined ? {} : { restoreAvailable }),
       ...(reinstatementAvailable === undefined ? {} : { reinstatementAvailable }),
+      ...(fromReleaseAvailable === undefined ? {} : { fromReleaseAvailable }),
     };
   }
 
@@ -237,42 +276,64 @@ export class UpdateController {
   }
 
   /**
-   * Retain restore points by count and age, then remove old terminal job records. Active,
-   * interrupted and recovery jobs are never touched. The newest keep-latest restore points
-   * are always kept even when older than the age limit, and every retained restore point
-   * keeps the job record that can reach it. A job whose files were removed stays in history
-   * only until its ordinary history age and its view marks the action unavailable.
+   * A job is unfinished until its operator recovery, if any, has been recorded. Such
+   * jobs pin both their staged trees and every snapshot they may restore. A recovered
+   * interrupted job is terminal, so only its ordinary diagnostic window remains.
+   */
+  private jobNeedsRecovery(job: StoredJob): boolean {
+    if (job.state === 'queued' || job.state === 'running' || job.recoveryRequired === true) {
+      return true;
+    }
+    return job.state === 'interrupted' && job.recoveredAt === undefined;
+  }
+
+  /**
+   * Keep the newest update restore points and the newest rollback safety copy. Update
+   * restore points are the three stepwise undo points; only the newest safety copy can
+   * be reinstated. Unfinished jobs keep everything they may still need, including the
+   * snapshot path reserved for a transaction that has not recorded its outcome yet.
    */
   cleanupRetention(now = Date.now()): { snapshotsRemoved: number; jobsRemoved: number } {
-    const snapshots = new Set<string>();
-    const restorable: Array<{ directory: string; updated: number }> = [];
+    const keep = new Set<string>();
+    const updateCandidates: Array<{ directory: string; updated: number }> = [];
+    const safetyCandidates: Array<{ directory: string; updated: number }> = [];
     for (const job of this.jobs.values()) {
-      const protectedJob =
-        job.state === 'queued' ||
-        job.state === 'running' ||
-        job.state === 'interrupted' ||
-        job.recoveryRequired === true;
-      const updateDirectory = job.kind === 'update' ? job.snapshotDirectory : undefined;
-      const safetyDirectory = job.kind === 'rollback' ? job.safetySnapshotDirectory : undefined;
-      if (protectedJob) {
-        for (const directory of [updateDirectory, safetyDirectory]) {
-          if (directory) snapshots.add(path.resolve(directory));
+      if (this.jobNeedsRecovery(job)) {
+        for (const directory of [
+          job.snapshotDirectory,
+          job.safetySnapshotDirectory,
+          job.restoreSnapshotDirectory,
+          path.join(this.snapshotsDir, job.id),
+        ]) {
+          if (directory) keep.add(path.resolve(directory));
         }
         continue;
       }
-      const restoreDirectory = job.kind === 'update' ? updateDirectory : safetyDirectory;
-      if (job.state !== 'succeeded' || !restoreDirectory) continue;
+      if (job.state !== 'succeeded') continue;
+      const directory = job.kind === 'rollback' ? job.safetySnapshotDirectory : job.snapshotDirectory;
+      if (!directory) continue;
       const updated = Date.parse(job.updatedAt ?? '');
-      restorable.push({ directory: path.resolve(restoreDirectory), updated: Number.isFinite(updated) ? updated : 0 });
+      if (!Number.isFinite(updated)) continue;
+      const candidate = {
+        directory: path.resolve(directory),
+        updated,
+      };
+      if (job.kind === 'rollback') safetyCandidates.push(candidate);
+      else updateCandidates.push(candidate);
     }
-    const keep = new Set<string>(snapshots);
-    for (const candidate of restorable.filter((item) => now - item.updated < this.snapshotMaxAgeMs)) {
-      keep.add(candidate.directory);
-    }
-    restorable
-      .sort((left, right) => right.updated - left.updated)
-      .slice(0, this.snapshotKeepLatest)
-      .forEach((candidate) => keep.add(candidate.directory));
+    const keepNewest = (candidates: Array<{ directory: string; updated: number }>, count: number): void => {
+      candidates
+        .sort((left, right) => right.updated - left.updated)
+        .slice(0, count)
+        .filter(
+          (candidate) =>
+            this.snapshotMaxAgeMs === undefined || now - candidate.updated < this.snapshotMaxAgeMs,
+        )
+        .forEach((candidate) => keep.add(candidate.directory));
+    };
+    keepNewest(updateCandidates, this.snapshotKeepLatest);
+    keepNewest(safetyCandidates, SAFETY_SNAPSHOT_KEEP_LATEST);
+    if (this.activeJobId) keep.add(path.join(this.snapshotsDir, this.activeJobId));
 
     let snapshotsRemoved = 0;
     let entries: fs.Dirent[];
@@ -293,7 +354,6 @@ export class UpdateController {
         continue;
       }
       if (stats.isSymbolicLink() || !stats.isDirectory()) continue;
-      if (now - stats.mtimeMs < this.snapshotMaxAgeMs) continue;
       try {
         fs.rmSync(target, { recursive: true, force: true });
         snapshotsRemoved += 1;
@@ -306,13 +366,11 @@ export class UpdateController {
     }
 
     let jobsRemoved = 0;
+    const latestSuccessful = [...this.jobs.values()]
+      .filter((job) => job.state === 'succeeded')
+      .sort((left, right) => Date.parse(right.updatedAt ?? '') - Date.parse(left.updatedAt ?? ''))[0];
     for (const job of [...this.jobs.values()]) {
-      const protectedJob =
-        job.state === 'queued' ||
-        job.state === 'running' ||
-        job.state === 'interrupted' ||
-        job.recoveryRequired === true;
-      if (protectedJob) continue;
+      if (this.jobNeedsRecovery(job) || job.id === latestSuccessful?.id) continue;
       const updated = Date.parse(job.updatedAt ?? '');
       const recent = Number.isFinite(updated) && now - updated < this.jobHistoryMs;
       const retainedSnapshot = [job.snapshotDirectory, job.safetySnapshotDirectory]
@@ -334,9 +392,9 @@ export class UpdateController {
   }
 
   /**
-   * Remove old prepared trees that no queued/running/interrupted/recovery job or recent
-   * terminal job still needs. The staging root is app-writable, so this never follows
-   * symlinks; only the directory entry itself would be removed if it were not one.
+   * Successful jobs release their staged trees immediately. Failed jobs keep them for
+   * the diagnostic window, and unfinished/recovery jobs keep them until resolved. The
+   * staging root is app-writable, so this never follows symlinks.
    */
   cleanupPreparedTrees(now = Date.now()): number {
     const staging = this.realStaging();
@@ -348,17 +406,22 @@ export class UpdateController {
       throw error;
     }
     const keep = new Set<string>();
+    const completed = new Set<string>();
     for (const job of this.jobs.values()) {
       const updated = Date.parse(job.updatedAt ?? '');
-      const pending =
-        job.state === 'queued' ||
-        job.state === 'running' ||
-        job.state === 'interrupted' ||
-        job.recoveryRequired === true;
+      const diagnostic =
+        job.state === 'failed' || job.state === 'rolled_back' || job.state === 'interrupted';
       const recent = Number.isFinite(updated) && now - updated < this.stagingTtlMs;
-      if (!pending && !recent) continue;
-      if (job.preparationId) keep.add(job.preparationId);
-      for (const step of job.intermediate ?? []) keep.add(step.preparationId);
+      const preparations: string[] = [];
+      if (job.preparationId) preparations.push(job.preparationId);
+      if (job.releasePreparationId) preparations.push(job.releasePreparationId);
+      for (const step of job.intermediate ?? []) preparations.push(step.preparationId);
+      if (job.state === 'succeeded') {
+        for (const preparation of preparations) completed.add(preparation);
+        continue;
+      }
+      if (!this.jobNeedsRecovery(job) && !(diagnostic && recent)) continue;
+      for (const preparation of preparations) keep.add(preparation);
     }
     let removed = 0;
     for (const entry of entries) {
@@ -372,13 +435,99 @@ export class UpdateController {
       }
       if (stats.isSymbolicLink()) continue;
       if (!stats.isDirectory() && !stats.isFile()) continue;
-      if (now - stats.mtimeMs < this.stagingTtlMs) continue;
+      if (!completed.has(entry.name) && now - stats.mtimeMs < this.stagingTtlMs) continue;
       try {
         fs.rmSync(target, { recursive: true, force: true });
         removed += 1;
       } catch (error) {
         console.error(
           `update controller could not remove prepared tree ${entry.name}:`,
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+    }
+    return removed;
+  }
+
+  private currentReleaseId(): string | undefined {
+    if (!this.releasesDir || !this.currentLink) return undefined;
+    const link = lstat(this.currentLink);
+    if (!link?.isSymbolicLink()) return undefined;
+    let target: string;
+    try {
+      target = path.resolve(path.dirname(this.currentLink), fs.readlinkSync(this.currentLink));
+    } catch {
+      return undefined;
+    }
+    if (!inside(this.releasesDir, target) || target === this.releasesDir) return undefined;
+    return path.basename(target);
+  }
+
+  /** The release the instance was serving immediately before the current one. */
+  private previousReleaseId(currentReleaseId: string): string | undefined {
+    return [...this.jobs.values()]
+      .filter(
+        (job) =>
+          job.state === 'succeeded' &&
+          job.toReleaseId === currentReleaseId &&
+          job.fromReleaseId !== undefined &&
+          job.fromReleaseId !== currentReleaseId,
+      )
+      .sort((left, right) => Date.parse(right.updatedAt ?? '') - Date.parse(left.updatedAt ?? ''))[0]
+      ?.fromReleaseId;
+  }
+
+  private managedReleaseDirectory(directory: string, releaseId: string): boolean {
+    let raw: unknown;
+    try {
+      raw = JSON.parse(fs.readFileSync(path.join(directory, RELEASE_MANIFEST_FILE), 'utf8'));
+    } catch {
+      return false;
+    }
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+    const manifest = raw as Record<string, unknown>;
+    return (
+      manifest.kind === RELEASE_MANIFEST_KIND &&
+      manifest.releaseId === releaseId &&
+      typeof manifest.version === 'string'
+    );
+  }
+
+  /**
+   * Keep the active release and the one the instance was serving immediately before it.
+   * Bridge-path intermediates, failed targets and releases whose restore points have
+   * aged out are removed. The restore flow reacquires an older release on demand.
+   */
+  cleanupReleases(): number {
+    if (!this.releasesDir || !this.currentLink) return 0;
+    if (this.activeJobId) return 0;
+    if ([...this.jobs.values()].some((job) => this.jobNeedsRecovery(job))) return 0;
+    const currentId = this.currentReleaseId();
+    if (!currentId) return 0;
+    const keep = new Set<string>([currentId]);
+    const previous = this.previousReleaseId(currentId);
+    if (previous) keep.add(previous);
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(this.releasesDir, { withFileTypes: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0;
+      throw error;
+    }
+    let removed = 0;
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+      if (keep.has(entry.name)) continue;
+      const target = path.join(this.releasesDir, entry.name);
+      if (!inside(this.releasesDir, target) || target === this.releasesDir) continue;
+      if (!this.managedReleaseDirectory(target, entry.name)) continue;
+      try {
+        fs.rmSync(target, { recursive: true, force: true });
+        removed += 1;
+        console.log(`update controller removed unused release ${entry.name}`);
+      } catch (error) {
+        console.error(
+          `update controller could not remove release ${entry.name}:`,
           error instanceof Error ? error.message : String(error),
         );
       }
@@ -684,6 +833,41 @@ export class UpdateController {
           respond(400, { error: 'the snapshot job id is invalid', code: 'bad_request' });
           return;
         }
+        let releasePreparation:
+          | { preparationId: string; expectedManifestSha256: string }
+          | undefined;
+        if (parsed.preparationId !== undefined || parsed.expectedManifestSha256 !== undefined) {
+          if (
+            typeof parsed.preparationId !== 'string' ||
+            !PREPARATION_ID.test(parsed.preparationId) ||
+            typeof parsed.expectedManifestSha256 !== 'string' ||
+            !SHA256.test(parsed.expectedManifestSha256)
+          ) {
+            respond(400, {
+              error: 'the restore release preparation is invalid',
+              code: 'bad_request',
+            });
+            return;
+          }
+          const preparedRoot = path.join(this.stagingDir, parsed.preparationId);
+          const preparedStats = lstat(preparedRoot);
+          if (
+            !inside(this.realStaging(), preparedRoot) ||
+            !preparedStats ||
+            !preparedStats.isDirectory() ||
+            preparedStats.isSymbolicLink()
+          ) {
+            respond(400, {
+              error: 'the prepared restore release is not available',
+              code: 'preparation_missing',
+            });
+            return;
+          }
+          releasePreparation = {
+            preparationId: parsed.preparationId,
+            expectedManifestSha256: parsed.expectedManifestSha256,
+          };
+        }
         const source = this.jobs.get(parsed.snapshotJobId);
         const sourceIsUpdate = (source?.kind ?? 'update') === 'update';
         const sourceIsSafety = source?.kind === 'rollback';
@@ -735,6 +919,12 @@ export class UpdateController {
           snapshotJobId: source.id,
           expectedSnapshotManifestSha256: sourceSnapshotDigest,
           restoreSnapshotDirectory: snapshotDirectory,
+          ...(releasePreparation
+            ? {
+                releasePreparationId: releasePreparation.preparationId,
+                releaseExpectedManifestSha256: releasePreparation.expectedManifestSha256,
+              }
+            : {}),
         };
         this.jobs.set(id, job);
         this.activeJobId = id;
@@ -780,6 +970,17 @@ export class UpdateController {
     }
   }
 
+  private finishExecution(): void {
+    this.activeJobId = undefined;
+    try {
+      this.cleanupPreparedTrees();
+      this.cleanupRetention();
+      this.cleanupReleases();
+    } catch (error) {
+      console.error('update controller cleanup failed:', error instanceof Error ? error.message : String(error));
+    }
+  }
+
   private async execute(id: string, treeRoot?: string): Promise<void> {
     const job = this.jobs.get(id);
     if (!job) return;
@@ -805,7 +1006,7 @@ export class UpdateController {
           message: 'the rollback job is missing its restore point',
           recoveryRequired: false,
         });
-        this.activeJobId = undefined;
+        this.finishExecution();
         return;
       }
       let rollbackOutcome: RollbackOutcome;
@@ -817,6 +1018,14 @@ export class UpdateController {
             snapshotDirectory: job.restoreSnapshotDirectory,
             expectedSnapshotManifestSha256: job.expectedSnapshotManifestSha256,
             snapshotsDir: this.snapshotsDir,
+            ...(job.releasePreparationId && job.releaseExpectedManifestSha256
+              ? {
+                  release: {
+                    treeRoot: path.join(this.stagingDir, job.releasePreparationId),
+                    expectedManifestSha256: job.releaseExpectedManifestSha256,
+                  },
+                }
+              : {}),
           },
           (stage) => {
             if (stage === 'complete') return;
@@ -829,7 +1038,7 @@ export class UpdateController {
           recoveryRequired: true,
           message: `The update controller failed unexpectedly during stage ${job.stage ?? 'unknown'}: ${error instanceof Error ? error.message : String(error)}`,
         });
-        this.activeJobId = undefined;
+        this.finishExecution();
         return;
       }
       if (rollbackOutcome.ok) {
@@ -862,7 +1071,7 @@ export class UpdateController {
       console.log(
         `rollback job ${id}: ${job.state}${job.fromVersion ? ` ${job.fromVersion} -> ${job.toVersion}` : ''}`,
       );
-      this.activeJobId = undefined;
+      this.finishExecution();
       return;
     }
     if (treeRoot === undefined || job.expectedManifestSha256 === undefined) {
@@ -872,7 +1081,7 @@ export class UpdateController {
         message: 'the update job is missing its prepared tree',
         recoveryRequired: false,
       });
-      this.activeJobId = undefined;
+      this.finishExecution();
       return;
     }
     let outcome: ApplyReleaseOutcome;
@@ -903,7 +1112,7 @@ export class UpdateController {
         recoveryRequired: true,
         message: `The update controller failed unexpectedly during stage ${job.stage ?? 'unknown'}: ${error instanceof Error ? error.message : String(error)}`,
       });
-      this.activeJobId = undefined;
+      this.finishExecution();
       return;
     }
     if (outcome.ok) {
@@ -941,7 +1150,7 @@ export class UpdateController {
     console.log(
       `update job ${id}: ${job.state}${job.fromVersion ? ` ${job.fromVersion} -> ${job.toVersion}` : ''}`,
     );
-    this.activeJobId = undefined;
+    this.finishExecution();
   }
 
   async start(): Promise<void> {
@@ -950,10 +1159,12 @@ export class UpdateController {
     this.loadJobs();
     this.cleanupPreparedTrees();
     this.cleanupRetention();
+    this.cleanupReleases();
     this.cleanupTimer = setInterval(() => {
       try {
         this.cleanupPreparedTrees();
         this.cleanupRetention();
+        this.cleanupReleases();
       } catch (error) {
         console.error('update controller cleanup failed:', error instanceof Error ? error.message : String(error));
       }

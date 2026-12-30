@@ -422,21 +422,28 @@ exclusive handoff for that step. If the controller or app must be repaired while
 maintenance front is holding the port, the recovery command stops that front before
 starting the application.
 
-Abandoned prepared trees are removed by the controller after seven days, and abandoned
-upload/download temporaries by the application after 24 hours. The controller's
-`stagingTtlMs` config value overrides the prepared-tree retention. Restore points and job
-history have a separate bounded policy: by default the ten newest restore points and all
-snapshots younger than 90 days are kept, and terminal job records are kept for 365 days.
-Set this in the root-owned `/etc/inumio/inumio-updater.json`:
+Prepared trees are removed as soon as a successful update finishes. Failed jobs keep
+theirs for 24 hours for diagnosis, and interrupted/recovery jobs keep theirs until the
+operator resolves them. Abandoned upload/download temporaries are removed by the
+application after 24 hours. The controller's `stagingTtlMs` config value overrides the
+failed/unreferenced prepared-tree window.
+
+Restore points are bounded by count: by default the three newest update restore points
+and the newest rollback safety copy are kept, and terminal job records are kept for 365
+days. `snapshotMaxAgeMs` optionally adds a maximum age. The controller also keeps only
+the active release and the release this instance was serving immediately before it;
+bridge intermediates and older releases are removed. Set the overrides in the root-owned
+`/etc/inumio/inumio-updater.json`:
 
 ```json
-"retention": { "snapshotKeepLatest": 10, "snapshotMaxAgeMs": 7776000000, "jobHistoryMs": 31536000000 }
+"retention": { "snapshotKeepLatest": 3, "jobHistoryMs": 31536000000 }
 ```
 
 Snapshots for active/interrupted/recovery jobs are always retained, every retained restore
 point keeps the job record that reaches it, and the browser hides a Restore/Reinstate
 action once its snapshot files are gone. The rollback endpoint refuses a removed restore
-point independently.
+point independently. The active release and the immediately previous release are never
+removed while a job or recovery is unfinished.
 
 Check the controller with:
 
@@ -535,7 +542,10 @@ release. The browser asks for the current password, shows the data-loss warning 
 a safety copy of the version and data being replaced. A restore is deliberately stepwise:
 the selected snapshot must target the running release, so later data cannot be skipped.
 After a restore and reload, earlier compatible restore points remain available one at a
-time.
+time. Because only the active and immediately previous releases stay installed, an older
+restore point whose release was pruned opens the update wizard in restore mode: it
+downloads that exact signed release from the feed or accepts an uploaded package, verifies
+it against the restore point, and then continues to the password confirmation.
 
 **Update history** lists every retained update and restore; an entry targeting the running
 version offers the same restore action from there. A completed rollback also exposes

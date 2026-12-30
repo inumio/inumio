@@ -137,7 +137,11 @@ administrators can install signed releases from the browser. If the feed is unre
 signed package can still be uploaded manually. Updates stop the application behind a
 maintenance page, snapshot the database and uploads, run the signed migration path, switch
 releases, and restore the previous release automatically if admission fails.
-Administrators can manually restore a retained point or reinstate a rollback safety copy.
+The updater keeps the active release and the one the instance was serving before it, plus
+the three newest update restore points and the newest rollback safety copy. Administrators
+can restore a retained point or reinstate a rollback safety copy; if an older restore
+point's release was pruned, the update wizard downloads that exact signed release from the
+feed or verifies an uploaded package before continuing the restore.
 Automatic checks are off by default; an administrator can enable periodic signed-feed
 checks, and Inumio then notifies administrators in the app when a newer release is
 available. Checking never downloads or installs anything: the administrator still

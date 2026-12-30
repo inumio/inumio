@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { UpdateController, type RollbackRunner, type UpdateRunner } from '../src/updater/controller.js';
 import type { ApplyReleaseOutcome, ApplyReleaseInput, UpdateStage } from '../src/updater/transaction.js';
+import { RELEASE_MANIFEST_FILE, RELEASE_MANIFEST_KIND } from '../src/updater/release.js';
 
 interface Response {
   status: number;
@@ -67,18 +68,24 @@ function setup(_runUpdate: UpdateRunner): {
   stagingDir: string;
   jobsDir: string;
   snapshotsDir: string;
+  releasesDir: string;
+  currentLink: string;
   serviceGid: number;
 } {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'inumio-controller-'));
   const stagingDir = path.join(root, 'staging');
   fs.mkdirSync(stagingDir);
   fs.mkdirSync(path.join(stagingDir, 'prep-one'));
+  const releasesDir = path.join(root, 'releases');
+  fs.mkdirSync(releasesDir);
   return {
     root,
     socketPath: path.join(root, 'run', 'control.sock'),
     stagingDir,
     jobsDir: path.join(root, 'jobs'),
     snapshotsDir: path.join(root, 'snapshots'),
+    releasesDir,
+    currentLink: path.join(root, 'current'),
     serviceGid: process.getgid?.() ?? 0,
   };
 }
@@ -98,6 +105,21 @@ function runSuccess(input: ApplyReleaseInput, onStage: (stage: UpdateStage) => v
       manifestSha256: 'a'.repeat(64),
     },
   });
+}
+
+function seedRelease(
+  options: { releasesDir: string },
+  releaseId: string,
+  version = '0.1.0',
+): string {
+  const directory = path.join(options.releasesDir, releaseId);
+  fs.mkdirSync(directory, { recursive: true });
+  fs.writeFileSync(
+    path.join(directory, RELEASE_MANIFEST_FILE),
+    JSON.stringify({ kind: RELEASE_MANIFEST_KIND, releaseId, version }),
+    { mode: 0o600 },
+  );
+  return directory;
 }
 
 test('the controller records intermediate bridge preparations and forwards their staged trees', async (t) => {
@@ -132,6 +154,8 @@ test('the controller records intermediate bridge preparations and forwards their
     const current = await request(options.socketPath, 'GET', `/v1/jobs/${id}`);
     return (current.body.job as { state: string }).state === 'succeeded' ? current : undefined;
   });
+  assert.equal(fs.existsSync(path.join(options.stagingDir, 'prep-one')), false);
+  assert.equal(fs.existsSync(path.join(options.stagingDir, 'prep-bridge')), false);
   assert.equal(captured?.intermediate?.length, 1);
   assert.equal(captured?.intermediate?.[0]?.treeRoot, path.join(options.stagingDir, 'prep-bridge'));
   assert.equal(captured?.intermediate?.[0]?.expectedManifestSha256, 'b'.repeat(64));
@@ -174,6 +198,49 @@ test('old prepared trees are removed unless a live or recovery job references th
   assert.equal(fs.existsSync(path.join(options.stagingDir, '.incoming-old')), false);
   assert.equal(fs.existsSync(path.join(options.stagingDir, 'old-referenced')), true);
   assert.equal(fs.existsSync(recentDirectory), true);
+});
+
+test('successful preparations go immediately while failed ones keep the diagnostic window', async (t) => {
+  const options = setup(runSuccess);
+  fs.mkdirSync(options.jobsDir, { recursive: true });
+  const now = Date.now();
+  const seed = (
+    id: string,
+    state: string,
+    preparationId: string,
+    updatedAt: number,
+  ): void => {
+    const directory = path.join(options.stagingDir, preparationId);
+    fs.mkdirSync(directory, { recursive: true });
+    fs.utimesSync(directory, new Date(updatedAt), new Date(updatedAt));
+    fs.writeFileSync(
+      path.join(options.jobsDir, `${id}.json`),
+      `${JSON.stringify({
+        formatVersion: 1,
+        id,
+        kind: 'update',
+        state,
+        stage: state === 'succeeded' ? 'complete' : 'validate',
+        preparationId,
+        expectedManifestSha256: 'a'.repeat(64),
+        createdAt: new Date(updatedAt).toISOString(),
+        updatedAt: new Date(updatedAt).toISOString(),
+      })}\n`,
+      { mode: 0o600 },
+    );
+  };
+  seed('failed-old', 'failed', 'failed-old-tree', now - 25 * 60 * 60 * 1000);
+  seed('failed-recent', 'failed', 'failed-recent-tree', now - 60 * 60 * 1000);
+  seed('succeeded-recent', 'succeeded', 'succeeded-tree', now - 60 * 1000);
+  const controller = new UpdateController({ ...options, runUpdate: runSuccess });
+  t.after(async () => {
+    await controller.close();
+    fs.rmSync(options.root, { recursive: true, force: true });
+  });
+  await controller.start();
+  assert.equal(fs.existsSync(path.join(options.stagingDir, 'failed-old-tree')), false);
+  assert.equal(fs.existsSync(path.join(options.stagingDir, 'failed-recent-tree')), true);
+  assert.equal(fs.existsSync(path.join(options.stagingDir, 'succeeded-tree')), false);
 });
 
 test('the history endpoint retains more records than the active status list', async (t) => {
@@ -441,7 +508,7 @@ test('a failed rollback or admission is marked for recovery while a clean rollba
 });
 
 
-test('retention removes old snapshots and job records but keeps recent restore points and active work', async (t) => {
+test('retention keeps the newest update restore points and the newest safety copy', async (t) => {
   const options = setup(runSuccess);
   fs.mkdirSync(options.snapshotsDir, { recursive: true });
   fs.mkdirSync(options.jobsDir, { recursive: true });
@@ -492,7 +559,6 @@ test('retention removes old snapshots and job records but keeps recent restore p
     runUpdate: runSuccess,
     retention: {
       snapshotKeepLatest: 2,
-      snapshotMaxAgeMs: 1_000_000_000_000,
       jobHistoryMs: 2_000_000_000_000,
     },
   });
@@ -501,14 +567,19 @@ test('retention removes old snapshots and job records but keeps recent restore p
     fs.rmSync(options.root, { recursive: true, force: true });
   });
   await controller.start();
+  for (const id of ['newest', 'newer', 'rollback-newest', 'active']) {
+    assert.equal(fs.existsSync(path.join(options.snapshotsDir, id)), true, `${id} snapshot after start`);
+  }
+  for (const id of ['oldest', 'older', 'middle']) {
+    assert.equal(fs.existsSync(path.join(options.snapshotsDir, id)), false, `${id} snapshot after start`);
+  }
   const result = controller.cleanupRetention(base + 3_000_000_000_000);
-  assert.deepEqual(result, { snapshotsRemoved: 4, jobsRemoved: 4 });
-  for (const id of ['newest', 'rollback-newest', 'active']) {
+  assert.deepEqual(result, { snapshotsRemoved: 0, jobsRemoved: 3 });
+  for (const id of ['newest', 'newer', 'rollback-newest', 'active']) {
     assert.equal(fs.existsSync(path.join(options.snapshotsDir, id)), true, `${id} snapshot`);
     assert.equal(fs.existsSync(path.join(options.jobsDir, `${id}.json`)), true, `${id} job`);
   }
-  for (const id of ['oldest', 'older', 'middle', 'newer']) {
-    assert.equal(fs.existsSync(path.join(options.snapshotsDir, id)), false, `${id} snapshot`);
+  for (const id of ['oldest', 'older', 'middle']) {
     assert.equal(fs.existsSync(path.join(options.jobsDir, `${id}.json`)), false, `${id} job`);
   }
   const newest = await request(options.socketPath, 'GET', '/v1/jobs/newest');
@@ -518,6 +589,119 @@ test('retention removes old snapshots and job records but keeps recent restore p
   const active = await request(options.socketPath, 'GET', '/v1/jobs/active');
   assert.equal((active.body.job as Record<string, unknown>).recoveryRequired, true);
   assert.equal((active.body.job as Record<string, unknown>).restoreAvailable, true);
+});
+
+test('release retention keeps the active and immediately previous release and removes the rest', async (t) => {
+  const options = setup(runSuccess);
+  const current = seedRelease(options, 'release-three', '0.3.0');
+  seedRelease(options, 'release-two', '0.2.0');
+  seedRelease(options, 'release-one', '0.1.0');
+  seedRelease(options, 'release-orphan', '0.0.9');
+  fs.symlinkSync(current, options.currentLink, 'dir');
+  fs.mkdirSync(options.jobsDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(options.jobsDir, 'latest-update.json'),
+    `${JSON.stringify({
+      formatVersion: 1,
+      id: 'latest-update',
+      kind: 'update',
+      state: 'succeeded',
+      stage: 'complete',
+      fromVersion: '0.2.0',
+      fromReleaseId: 'release-two',
+      toVersion: '0.3.0',
+      toReleaseId: 'release-three',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    })}\n`,
+    { mode: 0o600 },
+  );
+  const controller = new UpdateController({ ...options, runUpdate: runSuccess });
+  t.after(async () => {
+    await controller.close();
+    fs.rmSync(options.root, { recursive: true, force: true });
+  });
+  await controller.start();
+  assert.equal(fs.existsSync(path.join(options.releasesDir, 'release-three')), true);
+  assert.equal(fs.existsSync(path.join(options.releasesDir, 'release-two')), true);
+  assert.equal(fs.existsSync(path.join(options.releasesDir, 'release-one')), false);
+  assert.equal(fs.existsSync(path.join(options.releasesDir, 'release-orphan')), false);
+  const view = await request(options.socketPath, 'GET', '/v1/jobs/latest-update');
+  assert.equal((view.body.job as Record<string, unknown>).fromReleaseAvailable, true);
+});
+
+test('release retention waits while an operator recovery is open', async (t) => {
+  const options = setup(runSuccess);
+  const current = seedRelease(options, 'release-current', '0.3.0');
+  seedRelease(options, 'release-previous', '0.2.0');
+  seedRelease(options, 'release-orphan', '0.1.0');
+  fs.symlinkSync(current, options.currentLink, 'dir');
+  fs.mkdirSync(options.jobsDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(options.jobsDir, 'needs-recovery.json'),
+    `${JSON.stringify({
+      formatVersion: 1,
+      id: 'needs-recovery',
+      kind: 'update',
+      state: 'interrupted',
+      stage: 'migrate',
+      recoveryRequired: true,
+      fromVersion: '0.2.0',
+      fromReleaseId: 'release-previous',
+      toVersion: '0.3.0',
+      toReleaseId: 'release-current',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    })}\n`,
+    { mode: 0o600 },
+  );
+  const controller = new UpdateController({ ...options, runUpdate: runSuccess });
+  t.after(async () => {
+    await controller.close();
+    fs.rmSync(options.root, { recursive: true, force: true });
+  });
+  await controller.start();
+  assert.equal(fs.existsSync(path.join(options.releasesDir, 'release-current')), true);
+  assert.equal(fs.existsSync(path.join(options.releasesDir, 'release-previous')), true);
+  assert.equal(fs.existsSync(path.join(options.releasesDir, 'release-orphan')), true);
+});
+
+test('release retention keeps the release a rollback came from', async (t) => {
+  const options = setup(runSuccess);
+  const current = seedRelease(options, 'release-old', '0.2.0');
+  seedRelease(options, 'release-new', '0.3.0');
+  seedRelease(options, 'release-older', '0.1.0');
+  fs.symlinkSync(current, options.currentLink, 'dir');
+  fs.mkdirSync(options.jobsDir, { recursive: true });
+  const now = Date.now();
+  const seedJob = (id: string, kind: 'update' | 'rollback', from: string, to: string, updatedAt: number): void => {
+    fs.writeFileSync(
+      path.join(options.jobsDir, `${id}.json`),
+      `${JSON.stringify({
+        formatVersion: 1,
+        id,
+        kind,
+        state: 'succeeded',
+        stage: 'complete',
+        fromReleaseId: from,
+        toReleaseId: to,
+        createdAt: new Date(updatedAt).toISOString(),
+        updatedAt: new Date(updatedAt).toISOString(),
+      })}\n`,
+      { mode: 0o600 },
+    );
+  };
+  seedJob('update-1', 'update', 'release-older', 'release-new', now - 60_000);
+  seedJob('rollback-1', 'rollback', 'release-new', 'release-old', now - 30_000);
+  const controller = new UpdateController({ ...options, runUpdate: runSuccess });
+  t.after(async () => {
+    await controller.close();
+    fs.rmSync(options.root, { recursive: true, force: true });
+  });
+  await controller.start();
+  assert.equal(fs.existsSync(path.join(options.releasesDir, 'release-old')), true);
+  assert.equal(fs.existsSync(path.join(options.releasesDir, 'release-new')), true);
+  assert.equal(fs.existsSync(path.join(options.releasesDir, 'release-older')), false);
 });
 
 test('a retained job record marks a removed restore point unavailable and refuses it', async (t) => {
@@ -634,6 +818,66 @@ test('the controller turns a completed update into a rollback job with a safety 
   });
   assert.equal(missing.status, 409);
   assert.equal(missing.body.code, 'restore_point_missing');
+});
+
+test('the controller forwards a prepared restore release to the rollback transaction', async (t) => {
+  const options = setup(runSuccess);
+  fs.mkdirSync(path.join(options.stagingDir, 'prep-restore'));
+  let rollbackInput:
+    | {
+        release?: { treeRoot: string; expectedManifestSha256: string };
+      }
+    | undefined;
+  const runRollback: RollbackRunner = async (input) => {
+    rollbackInput = { ...input };
+    return {
+      ok: true,
+      fromVersion: '0.4.0',
+      fromReleaseId: 'release-two',
+      toVersion: '0.3.0',
+      toReleaseId: 'release-one',
+      safetySnapshot: {
+        id: input.jobId,
+        directory: path.join(input.snapshotsDir, input.jobId),
+        manifestSha256: 'b'.repeat(64),
+      },
+      restoredSnapshot: {
+        id: input.snapshotJobId,
+        directory: input.snapshotDirectory,
+        manifestSha256: input.expectedSnapshotManifestSha256,
+      },
+    };
+  };
+  const controller = new UpdateController({ ...options, runUpdate: runSuccess, runRollback });
+  t.after(async () => {
+    await controller.close();
+    fs.rmSync(options.root, { recursive: true, force: true });
+  });
+  await controller.start();
+  const update = await request(options.socketPath, 'POST', '/v1/jobs', {
+    preparationId: 'prep-one',
+    expectedManifestSha256: 'a'.repeat(64),
+  });
+  assert.equal(update.status, 202);
+  const updateId = (update.body.job as { id: string }).id;
+  await waitFor(async () => {
+    const response = await request(options.socketPath, 'GET', `/v1/jobs/${updateId}`);
+    return (response.body.job as { state: string }).state === 'succeeded' ? true : undefined;
+  });
+  const started = await request(options.socketPath, 'POST', '/v1/rollbacks', {
+    snapshotJobId: updateId,
+    preparationId: 'prep-restore',
+    expectedManifestSha256: 'c'.repeat(64),
+  });
+  assert.equal(started.status, 202, JSON.stringify(started.body));
+  const rollbackJob = started.body.job as { id: string };
+  await waitFor(async () => {
+    const response = await request(options.socketPath, 'GET', `/v1/jobs/${rollbackJob.id}`);
+    return (response.body.job as { state: string }).state === 'succeeded' ? true : undefined;
+  });
+  assert.equal(rollbackInput?.release?.treeRoot, path.join(options.stagingDir, 'prep-restore'));
+  assert.equal(rollbackInput?.release?.expectedManifestSha256, 'c'.repeat(64));
+  assert.equal(fs.existsSync(path.join(options.stagingDir, 'prep-restore')), false);
 });
 
 test('the controller accepts a retained rollback safety copy as a reinstatement source', async (t) => {

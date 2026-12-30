@@ -614,6 +614,33 @@ test('a manual rollback restores the previous release and data and keeps a safet
   assert.equal(fixture.service.running, '0.3.0');
 });
 
+test('a rollback installs the recorded release when it was pruned from the release store', async (t) => {
+  const fixture = makeFixture();
+  t.after(fixture.cleanup);
+  const { target, outcome } = await applyTarget(fixture);
+  t.after(() => fs.rmSync(target.root, { recursive: true, force: true }));
+  assert.equal(outcome.ok, true, outcome.ok ? '' : outcome.message);
+  if (!outcome.ok) return;
+  const oldDirectory = path.join(fixture.layout.releasesDir, 'release-current');
+  fs.rmSync(oldDirectory, { recursive: true, force: true });
+  assert.equal(fs.existsSync(oldDirectory), false);
+
+  const result = await rollbackEngine(fixture).apply({
+    jobId: 'rollback-acquire',
+    snapshotJobId: fixture.jobId,
+    snapshotDirectory: outcome.snapshot.directory,
+    expectedSnapshotManifestSha256: outcome.snapshot.manifestSha256,
+    snapshotsDir: fixture.snapshotsDir,
+    release: {
+      treeRoot: fixture.currentRelease.root,
+      expectedManifestSha256: fixture.currentRelease.manifestSha256,
+    },
+  });
+  assert.equal(result.ok, true, result.ok ? '' : result.message);
+  assert.equal(fs.existsSync(oldDirectory), true);
+  assert.equal(fixture.service.running, '0.3.0');
+});
+
 test('a retained rollback safety copy can be reinstated as a separate deliberate restore', async (t) => {
   const fixture = makeFixture();
   t.after(fixture.cleanup);

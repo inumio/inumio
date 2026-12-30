@@ -22,6 +22,7 @@ import {
 } from '../src/updater/feed.js';
 import { keyIdForPublicKey, signUpdateEnvelope, verifyUpdateEnvelope } from '../src/updater/signing.js';
 import { parseUpdateTrust } from '../src/updater/trust.js';
+import { UpdateService } from '../src/updater/service.js';
 import {
   UPDATE_FEED_FORMAT,
   UPDATE_FEED_KIND,
@@ -29,6 +30,7 @@ import {
   type AdminUpdatesView,
   type SignedUpdateDocument,
   type UpdateFeed,
+  type UpdateRelease,
   type UpdateTrustedKey,
 } from '../src/shared/updater.js';
 import {
@@ -832,4 +834,33 @@ test('older update state files default automatic checks to off', (t) => {
   const file = path.join(dir, 'state.json');
   fs.writeFileSync(file, JSON.stringify({ formatVersion: 1 }));
   assert.equal(readUpdateState(file).autoCheck, false);
+});
+
+test('an exact older release can be resolved from the signed feed for a restore', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inumio-updater-lookup-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const key = makeFeedKey();
+  const release: UpdateRelease = {
+    version: '0.3.0',
+    channel: 'stable',
+    releaseId: 'release-0.3.0',
+    publishedAt: new Date().toISOString(),
+    package: {
+      format: UPDATE_PACKAGE_FORMAT,
+      url: 'https://example.com/inumio-0.3.0-linux-x64.tar.gz',
+      size: 1,
+      sha256: 'a'.repeat(64),
+    },
+  };
+  const feed = await startFeed(signedFeed(key, feedPayload({ releases: [release] })));
+  t.after(() => feed.close());
+  const service = new UpdateService({
+    update: updateConfig(dir, feed.url, [key.trusted]),
+    currentVersion: '0.4.0',
+    production: false,
+  });
+  const found = await service.lookupRelease('0.3.0', 'release-0.3.0');
+  assert.equal(found?.releaseId, 'release-0.3.0');
+  assert.equal(await service.lookupRelease('0.2.0', 'release-0.2.0'), undefined);
+  assert.equal(feed.requests(), 2);
 });

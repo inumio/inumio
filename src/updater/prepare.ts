@@ -4,7 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { checkMigrations } from '../server/db.js';
 import { compareSemver } from '../server/version.js';
-import type { UpdateTrustedKey } from '../shared/updater.js';
+import type { UpdateJobView, UpdateTrustedKey } from '../shared/updater.js';
 import { extractReleasePackage } from './archive.js';
 import { hostReleaseArch, type ReleaseArch, type ReleaseManifest } from './release.js';
 
@@ -143,4 +143,64 @@ export function planPreparedRelease(input: {
   }
   warnings.push('Data compatibility is checked again immediately before installation; a failed migration restores the previous version.');
   return { pendingMigrations, blockers, warnings };
+}
+
+/**
+ * Plan an older signed release that is being acquired solely to satisfy a retained
+ * restore point. It must be the exact release the restore point recorded, and the
+ * restore point must still apply to the installed version; no upgrade path is involved.
+ */
+export function planPreparedRestoreRelease(input: {
+  manifest: ReleaseManifest;
+  sourceJob: UpdateJobView;
+  currentVersion: string;
+  currentChannel: string;
+}): ReleasePlan {
+  const blockers: string[] = [];
+  const warnings: string[] = [];
+  const { manifest, sourceJob } = input;
+  const reinstating = sourceJob.kind === 'rollback';
+  if (sourceJob.state !== 'succeeded') {
+    blockers.push('The selected update did not complete successfully.');
+  }
+  if (reinstating) {
+    if (!sourceJob.safetySnapshotId || sourceJob.reinstatementAvailable === false) {
+      blockers.push('Its saved safety copy is no longer retained.');
+    }
+  } else if (!sourceJob.snapshotId || sourceJob.restoreAvailable === false) {
+    blockers.push('Its saved restore point is no longer retained.');
+  }
+  if (!sourceJob.fromVersion || !sourceJob.fromReleaseId) {
+    blockers.push('The selected update has no release to restore.');
+  }
+  if (sourceJob.toVersion !== input.currentVersion) {
+    blockers.push(
+      'This restore point does not match the currently installed version; restore newer points first.',
+    );
+  }
+  if (sourceJob.fromVersion !== manifest.version) {
+    blockers.push(
+      `This package is Inumio v${manifest.version}, but the restore point needs v${sourceJob.fromVersion ?? 'unknown'}.`,
+    );
+  }
+  if (sourceJob.fromReleaseId !== manifest.releaseId) {
+    blockers.push('This package is not the release recorded by the restore point.');
+  }
+  if (sourceJob.fromReleaseAvailable === true) {
+    blockers.push('That release is already available on the server; no download or upload is needed.');
+  }
+  if (manifest.channel !== input.currentChannel) {
+    blockers.push(
+      `This package belongs to the ${manifest.channel} channel, while this installation follows ${input.currentChannel}.`,
+    );
+  }
+  const hostArch = hostReleaseArch();
+  if (!hostArch) {
+    blockers.push('This release can only be installed on Linux x86_64 or aarch64.');
+  } else if (hostArch !== manifest.platform.arch) {
+    blockers.push(
+      `This package is built for Linux ${archLabel(manifest.platform.arch)}; this host is Linux ${archLabel(hostArch)}.`,
+    );
+  }
+  return { pendingMigrations: [], blockers, warnings };
 }

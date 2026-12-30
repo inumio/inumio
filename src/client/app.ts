@@ -1149,14 +1149,21 @@ const imageViewerRotateLeft = $<HTMLButtonElement>('#image-viewer-rotate-left');
 const imageViewerRotateRight = $<HTMLButtonElement>('#image-viewer-rotate-right');
 const updateWizard = $<HTMLDivElement>('#update-wizard');
 const updateWizardClose = $<HTMLButtonElement>('#update-wizard-close');
+const updateWizardCrumb = $<HTMLSpanElement>('#update-wizard-crumb');
 const updateWizardChoose = $<HTMLElement>('#update-wizard-choose');
 const updateWizardUpload = $<HTMLElement>('#update-wizard-upload');
 const updateWizardReview = $<HTMLElement>('#update-wizard-review');
 const updateWizardStart = $<HTMLElement>('#update-wizard-start');
 const updateChooseTitle = $<HTMLHeadingElement>('#update-choose-title');
+const updateChooseEyebrow = $<HTMLParagraphElement>('#update-choose-eyebrow');
+const updateChooseLead = $<HTMLParagraphElement>('#update-choose-lead');
 const updateUploadTitle = $<HTMLHeadingElement>('#update-upload-title');
+const updateUploadEyebrow = $<HTMLParagraphElement>('#update-upload-eyebrow');
 const updateReviewTitle = $<HTMLHeadingElement>('#update-review-title');
+const updateReviewEyebrow = $<HTMLParagraphElement>('#update-review-eyebrow');
+const updateReviewLead = $<HTMLParagraphElement>('#update-review-lead');
 const updateStartTitle = $<HTMLHeadingElement>('#update-start-title');
+const updateStartEyebrow = $<HTMLParagraphElement>('#update-start-eyebrow');
 const updateFile = $<HTMLInputElement>('#update-file');
 const updateDropzone = $<HTMLLabelElement>('#update-dropzone');
 const updateFileCard = $<HTMLDivElement>('#update-file-card');
@@ -1183,12 +1190,16 @@ const updateUploadCancel = $<HTMLButtonElement>('#update-upload-cancel');
 const updateUploadRetry = $<HTMLButtonElement>('#update-upload-retry');
 const updateUploadOther = $<HTMLButtonElement>('#update-upload-other');
 const updateReviewFrom = $<HTMLElement>('#update-review-from');
+const updateReviewFromLabel = $<HTMLElement>('#update-review-from-label');
 const updateReviewTo = $<HTMLElement>('#update-review-to');
+const updateReviewToLabel = $<HTMLElement>('#update-review-to-label');
 const updateReviewChannel = $<HTMLElement>('#update-review-channel');
 const updateReviewRelease = $<HTMLElement>('#update-review-release');
 const updateReviewPublished = $<HTMLElement>('#update-review-published');
 const updateReviewMigrations = $<HTMLElement>('#update-review-migrations');
+const updateReviewDatabaseLabel = $<HTMLElement>('#update-review-database-label');
 const updateReviewBridge = $<HTMLElement>('#update-review-bridge');
+const updateReviewBridgeLabel = $<HTMLElement>('#update-review-bridge-label');
 const updateReviewNotes = $<HTMLDivElement>('#update-review-notes');
 const updateReviewNotesText = $<HTMLParagraphElement>('#update-review-notes-text');
 const updateReviewWarnings = $<HTMLDivElement>('#update-review-warnings');
@@ -13369,7 +13380,10 @@ function renderAdminUpdateControl(): void {
         : undefined);
   adminUpdateRollback.hidden = !restorable;
   if (restorable) {
-    adminUpdateRollback.textContent = `Restore v${restorable.fromVersion}`;
+    adminUpdateRollback.textContent =
+      restorable.fromReleaseAvailable === false
+        ? `Get v${restorable.fromVersion} to restore`
+        : `Restore v${restorable.fromVersion}`;
     adminUpdateRollback.dataset.snapshotJobId = restorable.id;
   } else {
     delete adminUpdateRollback.dataset.snapshotJobId;
@@ -13393,7 +13407,10 @@ function renderAdminUpdateControl(): void {
       : undefined;
   adminUpdateReinstate.hidden = !reinstatable;
   if (reinstatable) {
-    adminUpdateReinstate.textContent = `Reinstate v${reinstatable.fromVersion}`;
+    adminUpdateReinstate.textContent =
+      reinstatable.fromReleaseAvailable === false
+        ? `Get v${reinstatable.fromVersion} to reinstate`
+        : `Reinstate v${reinstatable.fromVersion}`;
     adminUpdateReinstate.dataset.snapshotJobId = reinstatable.id;
   } else {
     delete adminUpdateReinstate.dataset.snapshotJobId;
@@ -13440,9 +13457,21 @@ function renderUpdateHistory(jobs: UpdateJobView[]): void {
       job.fromVersion
     ) {
       if ((job.kind ?? 'update') === 'update' && job.snapshotId && job.restoreAvailable !== false) {
-        action = { label: `Restore v${job.fromVersion}`, mode: 'restore' };
+        action = {
+          label:
+            job.fromReleaseAvailable === false
+              ? `Get v${job.fromVersion} to restore`
+              : `Restore v${job.fromVersion}`,
+          mode: 'restore',
+        };
       } else if (job.kind === 'rollback' && job.safetySnapshotId && job.reinstatementAvailable !== false) {
-        action = { label: `Reinstate v${job.fromVersion}`, mode: 'reinstate' };
+        action = {
+          label:
+            job.fromReleaseAvailable === false
+              ? `Get v${job.fromVersion} to reinstate`
+              : `Reinstate v${job.fromVersion}`,
+          mode: 'reinstate',
+        };
       }
     }
     if (action) {
@@ -13452,7 +13481,11 @@ function renderUpdateHistory(jobs: UpdateJobView[]): void {
       button.textContent = action.label;
       button.addEventListener('click', () => {
         closeModal(updateHistoryModal);
-        openRollbackModal(job, action!.mode);
+        if (job.fromReleaseAvailable === false) {
+          openRestoreAcquisitionWizard(job, action!.mode);
+        } else {
+          openRollbackModal(job, action!.mode);
+        }
       });
       row.append(button);
     }
@@ -13679,9 +13712,12 @@ let updateWizardBusy = false;
 let updateWizardStarting = false;
 let updateWizardSource: 'upload' | 'feed' = 'upload';
 let updateWizardFeedRelease: UpdateRelease | undefined;
+let updateWizardRestoreJob: UpdateJobView | undefined;
+let updateWizardRestoreMode: 'restore' | 'reinstate' = 'restore';
 let rollbackSourceJob: UpdateJobView | undefined;
 let rollbackJob: UpdateJobView | undefined;
 let rollbackMode: 'restore' | 'reinstate' = 'restore';
+let rollbackPreparation: { preparationId: string; manifestSha256: string } | undefined;
 let rollbackPollTimer: number | undefined;
 let rollbackBusy = false;
 
@@ -13709,6 +13745,43 @@ function updateWizardSetStep(step: UpdateWizardStep, focus = true): void {
   if (focus) titles[step].focus();
 }
 
+function renderUpdateWizardMode(): void {
+  const restore = updateWizardRestoreJob;
+  const restoring = Boolean(restore);
+  updateWizardCrumb.textContent = restoring ? 'Restore' : 'Update';
+  updateChooseEyebrow.textContent = restoring ? 'Restore release' : 'Install update';
+  updateChooseTitle.textContent = restoring
+    ? `Get v${restore?.fromVersion ?? 'release'}`
+    : 'Choose a package';
+  updateChooseLead.textContent = restoring
+    ? 'This release is no longer on the server. Download the signed release from the update feed or upload its package, then continue to restore the saved data.'
+    : 'Install the release the update feed offers, or upload a signed Inumio release package. Nothing is installed until you review the release and confirm it with your password.';
+  updateUploadEyebrow.textContent = restoring ? 'Verify restore release' : 'Verify package';
+  updateReviewEyebrow.textContent = restoring ? 'Review restore' : 'Review update';
+  updateReviewLead.textContent = restoring
+    ? 'Check the release details, then continue to the restore confirmation. Inumio will briefly stop serving requests while it restores the saved data.'
+    : 'Check the release details, then confirm with your current password. Inumio will briefly stop serving requests while it installs the update.';
+  updateStartEyebrow.textContent = restoring ? 'Restore' : 'Install update';
+  updateReviewFromLabel.textContent = restoring ? 'Current release' : 'Installed';
+  updateReviewToLabel.textContent = restoring ? 'Restore release' : 'New release';
+  updateReviewDatabaseLabel.textContent = restoring ? 'Data' : 'Database';
+  updateReviewBridgeLabel.textContent = restoring ? 'Restore point' : 'Bridge';
+  updateReviewTitle.textContent = restoring ? 'Release ready to restore' : 'Review update';
+  const labels: Record<UpdateWizardStep, string> = {
+    choose: restoring ? 'Release' : 'Package',
+    upload: 'Verify',
+    review: 'Review',
+    start: restoring ? 'Restore' : 'Install',
+  };
+  const items = updateWizard.querySelectorAll<HTMLElement>('#update-wizard-steps [data-update-step]');
+  items.forEach((item, index) => {
+    const step = UPDATE_WIZARD_STEPS[index];
+    if (!step) return;
+    const label = item.querySelector('span:last-child');
+    if (label) label.textContent = labels[step];
+  });
+}
+
 function resetUpdateWizardState(): void {
   updateWizardStep = 'choose';
   updateWizardFile = undefined;
@@ -13721,6 +13794,8 @@ function resetUpdateWizardState(): void {
   updateWizardStarting = false;
   updateWizardSource = 'upload';
   updateWizardFeedRelease = undefined;
+  updateWizardRestoreJob = undefined;
+  updateWizardRestoreMode = 'restore';
   updateUploadTitle.textContent = 'Uploading and verifying';
   updateUploadLead.textContent = 'The package is uploaded in small pieces, then every file is checked against its signed release manifest before installation can start.';
   updateUploadCancel.textContent = 'Cancel upload';
@@ -13737,6 +13812,7 @@ function resetUpdateWizardState(): void {
   updateUploadProgress.classList.remove('is-verifying', 'is-success', 'is-warning', 'is-error');
   updateUploadBar.style.width = '0%';
   updatePassword.value = '';
+  updateReviewConfirm.hidden = false;
   updateReviewError.hidden = true;
   updateReviewNotes.hidden = true;
   updateReviewWarnings.hidden = true;
@@ -13755,9 +13831,20 @@ function resetUpdateWizardState(): void {
   updateWizardClose.disabled = false;
   updateStartSubmit.disabled = false;
   updateStartSubmit.textContent = 'Install update';
+  renderUpdateWizardMode();
 }
 
 function renderUpdateFeedChoice(): void {
+  const restore = updateWizardRestoreJob;
+  if (restore) {
+    updateFeedChoice.hidden = false;
+    updateUploadDivider.hidden = false;
+    updateFeedHint.hidden = true;
+    updateFeedVersion.textContent = `v${restore.fromVersion ?? ''}`;
+    updateFeedMeta.textContent = `Release ${restore.fromReleaseId ?? ''} · restore point ${restore.id.slice(0, 8)}`;
+    updateFeedDownload.disabled = false;
+    return;
+  }
   const view = state.adminUpdates;
   const attempt = view?.lastAttempt;
   const release = attempt?.outcome === 'available' ? attempt.release : undefined;
@@ -13796,6 +13883,29 @@ function openUpdateWizard(): void {
     return;
   }
   resetUpdateWizardState();
+  renderUpdateFeedChoice();
+  updateWizardOpen = true;
+  appView.setAttribute('inert', '');
+  document.body.classList.add('update-wizard-open');
+  updateWizard.hidden = false;
+  updateWizardSetStep('choose');
+}
+
+function openRestoreAcquisitionWizard(job: UpdateJobView, mode: 'restore' | 'reinstate'): void {
+  if (updateWizardOpen) return;
+  const control = state.adminUpdateControl;
+  if (!control?.available) {
+    showToast(control?.reason ?? 'Browser updates are not available on this installation.');
+    return;
+  }
+  if (!control.canStart) {
+    showToast('A restore cannot start right now. Check the update status for details.');
+    return;
+  }
+  resetUpdateWizardState();
+  updateWizardRestoreJob = job;
+  updateWizardRestoreMode = mode;
+  renderUpdateWizardMode();
   renderUpdateFeedChoice();
   updateWizardOpen = true;
   appView.setAttribute('inert', '');
@@ -13991,8 +14101,11 @@ async function continueUpdateUpload(resume: boolean): Promise<void> {
     updateUploadBytes.textContent = `${updateFormatBytes(file.size)} · finishing`;
     updateUploadProgress.classList.add('is-verifying');
     updateUploadProgress.setAttribute('aria-valuenow', '100');
+    const restoreJob = updateWizardRestoreJob;
     const prepared = await api<UpdatePreparationView>(
-      `/api/admin/updates/uploads/${encodeURIComponent(session.uploadId)}/complete`,
+      `/api/admin/updates/uploads/${encodeURIComponent(session.uploadId)}/complete${
+        restoreJob ? `?snapshotJobId=${encodeURIComponent(restoreJob.id)}` : ''
+      }`,
       { method: 'POST', signal: abort.signal },
     );
     updateWizardUploadSession = undefined;
@@ -14027,6 +14140,8 @@ async function continueUpdateUpload(resume: boolean): Promise<void> {
 function renderUpdateReview(): void {
   const plan = updateWizardPreparation;
   if (!plan) return;
+  const restore = updateWizardRestoreJob;
+  const restoring = Boolean(restore);
   updateReviewFrom.textContent = `v${plan.fromVersion}`;
   updateReviewTo.textContent = `v${plan.version}`;
   updateReviewChannel.textContent = plan.channel;
@@ -14035,12 +14150,16 @@ function renderUpdateReview(): void {
   updateReviewPublished.textContent = Number.isNaN(published.getTime())
     ? plan.publishedAt
     : published.toLocaleString('en-US');
-  updateReviewMigrations.textContent = plan.pendingMigrations.length === 0
-    ? 'No schema migrations'
-    : `${plan.pendingMigrations.length} pending: ${plan.pendingMigrations.join(', ')}`;
-  updateReviewBridge.textContent = updateWizardPathSteps.length > 1
-    ? `${updateWizardPathSteps.length} signed releases: ${updateWizardPathSteps.map((step) => `v${step.version}`).join(' → ')}`
-    : 'Direct update';
+  updateReviewMigrations.textContent = restoring
+    ? 'The saved data snapshot is restored; no migrations run'
+    : plan.pendingMigrations.length === 0
+      ? 'No schema migrations'
+      : `${plan.pendingMigrations.length} pending: ${plan.pendingMigrations.join(', ')}`;
+  updateReviewBridge.textContent = restoring
+    ? `Restore point ${restore?.id.slice(0, 8) ?? ''}`
+    : updateWizardPathSteps.length > 1
+      ? `${updateWizardPathSteps.length} signed releases: ${updateWizardPathSteps.map((step) => `v${step.version}`).join(' → ')}`
+      : 'Direct update';
   updateReviewNotes.hidden = !plan.notes;
   updateReviewNotesText.textContent = plan.notes ?? '';
   updateReviewWarnings.hidden = plan.warnings.length === 0;
@@ -14059,11 +14178,17 @@ function renderUpdateReview(): void {
       return entry;
     }),
   );
-  updateReviewTitle.textContent = plan.canStart ? 'Review update' : 'This package cannot be installed';
-  updateReviewConfirm.hidden = !plan.canStart;
+  updateReviewTitle.textContent = plan.canStart
+    ? restoring
+      ? 'Release ready to restore'
+      : 'Review update'
+    : restoring
+      ? 'This release cannot be used to restore'
+      : 'This package cannot be installed';
+  updateReviewConfirm.hidden = restoring || !plan.canStart;
   updateStartSubmit.hidden = !plan.canStart;
   updateStartSubmit.disabled = false;
-  updateStartSubmit.textContent = 'Install update';
+  updateStartSubmit.textContent = restoring ? 'Continue to restore' : 'Install update';
   updateReviewError.hidden = true;
   updatePassword.value = '';
   updateWizardClose.disabled = false;
@@ -14112,6 +14237,10 @@ function startUpdateUpload(): void {
 }
 
 function startUpdateFeedDownload(): void {
+  if (updateWizardRestoreJob) {
+    startRestoreFeedDownload();
+    return;
+  }
   const update = checkedFeedUpdate(state.adminUpdates);
   if (!update || updateWizardBusy) return;
   const release = update.release;
@@ -14195,7 +14324,102 @@ async function continueUpdateFeedDownload(): Promise<void> {
   }
 }
 
+function startRestoreFeedDownload(): void {
+  const source = updateWizardRestoreJob;
+  if (!source || updateWizardBusy) return;
+  updateWizardSource = 'feed';
+  updateWizardFeedRelease = undefined;
+  updateWizardPreparation = undefined;
+  updateWizardPathSteps = [];
+  updateWizardJob = undefined;
+  updateUploadTitle.textContent = 'Downloading and verifying';
+  updateUploadLead.textContent = 'The signed release named by the restore point is downloaded from the update feed, then every file is verified against its signed manifest before the restore can start.';
+  updateUploadName.textContent = `Inumio v${source.fromVersion ?? ''}`;
+  updateUploadBytes.textContent = `Release ${source.fromReleaseId ?? ''} · restore point ${source.id.slice(0, 8)}`;
+  updateUploadStatus.textContent = `Downloading and verifying v${source.fromVersion ?? ''}…`;
+  updateUploadError.hidden = true;
+  updateUploadRetry.hidden = true;
+  updateUploadOther.hidden = true;
+  updateUploadCancel.hidden = false;
+  updateUploadCancel.disabled = false;
+  updateUploadCancel.textContent = 'Cancel download';
+  updateUploadProgress.classList.remove('is-success', 'is-warning', 'is-error');
+  updateUploadProgress.classList.add('is-verifying');
+  updateUploadProgress.setAttribute('aria-valuenow', '0');
+  updateWizardClose.disabled = false;
+  updateWizardSetStep('upload');
+  void continueRestoreFeedDownload();
+}
+
+async function continueRestoreFeedDownload(): Promise<void> {
+  const source = updateWizardRestoreJob;
+  if (!source || updateWizardBusy) return;
+  updateWizardBusy = true;
+  updateUploadError.hidden = true;
+  updateUploadRetry.hidden = true;
+  updateUploadOther.hidden = true;
+  updateUploadCancel.hidden = false;
+  updateUploadCancel.disabled = false;
+  updateUploadCancel.textContent = 'Cancel download';
+  updateUploadProgress.classList.add('is-verifying');
+  const abort = new AbortController();
+  updateWizardAbort = abort;
+  try {
+    const prepared = await api<UpdatePreparationView>(
+      '/api/admin/updates/preparations/restore/feed',
+      {
+        method: 'POST',
+        body: JSON.stringify({ snapshotJobId: source.id }),
+        signal: abort.signal,
+      },
+    );
+    updateWizardPreparation = prepared;
+    updateWizardPathSteps = [];
+    updateWizardBusy = false;
+    updateWizardAbort = undefined;
+    renderUpdateReview();
+    updateWizardSetStep('review');
+  } catch (error) {
+    if (abort.signal.aborted) return;
+    updateWizardBusy = false;
+    updateWizardAbort = undefined;
+    updateUploadProgress.classList.remove('is-verifying');
+    updateUploadStatus.textContent = 'The restore download did not finish.';
+    updateUploadError.textContent = error instanceof Error ? error.message : 'The restore download did not finish.';
+    updateUploadError.hidden = false;
+    updateUploadRetry.hidden = false;
+    updateUploadOther.hidden = false;
+    updateUploadOther.textContent = 'Upload a package';
+    updateUploadCancel.hidden = false;
+    if (error instanceof ApiError && error.status === 401) {
+      closeUpdateWizard(true);
+      showLogin();
+    }
+  } finally {
+    if (updateWizardAbort === abort) updateWizardAbort = undefined;
+    updateWizardBusy = false;
+  }
+}
+
+function continueToRestore(): void {
+  const source = updateWizardRestoreJob;
+  const plan = updateWizardPreparation;
+  if (!source || !plan || !plan.canStart) return;
+  const mode = updateWizardRestoreMode;
+  const preparation = {
+    preparationId: plan.preparationId,
+    manifestSha256: plan.manifestSha256,
+  };
+  closeUpdateWizard(true);
+  rollbackPreparation = preparation;
+  openRollbackModal(source, mode, preparation);
+}
+
 async function startUpdateJob(): Promise<void> {
+  if (updateWizardRestoreJob) {
+    continueToRestore();
+    return;
+  }
   const plan = updateWizardPreparation;
   if (!plan || !plan.canStart || updateWizardStarting) return;
   if (!updatePassword.value) {
@@ -14416,10 +14640,15 @@ function rollbackSourceFrom(id: string): UpdateJobView | undefined {
   return state.adminUpdateControl?.status?.jobs.find((job) => job.id === id);
 }
 
-function openRollbackModal(job: UpdateJobView, mode: 'restore' | 'reinstate' = 'restore'): void {
+function openRollbackModal(
+  job: UpdateJobView,
+  mode: 'restore' | 'reinstate' = 'restore',
+  preparation?: { preparationId: string; manifestSha256: string },
+): void {
   if (!job.fromVersion || !job.toVersion) return;
   rollbackSourceJob = job;
   rollbackMode = mode;
+  rollbackPreparation = preparation;
   rollbackJob = undefined;
   rollbackBusy = false;
   if (rollbackPollTimer !== undefined) {
@@ -14434,6 +14663,9 @@ function openRollbackModal(job: UpdateJobView, mode: 'restore' | 'reinstate' = '
   rollbackWarningText.textContent = reinstating
     ? `This restores the safety copy saved before the rollback that completed at ${updateWhen(job.updatedAt)}. Messages, files and settings changed since that copy will not be present. Inumio saves the current version and data as a safety copy before it replaces anything.`
     : `This restores the data snapshot saved before the update that completed at ${updateWhen(job.updatedAt)}. Messages, files and settings changed since then will not be present. Inumio saves the current version and data as a safety copy before it replaces anything.`;
+  if (preparation) {
+    rollbackWarningText.textContent += ` Release v${job.fromVersion} has been verified and will be installed before the restore.`;
+  }
   rollbackConfirm.hidden = false;
   rollbackProgress.hidden = true;
   rollbackError.hidden = true;
@@ -14477,9 +14709,16 @@ async function startRollback(): Promise<void> {
       body: JSON.stringify({
         snapshotJobId: source.id,
         currentPassword: rollbackPassword.value,
+        ...(rollbackPreparation
+          ? {
+              preparationId: rollbackPreparation.preparationId,
+              expectedManifestSha256: rollbackPreparation.manifestSha256,
+            }
+          : {}),
       }),
     });
     rollbackJob = job;
+    rollbackPreparation = undefined;
     rollbackBusy = false;
     rollbackPassword.value = '';
     rollbackConfirm.hidden = true;
@@ -14636,12 +14875,16 @@ updateHistoryClose.addEventListener('click', () => closeModal(updateHistoryModal
 adminUpdateRollback.addEventListener('click', () => {
   const id = adminUpdateRollback.dataset.snapshotJobId;
   const job = id ? rollbackSourceFrom(id) : undefined;
-  if (job) openRollbackModal(job, 'restore');
+  if (!job) return;
+  if (job.fromReleaseAvailable === false) openRestoreAcquisitionWizard(job, 'restore');
+  else openRollbackModal(job, 'restore');
 });
 adminUpdateReinstate.addEventListener('click', () => {
   const id = adminUpdateReinstate.dataset.snapshotJobId;
   const job = id ? rollbackSourceFrom(id) : undefined;
-  if (job) openRollbackModal(job, 'reinstate');
+  if (!job) return;
+  if (job.fromReleaseAvailable === false) openRestoreAcquisitionWizard(job, 'reinstate');
+  else openRollbackModal(job, 'reinstate');
 });
 rollbackSubmit.addEventListener('click', () => void startRollback());
 rollbackPassword.addEventListener('keydown', (event) => {
@@ -14650,8 +14893,17 @@ rollbackPassword.addEventListener('keydown', (event) => {
     void startRollback();
   }
 });
-rollbackCancel.addEventListener('click', () => closeModal(rollbackModal));
-rollbackCloseProgress.addEventListener('click', () => closeModal(rollbackModal));
+rollbackCancel.addEventListener('click', () => {
+  rollbackPreparation = undefined;
+  closeModal(rollbackModal);
+});
+rollbackCloseProgress.addEventListener('click', () => {
+  rollbackPreparation = undefined;
+  closeModal(rollbackModal);
+});
+rollbackModalClose.addEventListener('click', () => {
+  rollbackPreparation = undefined;
+});
 rollbackReload.addEventListener('click', () => window.location.reload());
 
 adminUpdateOpen.addEventListener('click', openUpdateWizard);
@@ -14680,7 +14932,10 @@ updateChooseContinue.addEventListener('click', startUpdateUpload);
 updateFeedDownload.addEventListener('click', startUpdateFeedDownload);
 updateUploadCancel.addEventListener('click', () => cancelUpdateUpload(true));
 updateUploadRetry.addEventListener('click', () => {
-  if (updateWizardSource === 'feed') void continueUpdateFeedDownload();
+  if (updateWizardSource === 'feed') {
+    if (updateWizardRestoreJob) void continueRestoreFeedDownload();
+    else void continueUpdateFeedDownload();
+  }
   else void continueUpdateUpload(true);
 });
 updateUploadOther.addEventListener('click', () => cancelUpdateUpload(false));
