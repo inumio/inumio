@@ -115,6 +115,12 @@ import {
   type ImageViewerTransform,
 } from './image-viewer-geometry.js';
 import {
+  cameraCaptureRotation,
+  cameraPreviewRotation,
+  resolveCameraScreenAngle,
+  type CameraScreenState,
+} from './camera-orientation.js';
+import {
   REGISTRATION_RESUME_KEY,
   type RegistrationAdminState,
   type PendingRegistration,
@@ -871,6 +877,120 @@ const CAMERA_RECORDING_TYPES = [
 const CAMERA_AUDIO_BITS_PER_SECOND = 128_000;
 /** Invalidates an in-flight capture when the camera is stopped or switched. */
 let cameraCaptureId = 0;
+
+function cameraScreenState(): CameraScreenState {
+  const landscape = window.innerWidth > window.innerHeight;
+  const orientation = screen.orientation;
+  const legacy = (window as Window & { orientation?: unknown }).orientation;
+  return {
+    landscape,
+    angle: resolveCameraScreenAngle({
+      landscape,
+      modernAngle: orientation?.angle,
+      legacyAngle: legacy,
+      orientationType: orientation?.type,
+    }),
+  };
+}
+
+/** Turn the live preview when the browser left the stream in the device's natural orientation. */
+function updateCameraVideoRotation(): void {
+  const rotation = cameraPreviewRotation(
+    { width: cameraVideo.videoWidth, height: cameraVideo.videoHeight },
+    cameraScreenState(),
+  );
+  cameraVideo.style.setProperty('--camera-rotation', `${rotation}deg`);
+  cameraVideo.classList.toggle('camera-rotated', rotation !== 0);
+}
+
+async function loadCameraPhoto(
+  blob: Blob,
+): Promise<
+  | {
+      source: CanvasImageSource;
+      width: number;
+      height: number;
+      release: () => void;
+    }
+  | undefined
+> {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+      return {
+        source: bitmap,
+        width: bitmap.width,
+        height: bitmap.height,
+        release: () => bitmap.close(),
+      };
+    } catch {
+      // Fall through to an <img>, e.g. for a format the bitmap decoder refuses.
+    }
+  }
+  return await new Promise((resolve) => {
+    const url = URL.createObjectURL(blob);
+    const image = new Image();
+    image.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve({
+        source: image,
+        width: image.naturalWidth,
+        height: image.naturalHeight,
+        release: () => {},
+      });
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve(undefined);
+    };
+    image.src = url;
+  });
+}
+
+/**
+ * Bake the captured still into the same upright orientation as the preview and strip
+ * its orientation metadata. Camera stills arrive either already turned or described
+ * by EXIF depending on the browser, and a tablet held sideways is the case where the
+ * two disagree; once the pixels are upright every viewer and the server see one shape.
+ */
+async function normalizeCameraPhoto(blob: Blob): Promise<Blob> {
+  const photo = await loadCameraPhoto(blob);
+  if (!photo || !(photo.width > 0) || !(photo.height > 0)) {
+    photo?.release();
+    return blob;
+  }
+  const rotation = cameraCaptureRotation(
+    { width: photo.width, height: photo.height },
+    cameraScreenState(),
+  );
+  const quarterTurn = rotation === 90 || rotation === 270;
+  const canvas = document.createElement('canvas');
+  canvas.width = quarterTurn ? photo.height : photo.width;
+  canvas.height = quarterTurn ? photo.width : photo.height;
+  const context = canvas.getContext('2d');
+  if (!context) {
+    photo.release();
+    return blob;
+  }
+  context.translate(canvas.width / 2, canvas.height / 2);
+  context.rotate((rotation * Math.PI) / 180);
+  context.drawImage(
+    photo.source,
+    -photo.width / 2,
+    -photo.height / 2,
+    photo.width,
+    photo.height,
+  );
+  photo.release();
+  return await new Promise((resolve) => {
+    canvas.toBlob(
+      (encoded) => resolve(encoded ?? blob),
+      'image/jpeg',
+      CAMERA_JPEG_QUALITY,
+    );
+  });
+}
+
 const starButton = $<HTMLButtonElement>('.star-button');
 const leaveRoomButton = $<HTMLButtonElement>('#leave-room-button');
 const toast = $<HTMLDivElement>('#toast');
@@ -10934,6 +11054,8 @@ function stopCamera(): void {
     cameraStream = undefined;
   }
   cameraVideo.srcObject = null;
+  cameraVideo.classList.remove('camera-rotated');
+  cameraVideo.style.removeProperty('--camera-rotation');
   clearCameraCapture();
   renderCameraModeControls();
 }
@@ -11023,6 +11145,7 @@ async function startCamera(): Promise<void> {
     cameraVideo.srcObject = stream;
     await cameraVideo.play();
     if (requestId !== cameraCaptureId) return;
+    updateCameraVideoRotation();
     renderCameraModeControls();
     cameraShutter.disabled = false;
     cameraStatus.textContent = cameraReadyStatus();
@@ -11037,12 +11160,33 @@ async function startCamera(): Promise<void> {
 }
 
 function captureCameraFrame(): Promise<Blob | undefined> {
+  const rotation = cameraPreviewRotation(
+    { width: cameraVideo.videoWidth, height: cameraVideo.videoHeight },
+    cameraScreenState(),
+  );
   const canvas = document.createElement('canvas');
-  canvas.width = cameraVideo.videoWidth;
-  canvas.height = cameraVideo.videoHeight;
-  const context = canvas.getContext('2d');
-  if (!context) return Promise.resolve(undefined);
-  context.drawImage(cameraVideo, 0, 0, canvas.width, canvas.height);
+  if (rotation === 0) {
+    canvas.width = cameraVideo.videoWidth;
+    canvas.height = cameraVideo.videoHeight;
+    const context = canvas.getContext('2d');
+    if (!context) return Promise.resolve(undefined);
+    context.drawImage(cameraVideo, 0, 0, canvas.width, canvas.height);
+  } else {
+    const quarterTurn = rotation === 90 || rotation === 270;
+    canvas.width = quarterTurn ? cameraVideo.videoHeight : cameraVideo.videoWidth;
+    canvas.height = quarterTurn ? cameraVideo.videoWidth : cameraVideo.videoHeight;
+    const context = canvas.getContext('2d');
+    if (!context) return Promise.resolve(undefined);
+    context.translate(canvas.width / 2, canvas.height / 2);
+    context.rotate((rotation * Math.PI) / 180);
+    context.drawImage(
+      cameraVideo,
+      -cameraVideo.videoWidth / 2,
+      -cameraVideo.videoHeight / 2,
+      cameraVideo.videoWidth,
+      cameraVideo.videoHeight,
+    );
+  }
   return new Promise((resolve) => {
     canvas.toBlob(
       (blob) => resolve(blob ?? undefined),
@@ -11068,6 +11212,7 @@ async function captureCameraPhoto(): Promise<void> {
   if (track && typeof ImageCapture === 'function') {
     try {
       blob = await new ImageCapture(track).takePhoto();
+      if (blob) blob = await normalizeCameraPhoto(blob);
     } catch {
       // Some browsers expose ImageCapture but cannot take stills from this track.
     }
@@ -17981,6 +18126,8 @@ uploadDevice.addEventListener('click', () => {
   composerFile.click();
 });
 uploadCamera.addEventListener('click', () => void startCamera());
+cameraVideo.addEventListener('loadedmetadata', updateCameraVideoRotation);
+cameraVideo.addEventListener('resize', updateCameraVideoRotation);
 cameraBack.addEventListener('click', () => {
   stopCamera();
   uploadCameraView.hidden = true;
@@ -18023,11 +18170,15 @@ composerFile.addEventListener('change', () => {
 window.addEventListener('resize', () => {
   if (window.innerWidth > 640) closeMobileNav();
   imageViewerResize();
+  updateCameraVideoRotation();
   refreshPromptDisclosures();
   updateImagePlaygroundResultPromptDisclosure();
   // A narrower pane re-wraps the draft into more (or fewer) lines than the inline
   // height from the last keystroke allows.
   autosizeComposerInput();
+});
+window.addEventListener('orientationchange', () => {
+  updateCameraVideoRotation();
 });
 
 for (const button of document.querySelectorAll<HTMLButtonElement>('[data-close]')) {

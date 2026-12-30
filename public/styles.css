@@ -6412,6 +6412,15 @@ button {
   object-fit: contain;
 }
 
+/* A tablet held sideways can keep a portrait camera stream; turn it to match the screen. */
+.camera-stage video.camera-rotated {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 52vh;
+  transform: rotate(var(--camera-rotation, 0deg));
+}
+
 .camera-status {
   min-height: 18px;
   margin: 0;

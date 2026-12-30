@@ -6,6 +6,7 @@ import { repoRoot } from '../src/server/config.js';
 
 const client = fs.readFileSync(path.join(repoRoot, 'src/client/app.ts'), 'utf8');
 const markup = fs.readFileSync(path.join(repoRoot, 'public/index.html'), 'utf8');
+const styles = fs.readFileSync(path.join(repoRoot, 'public/styles.css'), 'utf8');
 
 function clientFunction(name: string): string {
   const match = new RegExp(
@@ -90,4 +91,15 @@ test('video capture records the live stream with audio when the microphone is av
   const mime = clientFunction('cameraRecordingMimeType');
   assert.match(mime, /MediaRecorder\.isTypeSupported/);
   assert.match(client, /'video\/webm;codecs=vp8,opus'/);
+});
+
+test('camera stills bake the device orientation into upright pixels before upload', () => {
+  const capture = clientFunction('captureCameraPhoto');
+  assert.match(capture, /blob = await normalizeCameraPhoto\(blob\);/);
+  assert.match(client, /createImageBitmap\(blob, \{ imageOrientation: 'from-image' \}\)/);
+  assert.match(client, /cameraCaptureRotation\(/);
+  assert.match(client, /cameraPreviewRotation\(/);
+  assert.match(client, /legacyAngle: legacy/);
+  assert.match(client, /cameraVideo\.classList\.toggle\('camera-rotated'/);
+  assert.match(styles, /\.camera-stage video\.camera-rotated/);
 });
