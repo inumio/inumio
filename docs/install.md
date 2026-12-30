@@ -38,14 +38,18 @@ on their separate hosts. They are not installer refusals and are not a measured 
 | Raspberry Pi 4 (2 GB) or Pi 5, arm64 | 4 cores | 2 GB+ with swap | USB SSD | Small team; pass `--max-heap 768` on 2 GB boards |
 
 Inumio is one Node process with SQLite, so vertical scaling and RAM matter more than
-adding cores. The installed runtime is roughly 200 MB; Ubuntu itself needs several
-gigabytes. Uploads dominate disk growth (10 MB per file, up to 10 files per message), while
-messages are comparatively small. Put the database and uploads on local SSD, not NFS, and
-keep backups off the host. The chat server needs no GPU. If AI inference is co-located, its
-RAM/VRAM requirements are a separate calculation.
+adding cores. The download is roughly 67 MB and the extracted release is roughly 175 MB,
+of which the bundled Node runtime is about 120 MB; Ubuntu itself needs several gigabytes.
+Uploads dominate disk growth (by default 10 MB per file and up to 10 files per message;
+administrators can raise the per-file limit up to the operator's `MAX_UPLOAD_BYTES`
+ceiling, 100 MB by default), while messages are comparatively small. Put the database and
+uploads on local SSD, not NFS, and keep backups off the host. The chat server needs no
+GPU. If AI inference is co-located, its RAM/VRAM requirements are a separate calculation.
 
-No load test has established capacity beyond roughly 100–300 concurrently active users.
-Use the recommended tier and measure before making a larger capacity claim.
+A load test with 200 concurrently active members peaked at about 48% CPU on the Balanced
+tier (2 vCPU / 2 GB / 40 GB SSD). No load test has established capacity beyond roughly
+200–300 concurrently active users. Use the recommended tier and measure before making a
+larger capacity claim.
 
 ## Install
 
@@ -53,9 +57,9 @@ Download the archive and its checksum from the trusted release channel. Verify t
 checksum before extracting and running anything:
 
 ```bash
-sha256sum -c inumio-0.3.1-linux-x64.tar.gz.sha256
-tar -xzf inumio-0.3.1-linux-x64.tar.gz
-cd inumio-0.3.1-linux-x64
+sha256sum -c inumio-0.4.0-rc.21-linux-x64.tar.gz.sha256
+tar -xzf inumio-0.4.0-rc.21-linux-x64.tar.gz
+cd inumio-0.4.0-rc.21-linux-x64
 sudo ./install.sh
 ```
 
@@ -63,9 +67,9 @@ On a 64-bit Raspberry Pi (or any arm64 host) use the arm64 archive instead, and 
 board cap the server heap so the OS keeps room:
 
 ```bash
-sha256sum -c inumio-0.3.1-linux-arm64.tar.gz.sha256
-tar -xzf inumio-0.3.1-linux-arm64.tar.gz
-cd inumio-0.3.1-linux-arm64
+sha256sum -c inumio-0.4.0-rc.21-linux-arm64.tar.gz.sha256
+tar -xzf inumio-0.4.0-rc.21-linux-arm64.tar.gz
+cd inumio-0.4.0-rc.21-linux-arm64
 sudo ./install.sh --lan --max-heap 768
 ```
 
@@ -157,10 +161,11 @@ release installation path.
 | Code | signed release tree under `/opt/inumio/releases/`, selected by `/opt/inumio/current` |
 | Service | `/etc/systemd/system/inumio.service` |
 | Configuration | `/etc/inumio/inumio.env` and `/etc/inumio/inumio.json` |
-| Data | `/var/lib/inumio` (SQLite, uploads and optional `ai.env`) |
+| Data | `/var/lib/inumio` (SQLite, uploads, optional `ai.env` and the production `backup-hook.sock`) |
 | Runtime | `/opt/inumio/current/runtime/node` |
 | Update controller | `/etc/systemd/system/inumio-updater.service` and `/etc/inumio/inumio-updater.json` when live updates are enabled |
 | Update state | `/var/lib/inumio-updater/inumio` (jobs and restore points; when live updates are enabled) |
+| Maintenance front | `/etc/systemd/system/inumio-maintenance.service` (holds the public port during updates; when live updates are enabled) |
 | Manager command | `/usr/local/bin/inumio` |
 
 The manager command is a small launcher for the bundled installer's host operations. The
@@ -199,8 +204,9 @@ The four steps are:
    username is refused.
 2. Name the starter channel and choose whether it is private. The installer does not seed a
    demo channel.
-3. Choose **File attachments** and **Detailed read receipts**. Both stay editable in
-   **Admin → Chat**.
+3. Choose the workspace **timezone**, whether **File attachments** are allowed and whether
+   **Detailed read receipts** are on. All stay editable in **Admin**; upload types and
+   size limits are tuned in **Admin → Chat → Chat media**.
 4. Review and finish. The administrator, channel and settings are one transaction. The
    browser then enters the signed-in workspace.
 
@@ -234,15 +240,42 @@ The five steps connect an OpenAI-compatible engine, choose its model, give the a
 screen name and optional mention aliases, enable vision, and send a test message (plus an
 optional vision test). The final **Finish setup** turns on Inumio Intelligence with vision;
 the connection, model, name and every other setting remain editable in **Admin → AI**.
-Per-room behaviour stays in **Room info → Inumio Intelligence**.
+Per-room behaviour stays in **Room info → Inumio Intelligence**. A web-search provider can
+be configured separately in **Admin → AI**; vision and web search stay disabled until
+configured.
 
 Image generation is not part of this wizard and is no longer a chat feature. Configure the
-ComfyUI service URL and turn generation on in **Admin → Image Playground**. The new tab also
-shows the bundled ComfyUI workflow, model, and generation settings and controls the
-per-user saved-image limit. Users open **Image Playground** from the camera icon beside the
-Directory globe, generate from a prompt, optionally set a seed, and save results to their
-private gallery. Images are never generated by chat commands, message prose, or the
-assistant. Sharing into a public gallery is future work.
+ComfyUI service URL and turn generation on in **Admin → Image Playground**. The admin tab
+edits the one saved workflow: refresh the checkpoint, VAE, sampler and scheduler lists
+from ComfyUI, choose a checkpoint and read its model family and native size, apply the
+suggested settings for that family, pick a resolution, and set steps, CFG, denoise, clip
+skip, negative prompt and timeout. **Test generation** runs one image with the saved
+configuration and stores nothing. Only Stable Diffusion 1.5 and SDXL checkpoints can
+generate; a Flux or SD 3 checkpoint is listed and explained, not silently attempted. The
+tab also sets the per-user private gallery limit. See
+[docs/image-workflows.md](image-workflows.md).
+
+Users open **Image Playground** from the camera icon beside the Directory globe, generate
+from a prompt, optionally set a seed, and save results to their private gallery. Members
+see an **Advanced** panel with the same knobs bounded by what the administrator
+configured; their choices are remembered in their own browser and can be reset. Images
+are never generated by chat commands, message prose, or the assistant.
+
+Saved images can be **shared** to the **Community Gallery** from the private gallery.
+Sharing publishes a reference to the saved image (not a copy): its image, prompt, seed,
+current display name and avatar, and the share date are visible to every approved member.
+The framed-picture icon opens the Community Gallery page, with server-stored Shuffle,
+Newest, Oldest and Popular sorting, an unread hint and live updates. The gallery is on by
+default and nothing is published until an owner shares it; **Admin → Image Playground**
+has a Community Gallery group for availability, member sharing, the default sort, the
+1–500 published-image limit and a moderation list. See
+[docs/community-gallery.md](community-gallery.md).
+
+**Admin → Chat → Chat media** has an off-by-default **Optimize Image Upload Size** switch
+that also covers new Image Playground generations: when worthwhile, it converts new chat
+images to WebP at quality 80 and limits camera and camera-metadata photographs to 2048 px
+while leaving screenshot resolution alone. The conversion is best-effort and server-side,
+and runs before the file is stored. See [docs/image-optimization.md](image-optimization.md).
 
 ## Recover a pending setup link
 
@@ -327,8 +360,9 @@ The bootstrap:
   boot;
 - updates the installer manifest to the stable current release and Node paths;
 - creates the root controller configuration and unit, the unprivileged maintenance-front
-  unit that owns the public port while the app is stopped, protected state and socket
-  directories, then reloads systemd and restarts the application and controller;
+  unit (`inumio-maintenance.service`) that owns the public port while the app is stopped,
+  protected state and socket directories, then reloads systemd and restarts the
+  application and controller;
 - keeps the previous unit, environment, manifest and trust files in a root-only backup
   directory under `/etc/inumio/`.
 
@@ -417,7 +451,7 @@ committed checkout with the offline release key:
 ```bash
 npm run package:runtime -- \
   --signing-key /secure/release-key.json \
-  --release-id release-0.3.0 \
+  --release-id release-0.4.0 \
   --channel stable \
   --trust-out state/release-trust.json
 ```
@@ -476,10 +510,14 @@ shortest chain of declared direct steps:
 ```bash
 npm run release:path -- \
   --trust /path/to/update-trust.json \
-  --current 0.3.0 \
-  --target 0.16.0 \
-  /path/to/sealed-0.4.0 /path/to/sealed-0.5.0 ... /path/to/sealed-0.16.0
+  --current 0.3.1 \
+  --target 0.4.0-rc.21 \
+  /path/to/sealed-0.4.0-rc.6 /path/to/sealed-0.4.0-rc.7 ... /path/to/sealed-0.4.0-rc.21
 ```
+
+The official stable feed currently declares 0.3.0 and 0.3.1 → 0.4.0-rc.6 as direct steps
+and bridges 0.4.0-rc.6 through 0.4.0-rc.21, so a 0.3.x installation can follow that chain
+to the current release entirely through signed steps.
 
 Apply those signed releases in order through the browser's **Update Inumio…** upload
 control. Each step performs the normal preflight, migration, health and rollback checks
@@ -552,13 +590,21 @@ are carried by a new Inumio release; host Ubuntu updates remain the operator's w
 installer leaves automatic update checks off; an administrator can opt in from
 **Admin → Server**, and checking alone never downloads or installs an update.
 
+Production builds also expose a local, socket-only online backup hook for a hosted backup
+service: it takes an online SQLite copy and stages uploads under a short file-mutation
+fence, and it does not encrypt, send or schedule anything. The socket, its operations and
+the security boundary are documented in [docs/backup-hook.md](backup-hook.md).
+
 This release is fresh-install only. It refuses an existing target and does not adopt an
 old checkout, an old service or an existing data directory. It has no
-automatic uninstall. To remove it manually, first stop and disable the service, then remove
-`/etc/systemd/system/inumio.service`, `/etc/inumio`, `/opt/inumio`,
-`/usr/local/bin/inumio` and the service account, and run `systemctl daemon-reload`. Delete
-`/var/lib/inumio` only after confirming that you have a backup of the database and uploads.
-The service account default is `inumio`; a custom install may use another account.
+automatic uninstall. To remove it manually, first stop and disable the `inumio`,
+`inumio-updater` and `inumio-maintenance` units, then remove
+`/etc/systemd/system/inumio.service`, `/etc/systemd/system/inumio-updater.service`,
+`/etc/systemd/system/inumio-maintenance.service`, `/etc/inumio`, `/opt/inumio`,
+`/usr/local/bin/inumio`, `/var/lib/inumio-updater` and the service account, and run
+`systemctl daemon-reload`. Delete `/var/lib/inumio` only after confirming that you have a
+backup of the database and uploads. The service account default is `inumio`; a custom
+install may use another account.
 
 ## Limits and safety notes
 
@@ -574,6 +620,8 @@ The service account default is `inumio`; a custom install may use another accoun
   `inumio --new-setup-link` if it may have been copied into a log or chat.
 - The archive carries Node and the runtime dependencies, not the operating system. The base
   distribution userland, reverse proxy, TLS, DNS and backups remain host responsibilities.
+- The production backup hook is local-only: one Unix socket with fixed operations. It
+  does not replace off-host backups.
 - This package does not migrate or take over an existing installation.
 - The browser updater requires sealed releases. A package built without `--signing-key`
   remains unsigned; the release installer leaves live updates off for it, and the root
