@@ -11556,13 +11556,16 @@ function cameraFileExtension(type: string): string {
 
 function useCameraCapture(): void {
   if (!cameraBlob || !cameraCaptureKind) return;
+  // closeModal() stops the camera and clears cameraCaptureKind, so record the
+  // upload origin before closing the modal.
+  const cameraPhoto = cameraCaptureKind === 'photo';
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '');
   const fallbackType = cameraCaptureKind === 'video' ? 'video/webm' : 'image/jpeg';
   const type = cameraBlob.type.split(';')[0]!.trim().toLowerCase() || fallbackType;
   const extension = cameraFileExtension(type);
   const file = new File([cameraBlob], `camera-${stamp}.${extension}`, { type });
   closeModal(uploadModal);
-  void uploadFiles([file], { camera: cameraCaptureKind === 'photo' });
+  void uploadFiles([file], { camera: cameraPhoto });
 }
 
 function selectCameraMode(mode: 'photo' | 'video'): void {

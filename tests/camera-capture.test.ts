@@ -53,7 +53,14 @@ test('a captured camera photo or video keeps its MIME type and gets a matching e
 
 test('a captured camera photo marks its upload as a camera image', () => {
   const useCapture = clientFunction('useCameraCapture');
-  assert.match(useCapture, /uploadFiles\(\[file\], \{ camera: cameraCaptureKind === 'photo' \}\)/);
+  // closeModal() stops the camera and clears cameraCaptureKind before uploadFiles
+  // runs, so the origin must be captured while the modal is still open.
+  assert.match(useCapture, /const cameraPhoto = cameraCaptureKind === 'photo';/);
+  const closed = useCapture.indexOf('closeModal(uploadModal)');
+  assert.ok(closed > 0);
+  assert.ok(useCapture.indexOf('const cameraPhoto = cameraCaptureKind') < closed);
+  assert.doesNotMatch(useCapture.slice(closed), /cameraCaptureKind/);
+  assert.match(useCapture, /uploadFiles\(\[file\], \{ camera: cameraPhoto \}\)/);
   const send = clientFunction('uploadFiles');
   assert.match(send, /options\.camera\s*\?\s*\{ 'X-Image-Origin': 'camera' \}/);
 });
