@@ -30,6 +30,8 @@ interface CreationOptions {
 interface RequestOptions {
   challenge: string;
   rpId: string;
+  timeout: number;
+  userVerification: 'required' | 'preferred';
   allowCredentials?: Array<{ id: string; type: string }>;
 }
 
@@ -181,12 +183,14 @@ function assertionCredential(
     signCount: number;
     userHandle?: boolean;
     userHandleOverride?: string;
+    userHandleEmpty?: boolean;
     tamperSignature?: boolean;
+    flags?: number;
   },
 ): Record<string, unknown> {
   const data = authenticatorData({
     rpId: options.rpId,
-    flags: 0x01 | 0x04,
+    flags: options.flags ?? 0x01 | 0x04,
     signCount: options.signCount,
   });
   const client = clientData('webauthn.get', options.challenge, options.origin);
@@ -208,7 +212,9 @@ function assertionCredential(
       authenticatorData: b64url(data),
       signature: b64url(signature),
       userHandle:
-        options.userHandle === false
+        options.userHandleEmpty
+          ? ''
+          : options.userHandle === false
           ? null
           : b64url(Buffer.from(options.userHandleOverride ?? options.userId, 'utf8')),
     },
@@ -263,13 +269,20 @@ async function passkeyLogin(
     tamperSignature?: boolean;
     userHandle?: boolean;
     userHandleOverride?: string;
+    userHandleEmpty?: boolean;
+    conditional?: boolean;
+    flags?: number;
   },
 ): Promise<Awaited<ReturnType<typeof request>>> {
   const origin = options.origin ?? context.baseUrl;
   const optionsResponse = await request(context, '/api/auth/passkey/options', {
     method: 'POST',
     headers: { Origin: origin },
-    body: options.username ? { username: options.username } : {},
+    body: options.conditional
+      ? { conditional: true }
+      : options.username
+        ? { username: options.username }
+        : {},
   });
   assert.equal(optionsResponse.status, 200);
   const requestOptions = optionsResponse.body as {
@@ -289,9 +302,11 @@ async function passkeyLogin(
         signCount: options.signCount,
         ...(options.tamperSignature ? { tamperSignature: true } : {}),
         ...(options.userHandle === false ? { userHandle: false } : {}),
+        ...(options.userHandleEmpty ? { userHandleEmpty: true } : {}),
         ...(options.userHandleOverride
           ? { userHandleOverride: options.userHandleOverride }
           : {}),
+        ...(options.flags !== undefined ? { flags: options.flags } : {}),
       }),
     },
   });
@@ -436,6 +451,93 @@ test('a registered passkey signs in without changing password login', async (t) 
   assert.equal(passwordAfterPasskey.recoveryCodesRemaining, 0);
 });
 
+test('conditional passkey autofill signs in without the UV flag the button requires', async (t) => {
+  const context = await createTestApp();
+  t.after(() => destroyTestApp(context));
+  const user = await makeUser(context, 'alice');
+  const passwordSession = await login(context, 'alice');
+  const authenticator = generateAuthenticator();
+  await registerPasskey(context, passwordSession.cookie, authenticator);
+
+  const conditionalResponse = await request(context, '/api/auth/passkey/options', {
+    method: 'POST',
+    headers: { Origin: context.baseUrl },
+    body: { conditional: true },
+  });
+  assert.equal(conditionalResponse.status, 200);
+  const conditional = conditionalResponse.body as {
+    flowId: string;
+    options: RequestOptions;
+  };
+  assert.equal(conditional.options.userVerification, 'preferred');
+  assert.equal(
+    conditional.options.allowCredentials,
+    undefined,
+    'conditional autofill is discoverable and must not narrow the credential',
+  );
+  assert.ok(
+    conditional.options.timeout > 60_000,
+    'conditional autofill gets a longer timeout than the button',
+  );
+
+  // Safari/Passwords conditional mediation can return a valid assertion with UP but no
+  // UV even though the RP asked for required verification.
+  const conditionalLogin = await request(context, '/api/auth/passkey/login', {
+    method: 'POST',
+    headers: { Origin: context.baseUrl },
+    body: {
+      flowId: conditional.flowId,
+      credential: assertionCredential(authenticator, {
+        challenge: conditional.options.challenge,
+        origin: context.baseUrl,
+        rpId: conditional.options.rpId,
+        userId: user.id,
+        signCount: 1,
+        flags: 0x01,
+      }),
+    },
+  });
+  assert.equal(conditionalLogin.status, 200);
+
+  // The explicit button ceremony still demands user verification.
+  const buttonResponse = await request(context, '/api/auth/passkey/options', {
+    method: 'POST',
+    headers: { Origin: context.baseUrl },
+    body: {},
+  });
+  assert.equal(buttonResponse.status, 200);
+  const button = buttonResponse.body as { flowId: string; options: RequestOptions };
+  assert.equal(button.options.userVerification, 'required');
+  const buttonLogin = await request(context, '/api/auth/passkey/login', {
+    method: 'POST',
+    headers: { Origin: context.baseUrl },
+    body: {
+      flowId: button.flowId,
+      credential: assertionCredential(authenticator, {
+        challenge: button.options.challenge,
+        origin: context.baseUrl,
+        rpId: button.options.rpId,
+        userId: user.id,
+        signCount: 2,
+        flags: 0x01,
+      }),
+    },
+  });
+  assert.equal(buttonLogin.status, 401);
+
+  // A username sent alongside the conditional flag must not narrow the autofill list.
+  const conditionalWithUsername = await request(context, '/api/auth/passkey/options', {
+    method: 'POST',
+    headers: { Origin: context.baseUrl },
+    body: { conditional: true, username: 'alice' },
+  });
+  assert.equal(conditionalWithUsername.status, 200);
+  assert.equal(
+    (conditionalWithUsername.body as { options: RequestOptions }).options.allowCredentials,
+    undefined,
+  );
+});
+
 test('passkey assertions reject bad signatures, origins, counters and known usernames', async (t) => {
   const context = await createTestApp();
   t.after(() => destroyTestApp(context));
@@ -512,9 +614,17 @@ test('passkey assertions reject bad signatures, origins, counters and known user
     userHandle: false,
   });
   assert.equal(noHandle.status, 200);
-  const wrongHandle = await passkeyLogin(context, authenticator, {
+  // Safari sends an empty (zero-length) user handle instead of null when the
+  // authenticator cannot supply one. It means the same as an absent handle.
+  const emptyHandle = await passkeyLogin(context, authenticator, {
     userId: user.id,
     signCount: 4,
+    userHandleEmpty: true,
+  });
+  assert.equal(emptyHandle.status, 200);
+  const wrongHandle = await passkeyLogin(context, authenticator, {
+    userId: user.id,
+    signCount: 5,
     userHandleOverride: 'someone-else',
   });
   assert.equal(wrongHandle.status, 401);

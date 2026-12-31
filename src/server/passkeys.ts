@@ -39,6 +39,7 @@ export interface PasskeyChallengeRow {
   type: 'registration' | 'authentication';
   user_id: string | null;
   username_lower: string | null;
+  conditional: number;
   created_at: string;
   expires_at: string;
 }
@@ -354,11 +355,14 @@ function verifyAuthenticatorFlags(
   data: AuthenticatorData,
   rpId: string,
   requireAttested: boolean,
+  requireUserVerification = true,
 ): void {
   const expectedRpIdHash = crypto.createHash('sha256').update(rpId).digest();
   if (!sameBytes(data.rpIdHash, expectedRpIdHash)) fail('relying party mismatch');
   if ((data.flags & 0x01) === 0) fail('user presence was not verified');
-  if ((data.flags & 0x04) === 0) fail('user verification was not performed');
+  if (requireUserVerification && (data.flags & 0x04) === 0) {
+    fail('user verification was not performed');
+  }
   if (requireAttested && ((data.flags & 0x40) === 0 || !data.credentialId || !data.credentialPublicKey)) {
     fail('registration has no credential data');
   }
@@ -503,6 +507,7 @@ export interface PasskeyAssertionCheck {
   origin: string;
   rpId: string;
   stored: StoredPasskeyCheck;
+  requireUserVerification?: boolean;
 }
 
 export interface VerifiedPasskeyAssertion {
@@ -522,14 +527,22 @@ export function verifyPasskeyAssertion(input: PasskeyAssertionCheck): VerifiedPa
   if (typeof response.signature !== 'string') fail('missing signature');
   const authDataBytes = fromBase64url(response.authenticatorData, 64 * 1024);
   const authData = parseAuthenticatorData(authDataBytes);
-  verifyAuthenticatorFlags(authData, input.rpId, false);
+  verifyAuthenticatorFlags(
+    authData,
+    input.rpId,
+    false,
+    input.requireUserVerification !== false,
+  );
   const credentialId = fromBase64url(input.stored.credentialId);
   checkCredentialId(input.credential, credentialId, input.stored.credentialId);
   if (response.userHandle !== undefined && response.userHandle !== null) {
     if (typeof response.userHandle !== 'string') fail('invalid user handle');
-    const handle = fromBase64url(response.userHandle);
-    if (!sameBytes(handle, Buffer.from(input.stored.userHandle, 'utf8'))) {
-      fail('user handle mismatch');
+    // Safari reports a missing user handle as an empty string instead of null.
+    if (response.userHandle.length > 0) {
+      const handle = fromBase64url(response.userHandle);
+      if (!sameBytes(handle, Buffer.from(input.stored.userHandle, 'utf8'))) {
+        fail('user handle mismatch');
+      }
     }
   }
   let jwk: crypto.JsonWebKey;
@@ -565,6 +578,7 @@ export function createPasskeyChallenge(
     type: 'registration' | 'authentication';
     userId?: string;
     username?: string;
+    conditional?: boolean;
     ttlMs?: number;
     now?: Date;
   },
@@ -576,14 +590,15 @@ export function createPasskeyChallenge(
   const expiresAt = new Date(now.getTime() + (input.ttlMs ?? PASSKEY_CHALLENGE_TTL_MS)).toISOString();
   db.prepare(
     `INSERT INTO passkey_challenges
-       (id, challenge, type, user_id, username_lower, created_at, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+       (id, challenge, type, user_id, username_lower, conditional, created_at, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     flowId,
     challenge,
     input.type,
     input.userId ?? null,
     input.username ? input.username.trim().toLowerCase() : null,
+    input.conditional ? 1 : 0,
     now.toISOString(),
     expiresAt,
   );
@@ -602,7 +617,7 @@ export function consumePasskeyChallenge(
 ): PasskeyChallengeRow | undefined {
   const row = db
     .prepare(
-      `SELECT id, challenge, type, user_id, username_lower, created_at, expires_at
+      `SELECT id, challenge, type, user_id, username_lower, conditional, created_at, expires_at
          FROM passkey_challenges
         WHERE id = ? AND type = ? AND expires_at > ?`,
     )

@@ -44,7 +44,7 @@
             <p class="setup-lede login-lede">Use your workspace account. A recovery code can get you back in if you have forgotten your password.</p>
             <form id="login-form" class="login-form" novalidate>
               <label class="login-label" for="login-username">Username</label>
-              <input class="login-input" id="login-username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+              <input class="login-input" id="login-username" name="username" autocomplete="username webauthn" autocapitalize="none" spellcheck="false" required>
               <label class="login-label" for="login-password">Password</label>
               <input class="login-input" id="login-password" name="password" type="password" autocomplete="current-password" required>
               <p class="login-error" id="login-error" role="alert" hidden></p>
@@ -52,7 +52,7 @@
             </form>
             <div class="login-passkey-row" id="login-passkey-row" hidden>
               <button class="login-passkey" id="login-passkey" type="button">Sign in with a passkey</button>
-              <p class="login-help login-passkey-help">No password needed on this device. Leave the username blank to choose a saved passkey.</p>
+              <p class="login-help login-passkey-help">No password needed on this device. Choose a saved passkey from the username field, or leave it blank and press this button.</p>
             </div>
             <button class="login-recover-toggle" id="login-recover-toggle" type="button">Forgot your password? Use a recovery code</button>
             <a class="login-account-link" id="login-register-link" href="/register" hidden>Need an account? Create one</a>

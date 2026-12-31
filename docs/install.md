@@ -218,7 +218,9 @@ until the host-authorized link is completed. The setup page is not a public sign
 
 Password sign-in is unchanged. After setup, any account can add an optional passkey from
 **My Account → Password & recovery → Passkeys**; the sign-in page then shows **Sign in with
-a passkey**. Public registration also offers an optional passkey step; that credential is
+a passkey**. Browsers that support passkey AutoFill can also offer the saved passkey in
+the username field; selecting it signs in without the password. Public registration also
+offers an optional passkey step; that credential is
 held with the pending registration and becomes usable only after administrator approval.
 The first-run setup wizard can create an optional passkey for the administrator too.
 Passkeys require an HTTPS domain name (or `http://localhost`); browsers do

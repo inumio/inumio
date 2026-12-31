@@ -42,7 +42,7 @@ export interface PasskeyRequestOptions {
   challenge: string;
   rpId: string;
   timeout: number;
-  userVerification: 'required';
+  userVerification: 'required' | 'preferred';
   allowCredentials?: PasskeyCredentialDescriptor[];
 }
 

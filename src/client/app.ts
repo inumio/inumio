@@ -91,10 +91,12 @@ import { safeRenderUrl } from './safe-url.js';
 import {
   createPasskeyCredential,
   getPasskeyCredential,
+  passkeyConditionalAvailable,
   passkeyErrorMessage,
   passkeysSupported,
 } from './passkeys.js';
 import type {
+  PasskeyAssertionResponseJSON,
   PasskeyCreationOptions,
   PasskeyInfo,
   PasskeyRequestOptions,
@@ -582,6 +584,17 @@ const loginPasskeyRow = $<HTMLDivElement>('#login-passkey-row');
 const loginPasskey = $<HTMLButtonElement>('#login-passkey');
 const loginRecoverToggle = $<HTMLButtonElement>('#login-recover-toggle');
 const loginRegisterLink = $<HTMLAnchorElement>('#login-register-link');
+
+/**
+ * Conditional (autofill) passkey sign-in is passive: it stays armed while the login view
+ * is visible and is silently cancelled whenever the user chooses another path. These
+ * variables track that single in-flight request and its generation so a late result from
+ * an aborted request can never sign in.
+ */
+let conditionalPasskeyController: AbortController | undefined;
+let conditionalPasskeyActive = false;
+let conditionalPasskeyGeneration = 0;
+let conditionalPasskeyArmed: (() => void) | undefined;
 const sidebarVersion = $<HTMLParagraphElement>('#sidebar-version');
 const sidebarVersionText = $<HTMLSpanElement>('#sidebar-version-text');
 const recoverForm = $<HTMLFormElement>('#recover-form');
@@ -1986,7 +1999,133 @@ async function refreshSidebarVersion(): Promise<void> {
   }
 }
 
+function resolveConditionalArmed(): void {
+  const resolve = conditionalPasskeyArmed;
+  conditionalPasskeyArmed = undefined;
+  resolve?.();
+}
+
+function stopConditionalPasskey(): void {
+  conditionalPasskeyGeneration += 1;
+  conditionalPasskeyActive = false;
+  conditionalPasskeyController?.abort();
+  conditionalPasskeyController = undefined;
+  resolveConditionalArmed();
+}
+
+function armConditionalPasskey(): Promise<void> {
+  if (conditionalPasskeyActive || loginView.hidden || state.user) return Promise.resolve();
+  const armed = new Promise<void>((resolve) => {
+    conditionalPasskeyArmed = resolve;
+  });
+  void startConditionalPasskey();
+  return armed;
+}
+
+function ensureConditionalPasskey(): void {
+  if (conditionalPasskeyActive || loginView.hidden || state.user) return;
+  if (!recoverForm.hidden) return;
+  void startConditionalPasskey();
+}
+
+async function completePasskeySignIn(
+  flowId: string,
+  credential: PasskeyAssertionResponseJSON,
+): Promise<void> {
+  const response = await api<
+    {
+      user: PublicUser;
+      states?: UserState[];
+      detailedReadReceipts?: boolean;
+      markdownEnabled?: boolean;
+      pendingRegistrations?: number;
+    } & AccountSecurity
+  >('/api/auth/passkey/login', {
+    method: 'POST',
+    body: JSON.stringify({ flowId, credential }),
+  });
+  await startApp(response.user, response.states ?? [], {
+    mustChangePassword: response.mustChangePassword,
+    recoveryCodesRemaining: response.recoveryCodesRemaining,
+  }, {
+    detailedReadReceipts: response.detailedReadReceipts ?? true,
+    markdownEnabled: response.markdownEnabled ?? true,
+  }, response.pendingRegistrations ?? 0);
+  clearRegistrationResume();
+}
+
+async function startConditionalPasskey(): Promise<void> {
+  if (conditionalPasskeyActive || loginView.hidden || state.user) {
+    resolveConditionalArmed();
+    return;
+  }
+  const startGeneration = conditionalPasskeyGeneration;
+  let available = false;
+  try {
+    available = await passkeyConditionalAvailable();
+  } catch {
+    available = false;
+  }
+  if (
+    !available ||
+    conditionalPasskeyActive ||
+    loginView.hidden ||
+    state.user ||
+    startGeneration !== conditionalPasskeyGeneration
+  ) {
+    resolveConditionalArmed();
+    return;
+  }
+  const generation = conditionalPasskeyGeneration + 1;
+  conditionalPasskeyGeneration = generation;
+  const controller = new AbortController();
+  conditionalPasskeyController = controller;
+  conditionalPasskeyActive = true;
+  let flowId = '';
+  let selected: PasskeyAssertionResponseJSON | undefined;
+  try {
+    const optionsResponse = await api<{ flowId: string; options: PasskeyRequestOptions }>(
+      '/api/auth/passkey/options',
+      {
+        method: 'POST',
+        body: JSON.stringify({ conditional: true }),
+        signal: controller.signal,
+      },
+    );
+    if (generation !== conditionalPasskeyGeneration) return;
+    flowId = optionsResponse.flowId;
+    const credential = getPasskeyCredential(optionsResponse.options, {
+      mediation: 'conditional',
+      signal: controller.signal,
+    });
+    // navigator.credentials.get is pending; focus the username field now so Safari
+    // attaches its passkey suggestion to that focus.
+    resolveConditionalArmed();
+    selected = await credential;
+  } catch {
+    // Conditional autofill is passive. A cancelled, timed-out, unsupported or network-
+    // failed request stays quiet; the password form and the explicit button remain.
+    return;
+  } finally {
+    resolveConditionalArmed();
+    if (generation === conditionalPasskeyGeneration) {
+      conditionalPasskeyActive = false;
+      if (conditionalPasskeyController === controller) conditionalPasskeyController = undefined;
+    }
+  }
+  if (generation !== conditionalPasskeyGeneration || !selected) return;
+  loginError.hidden = true;
+  try {
+    await completePasskeySignIn(flowId, selected);
+  } catch (error) {
+    loginError.textContent =
+      error instanceof Error ? error.message : 'could not sign in with a passkey';
+    loginError.hidden = false;
+  }
+}
+
 function showLogin(message?: string): void {
+  stopConditionalPasskey();
   closeMiniProfile();
   state.stopping = true;
   stopConnection();
@@ -2059,7 +2198,16 @@ function showLogin(message?: string): void {
     loginError.textContent = message;
     loginError.hidden = false;
   }
-  window.setTimeout(() => loginUsername.focus(), 0);
+  const armed = armConditionalPasskey();
+  void Promise.race([
+    armed,
+    new Promise<void>((resolve) => window.setTimeout(resolve, 400)),
+  ]).then(() => {
+    if (loginView.hidden || state.user) return;
+    window.setTimeout(() => {
+      if (!loginView.hidden && !state.user && recoverForm.hidden) loginUsername.focus();
+    }, 0);
+  });
 }
 
 async function signOut(): Promise<void> {
@@ -7085,6 +7233,7 @@ async function startApp(
   settings?: Partial<ClientSettings>,
   pendingRegistrations?: number,
 ): Promise<void> {
+  stopConditionalPasskey();
   // Capture the invite token before selectRoom replaces the path with /channel/….
   const inviteTokenAtStart = inviteTokenFromPath();
   resetImagePlaygroundClient();
@@ -17642,6 +17791,7 @@ function closeUserMenu(): void {
 }
 
 function showRecoveryForm(): void {
+  stopConditionalPasskey();
   loginForm.hidden = true;
   loginRecoverToggle.hidden = true;
   recoverForm.hidden = false;
@@ -17718,6 +17868,7 @@ async function signInWithPasskey(): Promise<void> {
     loginError.hidden = false;
     return;
   }
+  stopConditionalPasskey();
   loginError.hidden = true;
   loginPasskey.disabled = true;
   try {
@@ -17730,26 +17881,7 @@ async function signInWithPasskey(): Promise<void> {
       },
     );
     const credential = await getPasskeyCredential(optionsResponse.options);
-    const response = await api<
-      {
-        user: PublicUser;
-        states?: UserState[];
-        detailedReadReceipts?: boolean;
-        markdownEnabled?: boolean;
-        pendingRegistrations?: number;
-      } & AccountSecurity
-    >('/api/auth/passkey/login', {
-      method: 'POST',
-      body: JSON.stringify({ flowId: optionsResponse.flowId, credential }),
-    });
-    await startApp(response.user, response.states ?? [], {
-      mustChangePassword: response.mustChangePassword,
-      recoveryCodesRemaining: response.recoveryCodesRemaining,
-    }, {
-      detailedReadReceipts: response.detailedReadReceipts ?? true,
-      markdownEnabled: response.markdownEnabled ?? true,
-    }, response.pendingRegistrations ?? 0);
-    clearRegistrationResume();
+    await completePasskeySignIn(optionsResponse.flowId, credential);
   } catch (error) {
     if (error instanceof ApiError) {
       loginError.textContent = error.message;
@@ -17765,6 +17897,16 @@ async function signInWithPasskey(): Promise<void> {
 loginForm.addEventListener('submit', (event) => {
   event.preventDefault();
   loginError.hidden = true;
+  const username = loginUsername.value.trim();
+  const password = loginPassword.value;
+  if (!username || !password) {
+    loginError.textContent = passkeysSupported()
+      ? 'Enter your username and password, or use “Sign in with a passkey”.'
+      : 'Enter your username and password.';
+    loginError.hidden = false;
+    return;
+  }
+  stopConditionalPasskey();
   loginSubmit.disabled = true;
   void (async () => {
     try {
@@ -17778,7 +17920,7 @@ loginForm.addEventListener('submit', (event) => {
         } & AccountSecurity
       >('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ username: loginUsername.value, password: loginPassword.value }),
+        body: JSON.stringify({ username, password }),
       });
       await startApp(response.user, response.states ?? [], {
         mustChangePassword: response.mustChangePassword,
@@ -17798,8 +17940,16 @@ loginForm.addEventListener('submit', (event) => {
 });
 
 loginPasskey.addEventListener('click', () => void signInWithPasskey());
+loginUsername.addEventListener('focus', () => void ensureConditionalPasskey());
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') void ensureConditionalPasskey();
+});
+window.addEventListener('pageshow', () => void ensureConditionalPasskey());
 loginRecoverToggle.addEventListener('click', showRecoveryForm);
-recoverBack.addEventListener('click', hideRecoveryForm);
+recoverBack.addEventListener('click', () => {
+  hideRecoveryForm();
+  void ensureConditionalPasskey();
+});
 recoverForm.addEventListener('submit', (event) => {
   event.preventDefault();
   void submitRecovery();

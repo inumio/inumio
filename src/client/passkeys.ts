@@ -17,6 +17,24 @@ export function passkeysSupported(): boolean {
   );
 }
 
+/**
+ * True when the browser supports passkey autofill (conditional mediation). The login
+ * page uses this to arm a silent `navigator.credentials.get({ mediation: 'conditional' })`
+ * before the username field is focused.
+ */
+export async function passkeyConditionalAvailable(): Promise<boolean> {
+  if (!passkeysSupported()) return false;
+  const ctor = window.PublicKeyCredential as typeof PublicKeyCredential & {
+    isConditionalMediationAvailable?: () => Promise<boolean>;
+  };
+  if (typeof ctor.isConditionalMediationAvailable !== 'function') return false;
+  try {
+    return await ctor.isConditionalMediationAvailable();
+  } catch {
+    return false;
+  }
+}
+
 function base64urlToBytes(value: string): Uint8Array<ArrayBuffer> {
   const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
   const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
@@ -138,9 +156,12 @@ export async function createPasskeyCredential(
 
 export async function getPasskeyCredential(
   options: PasskeyRequestOptions,
+  request: { mediation?: 'conditional'; signal?: AbortSignal } = {},
 ): Promise<PasskeyAssertionResponseJSON> {
   const credential = (await navigator.credentials.get({
     publicKey: toRequestOptions(options),
+    ...(request.mediation ? { mediation: request.mediation } : {}),
+    ...(request.signal ? { signal: request.signal } : {}),
   })) as PublicKeyCredential | null;
   if (!credential || !credential.rawId || !credential.response) {
     throw new DOMException('Passkey sign-in was cancelled.', 'NotAllowedError');
@@ -149,6 +170,7 @@ export async function getPasskeyCredential(
   if (!response.clientDataJSON || !response.authenticatorData || !response.signature) {
     throw new DOMException('The authenticator returned no assertion.', 'NotSupportedError');
   }
+  const userHandle = response.userHandle;
   return {
     id: credential.id,
     rawId: bytesToBase64url(credential.rawId),
@@ -157,7 +179,9 @@ export async function getPasskeyCredential(
       clientDataJSON: bytesToBase64url(response.clientDataJSON),
       authenticatorData: bytesToBase64url(response.authenticatorData),
       signature: bytesToBase64url(response.signature),
-      userHandle: response.userHandle ? bytesToBase64url(response.userHandle) : null,
+      // Safari reports a missing user handle as a zero-length ArrayBuffer, not null.
+      userHandle:
+        userHandle && userHandle.byteLength > 0 ? bytesToBase64url(userHandle) : null,
     },
     ...(credential.authenticatorAttachment
       ? { authenticatorAttachment: credential.authenticatorAttachment }

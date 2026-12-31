@@ -70,7 +70,9 @@ Username and password sign-in stays the default way into a workspace. After sign
 open **My Account → Password & recovery → Passkeys** to register a passkey on the
 current device. The sign-in page then offers **Sign in with a passkey**, so a fingerprint,
 face or security key can open a session without typing the password; the password keeps
-working and is still required to add or remove a passkey.
+working and is still required to add or remove a passkey. Browsers that support passkey
+AutoFill can also offer the saved passkey directly in the username field; selecting it
+signs in without the password or the button.
 
 When public registration is enabled, the registration form also offers an optional
 **Add a passkey** step. The credential waits with the pending registration and starts

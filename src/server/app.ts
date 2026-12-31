@@ -2569,7 +2569,11 @@ export async function createApp(
       const body = contentType.startsWith('application/json')
         ? bodyRecord((await readJson(req, config.maxBodyBytes)) ?? {})
         : {};
-      const username = typeof body.username === 'string' ? body.username.trim() : '';
+      const conditional = body.conditional === true;
+      const requestedUsername = typeof body.username === 'string' ? body.username.trim() : '';
+      // Conditional UI is discoverable; the username field is only a constraint for the
+      // explicit button flow.
+      const username = conditional ? '' : requestedUsername;
       const attemptKey = credentialKey(
         'passkey',
         req,
@@ -2592,13 +2596,13 @@ export async function createApp(
       const flow = createPasskeyChallenge(db, {
         type: 'authentication',
         ...(username ? { username } : {}),
+        ...(conditional ? { conditional: true } : {}),
       });
-      passkeyLimiter.failure(attemptKey);
       const options: PasskeyRequestOptions = {
         challenge: flow.challenge,
         rpId: context.rpId,
-        timeout: 60_000,
-        userVerification: 'required',
+        timeout: conditional ? 240_000 : 60_000,
+        userVerification: conditional ? 'preferred' : 'required',
         ...(allowCredentials ? { allowCredentials } : {}),
       };
       json(res, 200, { flowId: flow.flowId, options });
@@ -2634,6 +2638,11 @@ export async function createApp(
         (challenge.username_lower !== null && stored.username_lower !== challenge.username_lower)
       ) {
         passkeyLimiter.failure(attemptKey);
+        console.log(
+          `passkey sign-in failed: ${stored ? 'username mismatch' : 'unknown credential'}${
+            challenge.username_lower ? ` for ${challenge.username_lower}` : ''
+          }`,
+        );
         throw new HttpError(401, 'passkey sign-in failed');
       }
       const context = passkeyContext(req);
@@ -2651,6 +2660,10 @@ export async function createApp(
             algorithm: stored.algorithm,
             signCount: stored.sign_count,
           },
+          // Conditional (autofill) ceremonies ask for `preferred` verification because
+          // Safari/Passwords can complete them without setting UV; the explicit button
+          // still requires UV.
+          requireUserVerification: challenge.conditional === 0,
         });
       } catch (error) {
         passkeyLimiter.failure(attemptKey);
