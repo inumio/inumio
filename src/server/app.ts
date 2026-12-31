@@ -4903,6 +4903,14 @@ export async function createApp(
       if (!getPublicUser(db, otherId)) throw new HttpError(404, 'user not found');
       try {
         const room = findOrCreateDm(db, user.id, otherId);
+        // The other person's open windows have to learn that a conversation row now
+        // belongs in their sidebar before the first message can reach them. Creating a
+        // DM adds membership just like adding a channel member does, so announce it the
+        // same way; otherwise the room stays invisible until an unrelated reconnect or
+        // tab switch refetches the room list.
+        const event = { type: 'rooms_changed' as const };
+        realtime.broadcastToUser(user.id, event);
+        realtime.broadcastToUser(otherId, event);
         json(res, 201, { room });
       } catch (error) {
         if (error instanceof Error && error.message.includes('yourself')) {
