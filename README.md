@@ -14,7 +14,7 @@ is suited to **air-gapped installs** compatible with a **low threat surface** an
 operating model. AI is optional and uses the engine you configure. Channels, direct messages, 
 presence, read receipts, files, search, notifications and an administration surface are built in.
 
-**Version:** `0.4.0-rc.23`.
+**Version:** `0.4.0-rc.24`.
 **Status:** release candidate
 
 ## At a glance
