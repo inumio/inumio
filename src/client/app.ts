@@ -2077,6 +2077,90 @@ async function completePasskeySignIn(
   clearRegistrationResume();
 }
 
+/**
+ * Empty the workspace the previous account rendered. Signing out hides the app but leaves
+ * its room list, messages, and other account data in the document. A sign-in can reuse
+ * that same document; the forced-password branch deliberately loads no new data, so
+ * without this the old workspace would remain visible behind the password modal.
+ */
+function resetWorkspaceClient(): void {
+  if (state.searchTimer !== undefined) {
+    window.clearTimeout(state.searchTimer);
+    state.searchTimer = undefined;
+  }
+  if (state.typingIdleTimer !== undefined) {
+    window.clearTimeout(state.typingIdleTimer);
+    state.typingIdleTimer = undefined;
+  }
+  liveMessageFrames.clear();
+  state.room = undefined;
+  state.rooms = [];
+  state.messages = [];
+  state.hasMore = false;
+  state.loadingOlder = false;
+  state.pendingMessageFocus = undefined;
+  state.pendingUpload = undefined;
+  state.uploading = false;
+  state.typingByRoom.clear();
+  state.typingSentRoomId = undefined;
+  state.typingLastSentAt = 0;
+  state.directoryChannels = [];
+  state.directoryHasNew = false;
+  state.directoryOpen = false;
+  state.directoryQuery = '';
+  state.lastApertureRoomId = undefined;
+  state.adminRooms = [];
+  state.adminUsers = [];
+  state.adminRoom = undefined;
+  state.adminMembers = [];
+  state.adminEditingUser = undefined;
+  state.adminRegistrations = { enabled: false, pending: [], declined: [], pendingCount: 0 };
+  state.pendingRegistrations = 0;
+  state.adminUpdates = undefined;
+  state.adminUpdateControl = undefined;
+  state.availableUpdate = undefined;
+  state.notificationSettings = {
+    desktopEnabled: true,
+    alertLevel: 'all',
+    sound: DEFAULT_SOUND,
+    volume: 80,
+  };
+  closeMessageMenu();
+  closeMessageActions();
+  closeMiniProfile();
+  hideMentionMenu();
+  closeEmojiPicker();
+  roomList.replaceChildren();
+  messageList.replaceChildren();
+  directoryList.replaceChildren();
+  directoryNudge.replaceChildren();
+  notificationsBody.replaceChildren();
+  searchResults.replaceChildren();
+  typingIndicator.replaceChildren();
+  typingIndicator.hidden = true;
+  unreadBar.hidden = true;
+  composerInput.value = '';
+  updateMessageCounter(composerCounter, '');
+  renderComposerAttachment();
+  roomTitle.textContent = 'Inumio';
+  roomAvatar.replaceChildren();
+  roomAvatar.textContent = '#';
+  roomAvatar.classList.remove('has-icon');
+  roomAvatar.style.backgroundColor = '';
+  delete roomAvatar.dataset.avatarUser;
+  roomHash.replaceChildren();
+  roomHash.classList.remove('private');
+  roomHash.textContent = '#';
+  roomHash.hidden = false;
+  directoryPane.hidden = true;
+  renderRooms();
+  renderMessages();
+  renderTypingIndicator();
+  renderUnreadBar();
+  updateDirectoryHint();
+  updateUnreadTitle();
+}
+
 async function startConditionalPasskey(): Promise<void> {
   if (conditionalPasskeyActive || loginView.hidden || state.user) {
     resolveConditionalArmed();
@@ -2188,6 +2272,7 @@ function showLogin(message?: string): void {
   state.apertureRoomFilter = 'all';
   state.lastApertureRoomId = undefined;
   renderComposerAttachment();
+  resetWorkspaceClient();
   closeAllModals();
   closeUserMenu();
   closeMobileNav();
@@ -7259,6 +7344,9 @@ async function startApp(
   stopConditionalPasskey();
   // Capture the invite token before selectRoom replaces the path with /channel/….
   const inviteTokenAtStart = inviteTokenFromPath();
+  // A sign-in may reuse the document of the account that signed out. Clear its rendered
+  // workspace before anything is revealed, including behind the forced-password modal.
+  resetWorkspaceClient();
   resetImagePlaygroundClient();
   resetCommunityGalleryClient();
   state.stopping = false;

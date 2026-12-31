@@ -162,6 +162,10 @@ test('an admin reset forces a new password, ends sessions and burns recovery cod
   const blocked = await request(context, '/api/rooms', { cookie: temporary.cookie });
   assert.equal(blocked.status, 403);
   assert.equal((blocked.body as SecurityBody).code, 'password_change_required');
+  await assert.rejects(
+    connectSocket(context, temporary.cookie),
+    'a temporary-password session cannot open the live socket',
+  );
   const me = await request(context, '/api/me', { cookie: temporary.cookie });
   assert.equal(me.status, 200);
   assert.equal((me.body as SecurityBody).mustChangePassword, true);

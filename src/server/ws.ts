@@ -4,7 +4,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import type { Config } from './config.js';
 import type { DB } from './db.js';
 import { authenticateRequest, hashToken } from './auth.js';
-import { isRoomMember } from './store.js';
+import { isRoomMember, mustChangePassword } from './store.js';
 import { detailedReadReceiptsEnabled } from './read-receipts.js';
 import { markdownEnabled } from './markdown.js';
 import type { PublicUser, SocketEvent, UserState } from '../shared/types.js';
@@ -159,6 +159,13 @@ export function createRealtime(db: DB, config: Config): Realtime {
     const { user, token } = authenticateRequest(db, req, config);
     if (!user) {
       socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    // The API refuses every route but the password change while an administrator-set
+    // password is pending. Do not let the live socket be a way around that gate.
+    if (mustChangePassword(db, user.id)) {
+      socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;
     }
