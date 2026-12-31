@@ -2633,13 +2633,23 @@ export async function createApp(
       const stored = credentialId && credentialId.length <= 2048
         ? findPasskeyForLogin(db, credentialId)
         : undefined;
-      if (
-        !stored ||
-        (challenge.username_lower !== null && stored.username_lower !== challenge.username_lower)
-      ) {
+      if (!stored) {
         passkeyLimiter.failure(attemptKey);
         console.log(
-          `passkey sign-in failed: ${stored ? 'username mismatch' : 'unknown credential'}${
+          `passkey sign-in failed: unknown credential${
+            challenge.username_lower ? ` for ${challenge.username_lower}` : ''
+          }`,
+        );
+        throw new HttpError(
+          401,
+          'This passkey is no longer registered here. Sign in with your password, then add a new passkey in My Account.',
+          { code: 'passkey_unknown_credential' },
+        );
+      }
+      if (challenge.username_lower !== null && stored.username_lower !== challenge.username_lower) {
+        passkeyLimiter.failure(attemptKey);
+        console.log(
+          `passkey sign-in failed: username mismatch${
             challenge.username_lower ? ` for ${challenge.username_lower}` : ''
           }`,
         );

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import { repoRoot } from '../src/server/config.js';
 import { armInstanceSetup } from '../src/server/setup.js';
 import {
   createTestApp,
@@ -673,6 +676,10 @@ test('removing a passkey needs the password and ends its sign-in path', async (t
     signCount: 1,
   });
   assert.equal(afterRemoval.status, 401);
+  const unknownCredential = afterRemoval.body as { code?: string; error?: string };
+  assert.equal(unknownCredential.code, 'passkey_unknown_credential');
+  assert.match(unknownCredential.error ?? '', /sign in with your password/i);
+  assert.match(unknownCredential.error ?? '', /add a new passkey in My Account/i);
   // The password path is unaffected.
   assert.equal((await login(context, 'carol')).user.username, 'carol');
 });
@@ -1013,4 +1020,13 @@ test('the first-run setup wizard can add a passkey for the administrator', async
   assert.equal(passkeySession.status, 200);
   const passwordLogin = await login(context, 'ada', adminPassword);
   assert.equal(passwordLogin.user.username, 'ada');
+});
+
+test('the admin reset UI discloses that passkeys are removed', () => {
+  const markup = fs.readFileSync(path.join(repoRoot, 'public/index.html'), 'utf8');
+  assert.match(markup, /removes all of their passkeys/);
+  assert.match(markup, /any passkeys on this account were removed by the reset/);
+  const client = fs.readFileSync(path.join(repoRoot, 'src/client/app.ts'), 'utf8');
+  assert.match(client, /result\.passkeysRemoved > 0/);
+  assert.match(client, /passkey\$\{result\.passkeysRemoved === 1 \? '' : 's'\} removed/);
 });

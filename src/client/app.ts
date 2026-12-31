@@ -12427,7 +12427,7 @@ async function submitForcedPassword(): Promise<void> {
     applyAccountSecurity(response);
     state.forcedPassword = false;
     closeModal(forcePasswordModal);
-    showToast('Password changed. Set up recovery codes in My Account.');
+    showToast('Password changed. Set up recovery codes and add a passkey in My Account.');
     await startApp(response.user, [...state.userStates.values()], {
       mustChangePassword: response.mustChangePassword,
       recoveryCodesRemaining: response.recoveryCodesRemaining,
@@ -17735,7 +17735,12 @@ async function saveUserEdit(): Promise<void> {
     });
     let resetNote = '';
     if (password && !userEditPasswordSection.hidden) {
-      const result = await api<{ sessionsRevoked: number; loginLockoutCleared?: boolean }>(
+      const result = await api<{
+        sessionsRevoked: number;
+        recoveryCodesCleared: number;
+        passkeysRemoved: number;
+        loginLockoutCleared?: boolean;
+      }>(
         `/api/admin/users/${encodeURIComponent(target.id)}/reset-password`,
         {
           method: 'POST',
@@ -17748,7 +17753,14 @@ async function saveUserEdit(): Promise<void> {
       resetNote =
         (result.sessionsRevoked > 0
           ? ` Password reset; ${result.sessionsRevoked} session${result.sessionsRevoked === 1 ? ' was' : 's were'} ended.`
-          : ' Password reset.') + (result.loginLockoutCleared ? ' Any login lockout was cleared.' : '');
+          : ' Password reset.') +
+        (result.passkeysRemoved > 0
+          ? ` ${result.passkeysRemoved} passkey${result.passkeysRemoved === 1 ? '' : 's'} removed.`
+          : '') +
+        (result.recoveryCodesCleared > 0
+          ? ` ${result.recoveryCodesCleared} recovery code${result.recoveryCodesCleared === 1 ? '' : 's'} burned.`
+          : '') +
+        (result.loginLockoutCleared ? ' Any login lockout was cleared.' : '');
     }
     closeModal(userEditModal);
     showToast(`User updated.${resetNote}`);

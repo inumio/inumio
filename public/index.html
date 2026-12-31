@@ -1296,7 +1296,7 @@
           </form>
           <section class="account-security" id="user-edit-password-section">
             <h3 class="account-security-title">Reset password</h3>
-            <p class="account-help">Only use this when the person cannot sign in. It ends every one of their sessions, burns their recovery codes, clears any login lockout, and asks them to choose a new password at the next sign-in.</p>
+            <p class="account-help">Only use this when the person cannot sign in. It ends every one of their sessions, removes all of their passkeys, burns their recovery codes, clears any login lockout, and asks them to choose a new password at the next sign-in. They will need to add a passkey again after signing in.</p>
             <label class="account-field" for="user-edit-password">Temporary password
               <input class="admin-input" id="user-edit-password" type="password" autocomplete="new-password">
             </label>
@@ -1322,7 +1322,7 @@
           <h2 class="modal-title" id="force-password-title">Set a new password</h2>
         </header>
         <div class="modal-body">
-          <p class="account-help">An administrator set a temporary password for this account. Choose your own password to continue. All of your other sessions were ended.</p>
+          <p class="account-help">An administrator set a temporary password for this account. Choose your own password to continue. All of your other sessions were ended, and any passkeys on this account were removed by the reset.</p>
           <form class="account-form" id="force-password-form" novalidate>
             <label class="account-field" for="force-current-password">Current (temporary) password
               <input class="admin-input" id="force-current-password" type="password" autocomplete="current-password">
@@ -1333,7 +1333,7 @@
             <label class="account-field" for="force-confirm-password">Confirm new password
               <input class="admin-input" id="force-confirm-password" type="password" autocomplete="new-password">
             </label>
-            <p class="account-help">At least 10 characters. You will set up recovery codes in My Account after this.</p>
+            <p class="account-help">At least 10 characters. You will set up recovery codes and can add a new passkey in My Account after this.</p>
             <p class="account-status" id="force-password-status" role="status"></p>
           </form>
         </div>
