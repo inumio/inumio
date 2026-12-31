@@ -117,13 +117,18 @@ import {
   type ImageViewerTransform,
 } from './image-viewer-geometry.js';
 import {
+  cameraScreenNaturalLandscape,
   cameraRotationTransform,
   cameraCaptureRotation,
   cameraPreviewRotation,
+  composeCameraGeometry,
+  exifOrientationRotation,
   exifOrientationTransform,
+  normalizeCameraAngle,
   readJpegExifOrientation,
   resolveCameraScreenAngle,
   stripJpegExif,
+  type CameraPhotoGeometry,
   type CameraScreenState,
 } from './camera-orientation.js';
 import {
@@ -988,25 +993,25 @@ async function loadCameraPhoto(
 async function normalizeCameraPhoto(blob: Blob): Promise<Blob> {
   let decodeBlob = blob;
   let exifOrientation: number | undefined;
-  let browserAppliedExif = false;
+  let decodedOrientation = false;
   try {
     const bytes = new Uint8Array(await blob.arrayBuffer());
     const orientation = readJpegExifOrientation(bytes);
-    if (orientation !== undefined && orientation !== 1) {
-      const stripped = stripJpegExif(bytes);
-      if (stripped) {
-        const body = stripped.buffer.slice(
-          stripped.byteOffset,
-          stripped.byteOffset + stripped.byteLength,
-        ) as ArrayBuffer;
-        decodeBlob = new Blob([body], { type: blob.type });
-        exifOrientation = orientation;
-      } else {
-        // The metadata could not be removed, so decoding the original applies it.
-        browserAppliedExif = true;
-      }
-    } else if (orientation !== undefined) {
+    if (orientation !== undefined) {
       exifOrientation = orientation;
+      if (orientation !== 1) {
+        const stripped = stripJpegExif(bytes);
+        if (stripped) {
+          const body = stripped.buffer.slice(
+            stripped.byteOffset,
+            stripped.byteOffset + stripped.byteLength,
+          ) as ArrayBuffer;
+          decodeBlob = new Blob([body], { type: blob.type });
+        } else {
+          // The metadata could not be removed, so decoding the original applies it.
+          decodedOrientation = true;
+        }
+      }
     }
   } catch {
     // A non-JPEG or unreadable header falls back to the decoder's own orientation.
@@ -1017,15 +1022,33 @@ async function normalizeCameraPhoto(blob: Blob): Promise<Blob> {
     return blob;
   }
   const size = { width: photo.width, height: photo.height };
-  const geometry =
-    exifOrientation !== undefined
-      ? exifOrientationTransform(exifOrientation, size)
-      : browserAppliedExif
-        ? exifOrientationTransform(1, size)
-        : cameraRotationTransform(
-            cameraCaptureRotation(size, cameraScreenState()),
-            size,
-          );
+  const screen = cameraScreenState();
+  let geometry: CameraPhotoGeometry;
+  if (exifOrientation !== undefined) {
+    const exifRotation = exifOrientationRotation(exifOrientation);
+    geometry = decodedOrientation
+      ? cameraRotationTransform(0, size)
+      : exifOrientationTransform(exifOrientation, size);
+    if (cameraScreenNaturalLandscape(screen)) {
+      // Tablets such as the iPad have a landscape natural orientation, while the
+      // camera EXIF orientation is still reported from a portrait convention. Turn
+      // the pixels to the screen's real orientation instead of keeping that quarter
+      // turn; otherwise a landscape capture lands on its side.
+      const target = normalizeCameraAngle(screen.angle) ?? 0;
+      const correction = normalizeCameraAngle(target - exifRotation) ?? 0;
+      if (correction !== 0) {
+        geometry = composeCameraGeometry(
+          geometry,
+          cameraRotationTransform(correction, geometry),
+        );
+      }
+    }
+  } else {
+    geometry = cameraRotationTransform(
+      cameraCaptureRotation(size, screen),
+      size,
+    );
+  }
   const canvas = document.createElement('canvas');
   canvas.width = geometry.width;
   canvas.height = geometry.height;

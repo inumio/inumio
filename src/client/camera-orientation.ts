@@ -37,6 +37,16 @@ export function normalizeCameraAngle(angle: unknown): number | undefined {
   return ((Math.round(angle / 90) * 90) % 360 + 360) % 360;
 }
 
+/**
+ * Whether the screen's natural orientation is landscape, inferred from the modern
+ * screen angle. A landscape viewport with an even angle (0 or 180) or a portrait
+ * viewport with an odd angle (90 or 270) can only come from a landscape-natural device.
+ */
+export function cameraScreenNaturalLandscape(screen: CameraScreenState): boolean {
+  const angle = normalizeCameraAngle(screen.angle) ?? 0;
+  return (angle % 180 === 0) === screen.landscape;
+}
+
 function angleMatchesOrientation(
   angle: number,
   naturalLandscape: boolean,
@@ -212,6 +222,45 @@ export function exifOrientationTransform(
     default:
       return { width, height, matrix: [1, 0, 0, 1, 0, 0] };
   }
+}
+
+/** The clockwise rotation part of an EXIF orientation transform. */
+export function exifOrientationRotation(orientation: number): number {
+  switch (orientation) {
+    case 3:
+    case 4:
+      return 180;
+    case 5:
+    case 6:
+      return 90;
+    case 7:
+    case 8:
+      return 270;
+    default:
+      return 0;
+  }
+}
+
+/** Compose a second transform after the first one, both in canvas matrix order. */
+export function composeCameraGeometry(
+  first: CameraPhotoGeometry,
+  second: CameraPhotoGeometry,
+): CameraPhotoGeometry {
+  const [a1, b1, c1, d1, e1, f1] = first.matrix;
+  const [a2, b2, c2, d2, e2, f2] = second.matrix;
+  const clean = (value: number) => (value === 0 ? 0 : value);
+  return {
+    width: second.width,
+    height: second.height,
+    matrix: [
+      clean(a2 * a1 + c2 * b1),
+      clean(b2 * a1 + d2 * b1),
+      clean(a2 * c1 + c2 * d1),
+      clean(b2 * c1 + d2 * d1),
+      clean(a2 * e1 + c2 * f1 + e2),
+      clean(b2 * e1 + d2 * f1 + f2),
+    ],
+  };
 }
 
 /** The canvas transform for a clockwise rotation computed by the camera geometry. */

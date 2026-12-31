@@ -4,6 +4,9 @@ import {
   cameraCaptureRotation,
   cameraPreviewRotation,
   cameraRotationTransform,
+  cameraScreenNaturalLandscape,
+  composeCameraGeometry,
+  exifOrientationRotation,
   exifOrientationTransform,
   normalizeCameraAngle,
   readJpegExifOrientation,
@@ -131,6 +134,51 @@ test('canvas transforms match the EXIF orientation values', () => {
   });
   assert.deepEqual(cameraRotationTransform(180, size), exifOrientationTransform(3, size));
   assert.deepEqual(cameraRotationTransform(270, size), exifOrientationTransform(8, size));
+});
+
+test('a landscape-natural tablet rotates raw landscape captures to the real screen direction', () => {
+  assert.equal(cameraScreenNaturalLandscape({ landscape: true, angle: 0 }), true);
+  assert.equal(cameraScreenNaturalLandscape({ landscape: true, angle: 180 }), true);
+  assert.equal(cameraScreenNaturalLandscape({ landscape: true, angle: 90 }), false);
+  assert.equal(cameraScreenNaturalLandscape({ landscape: false, angle: 90 }), true);
+  assert.equal(cameraScreenNaturalLandscape({ landscape: false, angle: 0 }), false);
+
+  const raw = { width: 3264, height: 2448 };
+  const normalized = (orientation: number, screen: { landscape: boolean; angle: number }) => {
+    const base = exifOrientationTransform(orientation, raw);
+    if (!cameraScreenNaturalLandscape(screen)) return base;
+    const target = normalizeCameraAngle(screen.angle) ?? 0;
+    const correction =
+      normalizeCameraAngle(target - exifOrientationRotation(orientation)) ?? 0;
+    return correction === 0
+      ? base
+      : composeCameraGeometry(base, cameraRotationTransform(correction, base));
+  };
+
+  // An iPad Air in landscape reports a quarter-turn EXIF tag even though the raw
+  // sensor frame is already landscape. The result must stay unrotated.
+  assert.deepEqual(normalized(6, { landscape: true, angle: 0 }), {
+    width: 3264,
+    height: 2448,
+    matrix: [1, 0, 0, 1, 0, 0],
+  });
+  // The opposite landscape direction is the same frame turned half a turn.
+  assert.deepEqual(normalized(6, { landscape: true, angle: 180 }), {
+    width: 3264,
+    height: 2448,
+    matrix: [-1, 0, 0, -1, 3264, 2448],
+  });
+  // The portrait iPad already works and must keep its orientation.
+  assert.deepEqual(normalized(6, { landscape: false, angle: 90 }), {
+    width: 2448,
+    height: 3264,
+    matrix: [0, 1, -1, 0, 2448, 0],
+  });
+  // A portrait-natural phone keeps using the EXIF orientation unchanged.
+  assert.deepEqual(
+    normalized(6, { landscape: true, angle: 90 }),
+    exifOrientationTransform(6, raw),
+  );
 });
 
 function jpegWithExifOrientation(orientation: number): Uint8Array {
