@@ -246,8 +246,10 @@ test('successful preparations go immediately while failed ones keep the diagnost
 test('the history endpoint retains more records than the active status list', async (t) => {
   const options = setup(runSuccess);
   fs.mkdirSync(options.jobsDir, { recursive: true });
+  const now = Date.now();
   for (let index = 0; index < 25; index += 1) {
     const id = `history-${String(index).padStart(2, '0')}`;
+    const createdAt = new Date(now - (25 - index) * 60_000);
     fs.writeFileSync(
       path.join(options.jobsDir, `${id}.json`),
       `${JSON.stringify({
@@ -258,8 +260,8 @@ test('the history endpoint retains more records than the active status list', as
         stage: 'complete',
         fromVersion: `0.${index}.0`,
         toVersion: `0.${index + 1}.0`,
-        createdAt: `2026-01-${String(index + 1).padStart(2, '0')}T00:00:00.000Z`,
-        updatedAt: `2026-01-${String(index + 1).padStart(2, '0')}T00:00:01.000Z`,
+        createdAt: createdAt.toISOString(),
+        updatedAt: new Date(createdAt.getTime() + 1000).toISOString(),
       })}\n`,
       { mode: 0o600 },
     );
