@@ -336,6 +336,28 @@ type ApertureView =
 
 type ApertureRoomFilter = 'all' | 'unread' | 'channels' | 'direct';
 
+/** One attachment shown in the optimistic upload message before the server answers. */
+interface UploadDraftFile {
+  name: string;
+  mime: string;
+  /** Local object URL for an image or video preview; revoked when the draft ends. */
+  previewUrl?: string;
+}
+
+/**
+ * The message the uploader is about to post. It renders in the chat immediately so a
+ * slow upload or server-side image optimization never looks like a dead send button.
+ */
+interface UploadDraft {
+  roomId: string;
+  caption: string;
+  files: UploadDraftFile[];
+  /** How many files the server has accepted so far, for the multi-file status line. */
+  uploadedCount: number;
+  /** True once every file is uploaded and the message post is in flight. */
+  posting: boolean;
+}
+
 interface State {
   user?: PublicUser;
   /** Live profile plus presence, keyed by user id; updated by ready/presence frames. */
@@ -439,6 +461,7 @@ interface State {
   adminAiChecks: Record<string, FieldCheck>;
   adminAiTimers: Record<string, number>;
   pendingUpload?: UploadInfo;
+  uploadDraft?: UploadDraft;
   uploading: boolean;
   searchTimer?: number;
   /** The account's notification settings, loaded at start and kept current by saves. */
@@ -2100,6 +2123,7 @@ function resetWorkspaceClient(): void {
   state.loadingOlder = false;
   state.pendingMessageFocus = undefined;
   state.pendingUpload = undefined;
+  discardUploadDraft();
   state.uploading = false;
   state.typingByRoom.clear();
   state.typingSentRoomId = undefined;
@@ -2268,6 +2292,7 @@ function showLogin(message?: string): void {
   renderRegistrationBadges();
   state.adminRoom = undefined;
   state.pendingUpload = undefined;
+  discardUploadDraft();
   state.uploading = false;
   state.apertureRoomFilter = 'all';
   state.lastApertureRoomId = undefined;
@@ -6425,23 +6450,24 @@ function renderMessages(): void {
   if (state.room?.kind === 'dm') messageList.append(makeDmIntro(state.room));
   if (state.messages.length === 0) {
     messageList.append(h('div', 'empty-room', 'No messages yet.'));
-    return;
-  }
-  let day = '';
-  let dividerPlaced = false;
-  for (const message of state.messages) {
-    const nextDay = new Date(message.createdAt).toDateString();
-    if (nextDay !== day) {
-      messageList.append(makeDateSeparator(message.createdAt));
-      day = nextDay;
+  } else {
+    let day = '';
+    let dividerPlaced = false;
+    for (const message of state.messages) {
+      const nextDay = new Date(message.createdAt).toDateString();
+      if (nextDay !== day) {
+        messageList.append(makeDateSeparator(message.createdAt));
+        day = nextDay;
+      }
+      if (!dividerPlaced && state.room && isUnreadForViewer(message, state.room)) {
+        messageList.append(makeUnreadDivider());
+        dividerPlaced = true;
+      }
+      messageList.append(makeMessageElement(message));
     }
-    if (!dividerPlaced && state.room && isUnreadForViewer(message, state.room)) {
-      messageList.append(makeUnreadDivider());
-      dividerPlaced = true;
-    }
-    messageList.append(makeMessageElement(message));
   }
   syncMessageGrouping();
+  renderUploadDraft();
 }
 
 async function loadOlder(): Promise<void> {
@@ -12484,6 +12510,110 @@ function renderComposerAttachment(): void {
   composerAttachment.append(remove);
 }
 
+function uploadDraftStatusText(draft: UploadDraft): string {
+  if (draft.posting) return 'Sending…';
+  const total = draft.files.length;
+  if (total === 1) return `Uploading ${draft.files[0]?.name ?? 'file'}…`;
+  const current = Math.min(draft.uploadedCount + 1, total);
+  return `Uploading ${current} of ${total} files…`;
+}
+
+function makeUploadDraftElement(draft: UploadDraft): HTMLDivElement {
+  const element = h('div', 'message message-own message-upload-draft');
+  const user = state.user;
+  const displayName = user?.displayName?.trim() || user?.username || 'You';
+  const avatar = h('div', 'message-avatar');
+  if (user) {
+    if (user.avatarUrl) {
+      renderAvatar(avatar, user.avatarUrl, displayName.slice(0, 1).toUpperCase(), userColor(user));
+    } else {
+      renderUserAvatar(avatar, user, displayName);
+    }
+  } else {
+    avatar.textContent = displayName.slice(0, 1).toUpperCase();
+  }
+  avatar.setAttribute('aria-hidden', 'true');
+
+  const title = h('div', 'message-title');
+  title.append(h('span', 'message-username', displayName));
+  element.append(avatar, title);
+
+  const media = h('div', 'upload-draft-media');
+  for (const file of draft.files) {
+    if (!file.previewUrl) continue;
+    if (isPreviewableImage(file.mime)) {
+      const image = document.createElement('img');
+      image.className = 'upload-draft-preview';
+      image.src = file.previewUrl;
+      image.alt = file.name;
+      image.draggable = false;
+      media.append(image);
+    } else if (isPreviewableVideo(file.mime)) {
+      const video = document.createElement('video');
+      video.className = 'upload-draft-preview upload-draft-video';
+      video.src = file.previewUrl;
+      video.muted = true;
+      video.playsInline = true;
+      video.preload = 'metadata';
+      media.append(video);
+    }
+  }
+  if (media.childElementCount > 0) element.append(media);
+
+  if (draft.caption) element.append(h('div', 'message-body upload-draft-caption', draft.caption));
+
+  const status = h('div', 'upload-draft-status');
+  status.setAttribute('role', 'status');
+  status.setAttribute('aria-live', 'polite');
+  status.title = uploadDraftStatusText(draft);
+  status.append(
+    h('span', 'upload-draft-spinner'),
+    h('span', 'upload-draft-status-text', uploadDraftStatusText(draft)),
+  );
+  element.append(status);
+  return element;
+}
+
+/** Draw (or refresh) the optimistic message only in the room its upload belongs to. */
+function renderUploadDraft(): void {
+  messageList.querySelector('.message-upload-draft')?.remove();
+  const draft = state.uploadDraft;
+  if (!draft || state.room?.id !== draft.roomId) return;
+  messageList.querySelector('.empty-room')?.remove();
+  messageList.append(makeUploadDraftElement(draft));
+}
+
+/**
+ * End the optimistic message for one upload. Passing the draft avoids clearing a newer
+ * upload if the old request settles after a workspace reset.
+ */
+function discardUploadDraft(target?: UploadDraft): void {
+  const draft = state.uploadDraft;
+  if (!draft || (target && draft !== target)) return;
+  for (const file of draft.files) {
+    if (file.previewUrl) URL.revokeObjectURL(file.previewUrl);
+  }
+  state.uploadDraft = undefined;
+  messageList.querySelector('.message-upload-draft')?.remove();
+}
+
+function createUploadDraft(roomId: string, files: File[], caption: string): UploadDraft {
+  return {
+    roomId,
+    caption,
+    files: files.map((file) => ({
+      name: file.name,
+      mime: file.type,
+      previewUrl:
+        isPreviewableImage(file.type) || isPreviewableVideo(file.type)
+          ? URL.createObjectURL(file)
+          : undefined,
+    })),
+    uploadedCount: 0,
+    posting: false,
+  };
+}
+
 async function uploadFiles(files: File[], options: { camera?: boolean } = {}): Promise<void> {
   const room = state.room;
   if (!room || state.uploading || files.length === 0) return;
@@ -12499,6 +12629,11 @@ async function uploadFiles(files: File[], options: { camera?: boolean } = {}): P
     composerInput.focus();
     return;
   }
+  const draft = createUploadDraft(room.id, files, caption);
+  state.uploadDraft = draft;
+  const following = isNearBottom();
+  renderUploadDraft();
+  if (following) scrollToBottom();
   state.uploading = true;
   composerAttach.disabled = true;
   const uploads: UploadInfo[] = [];
@@ -12522,7 +12657,11 @@ async function uploadFiles(files: File[], options: { camera?: boolean } = {}): P
         throw new ApiError(response.status, payload.error ?? 'upload failed');
       }
       uploads.push(payload.upload);
+      draft.uploadedCount += 1;
+      if (state.uploadDraft === draft) renderUploadDraft();
     }
+    draft.posting = true;
+    if (state.uploadDraft === draft) renderUploadDraft();
     const posted = await api<{ message: Message }>(
       `/api/rooms/${encodeURIComponent(room.id)}/messages`,
       {
@@ -12533,9 +12672,12 @@ async function uploadFiles(files: File[], options: { camera?: boolean } = {}): P
     composerInput.value = '';
     updateMessageCounter(composerCounter, '');
     autosizeComposerInput();
+    discardUploadDraft(draft);
     appendMessage(posted.message);
     scrollToBottom();
   } catch (error) {
+    discardUploadDraft(draft);
+    renderMessages();
     // A failed upload or post must not leave a pending blob behind in channel storage.
     if (uploads.length > 0) {
       await api(`/api/rooms/${encodeURIComponent(room.id)}/files`, {

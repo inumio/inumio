@@ -429,9 +429,11 @@ const SECURITY_HEADERS: Record<string, string> = {
     "script-src 'self'",
     "style-src 'self'",
     "font-src 'self'",
-    // blob: lets client-generated object URLs (upload previews) render. It does not
-    // enable script execution and stays scoped to this origin's object URLs.
+    // blob: lets client-generated object URLs (upload previews) render for images and
+    // videos. It does not enable script execution and stays scoped to this origin's
+    // object URLs.
     "img-src 'self' data: blob: https:",
+    "media-src 'self' blob:",
     "connect-src 'self' ws: wss:",
     "base-uri 'none'",
     "form-action 'self'",

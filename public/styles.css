@@ -7598,6 +7598,68 @@ button {
   margin-top: 6px;
 }
 
+/* Optimistic upload message: the local preview stays visible until the server's
+   message replaces it, so a slow upload never looks like nothing happened. */
+.upload-draft-media {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: min(440px, 100%);
+  margin-top: 6px;
+}
+
+.upload-draft-preview {
+  display: block;
+  max-width: min(220px, 100%);
+  max-height: 220px;
+  border: 2px solid var(--surface);
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+}
+
+.upload-draft-video {
+  width: min(220px, 100%);
+  background: #000000;
+}
+
+.upload-draft-caption {
+  margin-top: 6px;
+}
+
+.upload-draft-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(440px, 100%);
+  margin-top: 6px;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+}
+
+.upload-draft-status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.upload-draft-spinner {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: setup-spin 0.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .upload-draft-spinner {
+    animation: none;
+  }
+}
+
 /* DM intro and date separators. */
 
 .dm-intro {
