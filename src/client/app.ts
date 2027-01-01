@@ -6226,13 +6226,22 @@ function makeMessageElement(message: Message): HTMLDivElement {
   if (state.user?.id === message.author.id) element.classList.add('message-own');
 
   const displayName = message.alias?.trim() || message.author.displayName || message.author.username;
-  const avatar = h('div', 'message-avatar');
+  // The avatar opens the same profile card as the username beside it. It is a button, but
+  // it stays out of the tab order: the username is the keyboard entry point for the card,
+  // and a second tab stop per author line would slow keyboard reading for no gain.
+  const avatar = h('button', 'message-avatar');
+  avatar.type = 'button';
+  avatar.tabIndex = -1;
+  avatar.title = `View ${displayName}'s profile`;
+  avatar.setAttribute('aria-label', `View ${displayName}'s profile`);
+  avatar.setAttribute('aria-haspopup', 'dialog');
+  avatar.setAttribute('aria-expanded', 'false');
   if (message.avatarUrl) {
     renderAvatar(avatar, message.avatarUrl, displayName.slice(0, 1).toUpperCase(), userColor(message.author));
   } else {
     renderUserAvatar(avatar, message.author, displayName);
   }
-  avatar.setAttribute('aria-hidden', 'true');
+  avatar.addEventListener('click', () => openMiniProfile(avatar, message.author));
 
   const title = h('div', 'message-title');
   const username = h('button', 'message-username', displayName);

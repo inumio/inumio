@@ -604,11 +604,11 @@ button {
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 4rem;
-  height: 4rem;
-  border-radius: 0.875rem;
+  width: 4.8rem;
+  height: 4.8rem;
+  border-radius: 1.05rem;
   color: #ffffff;
-  font-size: 1.5rem;
+  font-size: 1.8rem;
   font-weight: 800;
   line-height: 1;
 }
@@ -1331,11 +1331,21 @@ button {
   justify-content: center;
   width: var(--message-avatar-size);
   height: var(--message-avatar-size);
+  /* The tile is a button that opens the author's profile card, so drop the chrome the
+     user agent would otherwise draw around it. */
+  padding: 0;
+  border: 0;
+  appearance: none;
   border-radius: var(--radius-sm);
   color: #ffffff;
   font-size: 0.9375rem;
   font-weight: 700;
   line-height: 1;
+}
+
+/* Pointer feedback that the tile is a control, matching the username hover affordance. */
+.message-avatar:hover {
+  filter: brightness(1.12);
 }
 
 .message-title {
