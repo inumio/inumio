@@ -670,6 +670,9 @@ html:is([data-layout="phone"], [data-layout="tablet"]) .message-avatar {
   align-self: start;
   width: 32px;
   height: 32px;
+  /* The tile is a button so it can open the profile card, but it keeps the 32px square
+     design: the generic mobile button rule below would stretch it to a 44px touch target. */
+  min-height: 0;
   margin-top: 2px;
   border-radius: 50%;
   font-size: 0.6875rem;
