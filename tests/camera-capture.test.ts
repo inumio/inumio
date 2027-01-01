@@ -40,6 +40,37 @@ test('camera capture uses a full-resolution still and falls back to the high-res
   assert.match(frame, /'image\/jpeg',\s*CAMERA_JPEG_QUALITY/);
 });
 
+test('Apple camera stills come from the preview frame instead of the unreliable still exposure', () => {
+  const capture = clientFunction('captureCameraPhoto');
+  assert.match(client, /function cameraStillUsesPreviewExposure\(\): boolean/);
+  assert.match(client, /\/iPhone\|iPad\|iPod\//);
+  assert.match(client, /navigator\.maxTouchPoints/);
+  // iPadOS reports a Macintosh user agent, so touch input identifies the tablet.
+  assert.match(client, /\/Macintosh\/\.test\(userAgent\)/);
+  assert.match(capture, /const previewExposure = cameraStillUsesPreviewExposure\(\);/);
+  // Skip ImageCapture entirely on Apple so takePhoto's separate exposure cannot run.
+  assert.match(
+    capture,
+    /if \(!previewExposure && track && typeof ImageCapture === 'function'\)/,
+  );
+});
+
+test('a still captured much darker than the live preview falls back to the preview frame', () => {
+  const capture = clientFunction('captureCameraPhoto');
+  assert.match(
+    capture,
+    /const previewLuminance = previewExposure \? undefined : cameraPreviewLuminance\(\);/,
+  );
+  assert.match(capture, /const stillLuminance = await cameraBlobLuminance\(blob\);/);
+  assert.match(capture, /stillLuminance < previewLuminance \* CAMERA_STILL_DARKER_RATIO/);
+  assert.match(capture, /blob = undefined;/);
+  assert.match(capture, /if \(!blob\) blob = await captureCameraFrame\(\);/);
+
+  const luminance = clientFunction('cameraFrameLuminance');
+  assert.match(luminance, /context\.getImageData\(0, 0, canvas\.width, canvas\.height\)/);
+  assert.match(client, /const CAMERA_STILL_DARKER_RATIO = 0\.6;/);
+});
+
 test('a captured camera photo or video keeps its MIME type and gets a matching extension', () => {
   const useCapture = clientFunction('useCameraCapture');
   assert.match(useCapture, /const fallbackType = cameraCaptureKind === 'video' \? 'video\/webm' : 'image\/jpeg';/);

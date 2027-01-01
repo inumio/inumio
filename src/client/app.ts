@@ -928,6 +928,13 @@ let cameraRecordingTimer: number | undefined;
 const CAMERA_IDEAL_WIDTH = 4096;
 const CAMERA_IDEAL_HEIGHT = 3072;
 const CAMERA_JPEG_QUALITY = 0.95;
+const CAMERA_EXPOSURE_SAMPLE_SIZE = 32;
+/*
+ * How much darker than the live preview a full-resolution still may be before it is
+ * thrown away. Small differences come from the still pipeline's own tone mapping;
+ * an underexposed capture is several times darker and would be obvious to the user.
+ */
+const CAMERA_STILL_DARKER_RATIO = 0.6;
 const CAMERA_RECORDING_TYPES = [
   'video/mp4',
   'video/webm;codecs=vp9,opus',
@@ -11617,6 +11624,65 @@ function captureCameraFrame(): Promise<Blob | undefined> {
   });
 }
 
+/**
+ * iPhone and iPad browsers all use WebKit, whose ImageCapture still pipeline has a
+ * separate auto-exposure path from the live video preview. A still taken through it
+ * can be captured while that exposure is still settling, so it repeatedly comes out
+ * much darker than the preview the user is looking at. The preview frame always has
+ * the exposure the user approved, so Apple devices capture that frame instead.
+ */
+function cameraStillUsesPreviewExposure(): boolean {
+  const userAgent = navigator.userAgent;
+  if (/iPhone|iPad|iPod/.test(userAgent)) return true;
+  // iPadOS requests the desktop site by default and reports a Macintosh user agent,
+  // but still exposes touch input.
+  return /Macintosh/.test(userAgent) && (navigator.maxTouchPoints ?? 0) > 1;
+}
+
+/** Average brightness (0..1) of a frame, sampled so an underexposed still stands out. */
+function cameraFrameLuminance(
+  source: CanvasImageSource,
+  width: number,
+  height: number,
+): number | undefined {
+  if (!(width > 0) || !(height > 0)) return undefined;
+  const canvas = document.createElement('canvas');
+  canvas.width = CAMERA_EXPOSURE_SAMPLE_SIZE;
+  canvas.height = CAMERA_EXPOSURE_SAMPLE_SIZE;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  if (!context) return undefined;
+  try {
+    context.drawImage(source, 0, 0, canvas.width, canvas.height);
+    const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+    let total = 0;
+    for (let index = 0; index < data.length; index += 4) {
+      total +=
+        0.2126 * (data[index] ?? 0) +
+        0.7152 * (data[index + 1] ?? 0) +
+        0.0722 * (data[index + 2] ?? 0);
+    }
+    const pixels = data.length / 4;
+    return pixels > 0 ? total / pixels / 255 : undefined;
+  } catch {
+    // An unreadable frame should not stop the capture from falling back.
+    return undefined;
+  }
+}
+
+async function cameraBlobLuminance(blob: Blob): Promise<number | undefined> {
+  const photo = await loadCameraPhoto(blob);
+  if (!photo) return undefined;
+  try {
+    return cameraFrameLuminance(photo.source, photo.width, photo.height);
+  } finally {
+    photo.release();
+  }
+}
+
+function cameraPreviewLuminance(): number | undefined {
+  return cameraFrameLuminance(cameraVideo, cameraVideo.videoWidth, cameraVideo.videoHeight);
+}
+
 async function captureCameraPhoto(): Promise<void> {
   if (cameraMode !== 'photo' || cameraRecorder) return;
   if (!cameraVideo.videoWidth || !cameraVideo.videoHeight) {
@@ -11628,12 +11694,29 @@ async function captureCameraPhoto(): Promise<void> {
   cameraShutter.disabled = true;
   cameraStatus.textContent = 'Capturing…';
   let blob: Blob | undefined;
+  const previewExposure = cameraStillUsesPreviewExposure();
+  // Sample the exposure the user is seeing before the still capture can change it.
+  const previewLuminance = previewExposure ? undefined : cameraPreviewLuminance();
   // The preview is a video mode and is often capped below the sensor's still photo
-  // resolution. ImageCapture.takePhoto() returns the camera's full-resolution photo.
-  if (track && typeof ImageCapture === 'function') {
+  // resolution. ImageCapture.takePhoto() returns the camera's full-resolution photo,
+  // except on Apple devices, where its separate still exposure is unreliable.
+  if (!previewExposure && track && typeof ImageCapture === 'function') {
     try {
       blob = await new ImageCapture(track).takePhoto();
-      if (blob) blob = await normalizeCameraPhoto(blob);
+      if (blob) {
+        blob = await normalizeCameraPhoto(blob);
+        const stillLuminance = await cameraBlobLuminance(blob);
+        if (
+          previewLuminance !== undefined &&
+          stillLuminance !== undefined &&
+          previewLuminance > 0.02 &&
+          stillLuminance < previewLuminance * CAMERA_STILL_DARKER_RATIO
+        ) {
+          // The still pipeline produced a darker exposure than the preview. The
+          // preview frame is the photo the user actually framed, so use it.
+          blob = undefined;
+        }
+      }
     } catch {
       // Some browsers expose ImageCapture but cannot take stills from this track.
     }
