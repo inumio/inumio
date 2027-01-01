@@ -836,8 +836,12 @@ html:is([data-layout="phone"], [data-layout="tablet"]) .load-older {
 }
 
 html:is([data-layout="phone"], [data-layout="tablet"]) .typing-indicator {
-  top: 0.25rem;
-  margin-left: 1rem;
+  /* Phones keep only a few pixels above the composer box, so the absolute
+     desktop line would be painted under the box. Give the line its own row
+     above the box instead, and let the composer grow while someone is typing. */
+  position: static;
+  max-width: none;
+  margin: 0 0 0.25rem 1rem;
   color: var(--ap-muted);
 }
 

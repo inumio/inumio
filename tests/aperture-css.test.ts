@@ -121,3 +121,20 @@ test('links and mentions stay legible inside the blue own-message bubble', () =>
     'the mention pill keeps its shape against the blue bubble',
   );
 });
+
+test('the mobile typing line sits above the composer box, not under it', () => {
+  const mobileTypingRule = css.match(
+    /html:is\(\[data-layout="phone"\], \[data-layout="tablet"\]\) \.typing-indicator\s*\{([^}]*)\}/,
+  );
+  assert.ok(mobileTypingRule, 'the mobile typing line rule exists');
+  assert.match(
+    mobileTypingRule[1] ?? '',
+    /position:\s*static/,
+    'the line takes its own row so the composer box cannot cover it',
+  );
+  assert.match(
+    mobileTypingRule[1] ?? '',
+    /margin:\s*0 0 0\.25rem 1rem/,
+    'the line keeps a gap above the box and its inset from the edge',
+  );
+});
